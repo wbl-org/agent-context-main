@@ -808,6 +808,53 @@ class LedgerTests(unittest.TestCase):
         self.assertEqual(1, len(errors))
         self.assertIn(unit("docs/core.md", "Always tag releases."), errors[0])
 
+    def rewrite_push_rule_on_both_sides(self) -> None:
+        git(self.root, "checkout", "--quiet", "-B", "side")
+        self.edit("docs/core.md", PUSH_RULE, "Never push without a recorded review.")
+        self.commit("docs: shorten the push rule")
+        git(self.root, "checkout", "--quiet", "main")
+        self.edit("docs/core.md", PUSH_RULE, "Never push without two reviews.")
+        self.commit("docs: narrow the push rule")
+
+    def test_merge_that_keeps_one_concurrent_rewrite_of_a_rule_needs_no_disposition(self):
+        rewrites = {
+            "main": ("side", "Never push without a recorded review.", "Never push without two reviews."),
+            "side": ("main", "Never push without two reviews.", "Never push without a recorded review."),
+        }
+        for branch, (other, dropped, kept) in rewrites.items():
+            with self.subTest(merged_into=branch):
+                self.setUp()
+                self.rewrite_push_rule_on_both_sides()
+                git(self.root, "checkout", "--quiet", branch)
+                git(self.root, "merge", "--quiet", "--no-ff", "-s", "ours", "-m", f"merge {other}", other)
+                report = self.check(migration=False)
+                self.assertEqual([], report["errors"])
+                self.assertEqual(1, len(report["warnings"]))
+                self.assertIn(f"unit {unit('docs/core.md', dropped)} was rewritten on both sides of a merge", report["warnings"][0])
+                self.assertIn(unit("docs/core.md", kept), report["warnings"][0])
+
+    def test_merge_that_replaces_both_concurrent_rewrites_is_a_loss(self):
+        self.rewrite_push_rule_on_both_sides()
+        git(self.root, "merge", "--quiet", "--no-ff", "--no-commit", "-s", "ours", "side")
+        self.edit("docs/core.md", "Never push without two reviews.", "Never push.")
+        self.commit("merge side")
+        errors = self.check(migration=False)["errors"]
+        self.assertEqual(2, len(errors))
+        lost = {unit("docs/core.md", "Never push without a recorded review."), unit("docs/core.md", "Never push without two reviews.")}
+        self.assertEqual(lost, {next(item for item in lost if item in error) for error in errors})
+
+    def test_merge_that_drops_a_rewrite_with_no_concurrent_rewrite_is_a_loss(self):
+        git(self.root, "checkout", "--quiet", "-B", "side")
+        self.edit("docs/core.md", PUSH_RULE, "Never push without a recorded review.")
+        self.commit("docs: shorten the push rule")
+        git(self.root, "checkout", "--quiet", "main")
+        self.edit("docs/core.md", "- Never push before", "- Always tag releases.\n- Never push before")
+        self.commit("docs: add the tag rule")
+        git(self.root, "merge", "--quiet", "--no-ff", "-s", "ours", "-m", "merge side", "side")
+        errors = self.check(migration=False)["errors"]
+        self.assertEqual(1, len(errors))
+        self.assertIn(unit("docs/core.md", "Never push without a recorded review."), errors[0])
+
     def test_side_commit_merged_after_an_upstream_removal_needs_only_live_combinations(self):
         git(self.root, "checkout", "--quiet", "-B", "side")
         self.edit("docs/core.md", "- Never push before", "- Always tag releases.\n- Never push before")
