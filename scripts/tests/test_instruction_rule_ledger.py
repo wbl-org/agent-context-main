@@ -830,8 +830,61 @@ class LedgerTests(unittest.TestCase):
                 report = self.check(migration=False)
                 self.assertEqual([], report["errors"])
                 self.assertEqual(1, len(report["warnings"]))
-                self.assertIn(f"unit {unit('docs/core.md', dropped)} was rewritten on both sides of a merge", report["warnings"][0])
+                self.assertIn(f"unit {unit('docs/core.md', dropped)} was dropped by merge", report["warnings"][0])
                 self.assertIn(unit("docs/core.md", kept), report["warnings"][0])
+
+    def test_later_edit_of_the_kept_concurrent_rewrite_needs_no_disposition(self):
+        self.rewrite_push_rule_on_both_sides()
+        git(self.root, "merge", "--quiet", "--no-ff", "-s", "ours", "-m", "merge side", "side")
+        self.edit("docs/core.md", "Never push without two reviews.", "Never push without three reviews.")
+        self.commit("docs: widen the push rule")
+        report = self.check(migration=False)
+        self.assertEqual([], report["errors"])
+        self.assertEqual(1, len(report["warnings"]))
+        self.assertIn(unit("docs/core.md", "Never push without a recorded review."), report["warnings"][0])
+
+    def test_merge_keeping_one_rewrite_still_loses_what_else_the_other_side_changed(self):
+        added = "Never delete the audit log."
+        cases = {
+            "a rule added elsewhere": (
+                ("- Agents run the cleanup script after cloning.\n", f"- Agents run the cleanup script after cloning.\n- {added}\n"),
+                added,
+            ),
+            "a rule added beside the rewrite": (
+                ("- Never push before", f"- {added}\n- Never push before"),
+                added,
+            ),
+            "a second rule rewritten": (
+                ("Agents run the cleanup script after cloning.", "Agents run the cleanup script before pushing."),
+                "Agents run the cleanup script before pushing.",
+            ),
+        }
+        for name, ((old, new), lost) in cases.items():
+            with self.subTest(name):
+                self.setUp()
+                git(self.root, "checkout", "--quiet", "-B", "side")
+                self.edit("docs/core.md", PUSH_RULE, "Never push without a recorded review.")
+                self.edit("docs/core.md", old, new)
+                self.commit("docs: shorten the push rule and change another")
+                git(self.root, "checkout", "--quiet", "main")
+                self.edit("docs/core.md", PUSH_RULE, "Never push without two reviews.")
+                self.commit("docs: narrow the push rule")
+                git(self.root, "merge", "--quiet", "--no-ff", "-s", "ours", "-m", "merge side", "side")
+                errors = self.check(migration=False)["errors"]
+                self.assertTrue(any(unit("docs/core.md", lost) in error for error in errors), errors)
+
+    def test_merge_dropping_a_rule_put_in_place_of_a_line_both_sides_deleted_is_a_loss(self):
+        added = "Never delete the audit log."
+        codex = "- Codex agents run the setup script after cloning.\n"
+        git(self.root, "checkout", "--quiet", "-B", "side")
+        self.edit("docs/core.md", codex, f"- {added}\n")
+        self.commit("docs: replace the setup rule with the audit rule")
+        git(self.root, "checkout", "--quiet", "main")
+        self.edit("docs/core.md", codex, "")
+        self.commit("docs: drop the setup rule")
+        git(self.root, "merge", "--quiet", "--no-ff", "-s", "ours", "-m", "merge side", "side")
+        errors = self.check(migration=False)["errors"]
+        self.assertTrue(any(unit("docs/core.md", added) in error for error in errors), errors)
 
     def test_merge_that_replaces_both_concurrent_rewrites_is_a_loss(self):
         self.rewrite_push_rule_on_both_sides()
