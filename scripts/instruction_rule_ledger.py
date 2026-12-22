@@ -64,15 +64,18 @@ Subcommands:
   implicit `deduplicated` disposition of the dropped one. Both units stay
   protected. The check judges the record against the working tree as a
   recorded disposition, with the kept unit or a later in-place rewrite of it
-  as survivor, and names an excused loss in a warning. As for a recorded
-  disposition, an upstream change after that merge, committed or in the
-  working tree, that drops the kept unit ends the need for it. A recorded
-  disposition of the unit wins, and a later commit whose file holds the
-  dropped unit again ends the record. A unit that a merge drops without such
-  a concurrent rewrite (a rule a side added, put in place of an unrelated
-  one, or rewrote beside another in the same hunk, or a revert to text a
-  rewrite replaced), a unit dropped before or after that merge, or a rewrite
-  the merge replaced with new text, stays a loss. When an upstream change drops a survivor of a
+  as survivor, and names an excused loss in a warning. An upstream change
+  that descends from that merge, committed or in the working tree, and drops
+  a survivor that reached every combination the dropped unit needs, ends the
+  need for it, as for a recorded disposition. A recorded disposition of the
+  unit wins, and a later commit whose file holds the dropped unit again ends
+  the record. Like a recorded disposition, the record names a unit by its
+  text, so it also covers a copy of that text in another file. A unit that a
+  merge drops without such a concurrent rewrite (a rule a side added, put in
+  place of an unrelated one, or rewrote beside another in the same hunk, or a
+  revert to text a rewrite replaced), a unit dropped before that merge or
+  held again after it, or a rewrite the merge replaced with new text, stays a
+  loss. When an upstream change drops a survivor of a
   `deduplicated` disposition that the tree before it records, the lost part of
   the unit's requirement moves to its survivors where the disposition held, and
   the copies the unit still has stay required. The change then releases that
@@ -1236,18 +1239,29 @@ def resolution_survivors(record: dict, rewrites: dict[str, list[list[str]]], mas
     return [record["survivor"], *later]
 
 
-def hand_over(resolved: dict, rewrites: dict[str, list[list[str]]], masks: dict[str, int], commit: str, before: dict, after: dict) -> None:
+def hands_over(record: dict, unit: str, protected: dict, rewrites: dict[str, list[list[str]]], masks: dict[str, int], before: dict, after: dict) -> bool:
+    """Whether a change drops a survivor of a resolution that reached, before it, every combination the dropped unit needs."""
+    if unit not in protected:
+        return False
+    needed = required_mask(protected[unit]["levels"])
+    return any(
+        survivor in before["reach"] and survivor not in after["reach"] and not needed & ~level_of(reach_of(before, survivor), 0)
+        for survivor in resolution_survivors(record, rewrites, masks)
+    )
+
+
+def hand_over(resolved: dict, rewrites: dict[str, list[list[str]]], masks: dict[str, int], protected: dict, commit: str, before: dict, after: dict) -> None:
     """Mark each resolution whose kept unit an upstream change that descends from its merge drops.
 
-    As `follow_survivors` releases a recorded disposition whose survivor an
-    upstream change drops, the change ends the need for the kept unit, so the
-    dropped unit's loss stays excused; `unresolve` still ends the record when
-    the unit comes back.
+    As `follow_survivors` releases the part of a recorded disposition that a
+    dropped survivor held, a change that drops a survivor reaching everything
+    the dropped unit needs ends the need for it, so the dropped unit's loss
+    stays excused; `unresolve` still ends the record when the unit comes back.
     """
-    for record in resolved.values():
+    for unit, record in resolved.items():
         if "handedOver" in record or not masks[commit] & own_bit(masks, record["merge"]):
             continue
-        if any(unit in before["reach"] and unit not in after["reach"] for unit in resolution_survivors(record, rewrites, masks)):
+        if hands_over(record, unit, protected, rewrites, masks, before, after):
             record["handedOver"] = commit
 
 
@@ -1537,7 +1551,7 @@ def run_coverage(root: Path, ledger: Ledger, config: dict, migration: bool, cach
             roots[f"{path}\0{new}"] = chain
             rewrites.setdefault(chain, []).append([commit["sha"], new, old])
         if resolved:
-            hand_over(resolved, rewrites, masks, commit["sha"], before, after)
+            hand_over(resolved, rewrites, masks, protected, commit["sha"], before, after)
         follow_survivors(protected, ledger.recorded_dispositions(parent), before, after)
         expected = apply_upstream(protected, expected, before, after)
     if checkpoints and restored < len(commits):
@@ -1564,10 +1578,8 @@ def run_coverage(root: Path, ledger: Ledger, config: dict, migration: bool, cach
         follow_survivors(protected, ledger.recorded_dispositions(head), head_model, working_model)
         expected = apply_upstream(protected, expected, head_model, working_model)
         resolved = {unit: dict(record) for unit, record in resolved.items()}
-        for record in resolved.values():
-            if "handedOver" not in record and any(
-                unit in head_model["reach"] and unit not in working_model["reach"] for unit in resolution_survivors(record, rewrites, masks)
-            ):
+        for unit, record in resolved.items():
+            if "handedOver" not in record and hands_over(record, unit, protected, rewrites, masks, head_model, working_model):
                 record["handedOver"] = "the working tree"
     unresolved = expected & ~working_model["universe"]
     if unresolved:

@@ -862,6 +862,26 @@ class LedgerTests(unittest.TestCase):
                     self.assertFalse([error for error in report["errors"] if unit("docs/core.md", "Never push without a recorded review.") in error], report)
                     self.assertTrue(any("later changed" in warning for warning in report["warnings"]), report)
 
+    def test_later_edit_of_a_kept_rule_with_less_reach_does_not_excuse_the_loss(self):
+        weekly = "Alpha builds use the weekly cache."
+        for committed in (True, False):
+            with self.subTest(committed=committed):
+                self.setUp()
+                git(self.root, "checkout", "--quiet", "-B", "side")
+                self.edit("docs/alpha.md", "nightly", "weekly")
+                self.edit("docs/core.md", "- Never push before", f"- {weekly}\n- Never push before")
+                self.commit("docs: use the weekly Alpha cache everywhere")
+                git(self.root, "checkout", "--quiet", "main")
+                self.edit("docs/alpha.md", "nightly", "hourly")
+                self.commit("docs: use the hourly Alpha cache")
+                git(self.root, "merge", "--quiet", "--no-ff", "-s", "ours", "-m", "merge side", "side")
+                self.assertTrue(any(unit("docs/core.md", weekly) in error for error in self.check(migration=False)["errors"]))
+                self.edit("docs/alpha.md", "hourly cache", "hourly shared cache")
+                if committed:
+                    self.commit("docs: share the Alpha cache")
+                errors = self.check(migration=False)["errors"]
+                self.assertTrue(any(unit("docs/core.md", weekly) in error for error in errors), errors)
+
     def test_merge_keeping_a_revert_to_replaced_text_over_a_concurrent_rewrite_is_a_loss(self):
         rewritten = "Never push without a review."
         self.edit("docs/core.md", PUSH_RULE, rewritten)
