@@ -58,16 +58,19 @@ Subcommands:
   (neither an ancestor of the other) each rewrote the same Markdown unit of a
   file in place, each step of a rewrite swapping one unit for one new unit
   that shares at least 30% of the words of both (`REWRITE_SIMILARITY`), and
-  the merge that joins the two sides kept one side's unit, which no common
-  ancestor of the two rewrites held, and dropped the other's, the merge
-  records an implicit `deduplicated` disposition of the dropped unit whose
-  survivor is the kept one. Both units stay protected, the check judges the
-  record against the working tree as a recorded disposition, and names an
-  excused loss in a warning; a recorded disposition of the unit wins. A unit
-  that a merge drops without such a concurrent rewrite (a rule a side added,
-  put in place of an unrelated one, or rewrote beside another in the same
-  hunk, or a revert to earlier text), a unit dropped before or after that
-  merge, or a rewrite the merge replaced with new text, stays a loss. When an upstream change drops a survivor of a
+  the merge that joins the two sides kept one side's unit, which neither a
+  common ancestor of the two rewrites nor the dropping side held before, and
+  dropped the other's, the merge records the kept unit as the survivor of an
+  implicit `deduplicated` disposition of the dropped one. Both units stay
+  protected. The check judges the record against the working tree as a
+  recorded disposition, with the kept unit or a later in-place rewrite of it
+  as survivor, and names an excused loss in a warning; a recorded disposition
+  of the unit wins, and a later commit whose file holds the dropped unit again
+  ends the record. A unit that a merge drops without such a concurrent
+  rewrite (a rule a side added, put in place of an unrelated one, or rewrote
+  beside another in the same hunk, or a revert to earlier text), a unit
+  dropped before or after that merge, or a rewrite the merge replaced with
+  new text, stays a loss. When an upstream change drops a survivor of a
   `deduplicated` disposition that the tree before it records, the lost part of
   the unit's requirement moves to its survivors where the disposition held, and
   the copies the unit still has stay required. The change then releases that
@@ -417,6 +420,34 @@ class CommitTree:
 
     def read(self, path: str) -> bytes | None:
         sha = self.blobs.get(path)
+        return None if sha is None else self.git.blob(sha)
+
+
+class PathTree:
+    """Some files of one commit, found path by path instead of listing its whole tree."""
+
+    def __init__(self, git: Git, commit: str):
+        self.git, self.name = git, commit[:12]
+        header = git.read_object(commit, "commit").split(b"\n", 1)[0].split()
+        if len(header) != 2 or header[0] != b"tree":
+            raise LedgerError(f"git cat-file cannot read the tree of commit {commit}")
+        self.root = header[1].decode("ascii")
+
+    def blob(self, path: str) -> str | None:
+        sha, parts = self.root, path.split("/")
+        for position, name in enumerate(parts):
+            wanted_tree = position < len(parts) - 1
+            sha = next((entry for entry_name, entry, is_tree in self.git.tree_entries(sha) if entry_name == name and is_tree == wanted_tree), None)
+            if sha is None:
+                return None
+        return sha
+
+    def identity(self, path: str) -> str | None:
+        sha = self.blob(path)
+        return None if sha is None else self.git.canonical_identity(sha)
+
+    def read(self, path: str) -> bytes | None:
+        sha = self.blob(path)
         return None if sha is None else self.git.blob(sha)
 
 
@@ -1090,12 +1121,14 @@ def rewrite_pairs(ledger: Ledger, parent: str, commit: dict, before: dict, after
     rewrites a neighbor, or puts an unrelated rule in its place, pairs nothing.
     """
     pairs: list[list[str]] = []
+    if not before["reach"].keys() - after["reach"].keys():
+        return pairs
     trees = None
     for path in commit["paths"]:
         if not path.endswith(".md"):
             continue
         if trees is None:
-            trees = CommitTree(ledger.git, parent), CommitTree(ledger.git, commit["sha"])
+            trees = PathTree(ledger.git, parent), PathTree(ledger.git, commit["sha"])
         old = ledger.file_units(trees[0], path)
         new = ledger.file_units(trees[1], path)
         matcher = difflib.SequenceMatcher(None, [unit["hash"] for unit in old], [unit["hash"] for unit in new], autojunk=False)
@@ -1123,29 +1156,35 @@ def ancestry(commits: list[dict]) -> dict[str, int]:
     return masks
 
 
-def resolve_merged_rewrites(ledger: Ledger, merge: dict, rewrites: dict[str, list[list[str]]], masks: dict[str, int], protected: dict, resolved: dict, model_of) -> None:
+def own_bit(masks: dict[str, int], sha: str) -> int:
+    """The bit of `sha` itself in the masks of `ancestry`, its highest one since the history is topological."""
+    return 1 << (masks[sha].bit_length() - 1)
+
+
+def holds(ledger: Ledger, commit: str, path: str, unit: str) -> bool:
+    """Whether the file `path` of a commit holds `unit`."""
+    return any(item["hash"] == unit for item in ledger.file_units(PathTree(ledger.git, commit), path))
+
+
+def resolve_merged_rewrites(ledger: Ledger, merge: dict, rewrites: dict[str, list[list[str]]], masks: dict[str, int], protected: dict, resolved: dict) -> None:
     """Record in `resolved` each protected rewrite that a merge dropped for a concurrent rewrite of the same unit.
 
     `rewrites` maps `path\\0unit`, the first unit of a chain of in-place
     rewrites, to the `[commit, new]` pairs of `rewrite_pairs` along it. A
     rewrite is resolved when the merge joins it with another commit's rewrite
     of the same chain: one parent has the rewrite's commit but not the other
-    and holds the rewrite, another parent has the other commit but not the
-    rewrite's and holds its unit, no common ancestor of the two commits holds
-    that unit (so a revert is no rewrite), and the merge's tree lacks the
-    rewrite but holds the other unit. The record is an implicit `deduplicated`
-    disposition whose survivor is the kept unit; the unit stays protected, and
-    the check judges the record against the working tree as it judges a
-    recorded one. The first record of a unit wins.
+    and its file holds the rewrite, another parent has the other commit but
+    not the rewrite's and its file holds the other unit, the merge's file
+    lacks the rewrite but holds the other unit, and neither a common ancestor
+    of the two commits nor an earlier rewrite on the dropped side held the
+    other unit (so a revert, a cherry-pick or a superseded step is no
+    rewrite). The record names the kept unit as the survivor of an implicit
+    `deduplicated` disposition; the unit stays protected, and `run_coverage`
+    judges the record against the working tree. The first record of a unit
+    wins, and `unresolve` drops it when a later commit holds the unit again.
     """
-    parents = [masks.get(parent, 0) for parent in merge["parents"]]
-
-    def own(sha: str) -> int:
-        return 1 << (masks[sha].bit_length() - 1)
-
-    def held(sha: str, unit: str) -> bool:
-        return unit in model_of(sha)["reach"]
-
+    parents = merge["parents"]
+    masks_of = [masks.get(parent, 0) for parent in parents]
     for chain, entries in rewrites.items():
         if len(entries) < 2:
             continue
@@ -1153,22 +1192,40 @@ def resolve_merged_rewrites(ledger: Ledger, merge: dict, rewrites: dict[str, lis
         for sha, unit in entries:
             if unit not in protected or unit in resolved:
                 continue
+            mine = own_bit(masks, sha)
+            earlier = {new for commit, new in entries if masks[sha] & own_bit(masks, commit)}
             for other, kept in entries:
-                if other == sha or kept == unit:
+                if other == sha or kept in earlier:
                     continue
-                mine, theirs = own(sha), own(other)
-                holders = [merge["parents"][i] for i, mask in enumerate(parents) if mask & mine and not mask & theirs]
-                keepers = [merge["parents"][i] for i, mask in enumerate(parents) if mask & theirs and not mask & mine]
-                if not any(held(holder, unit) for holder in holders) or not any(held(keeper, kept) for keeper in keepers):
+                theirs = own_bit(masks, other)
+                holders = [parents[i] for i, mask in enumerate(masks_of) if mask & mine and not mask & theirs]
+                keepers = [parents[i] for i, mask in enumerate(masks_of) if mask & theirs and not mask & mine]
+                if not any(holds(ledger, holder, path, unit) for holder in holders):
                     continue
-                model = model_of(merge["sha"])
-                if unit in model["reach"] or kept not in model["reach"]:
+                if not any(holds(ledger, keeper, path, kept) for keeper in keepers):
+                    continue
+                if holds(ledger, merge["sha"], path, unit) or not holds(ledger, merge["sha"], path, kept):
                     continue
                 bases = ledger.git.run("merge-base", "--all", sha, other).split()
-                if any(kept in {item["hash"] for item in ledger.file_units(CommitTree(ledger.git, base), path)} for base in bases):
+                if any(holds(ledger, base, path, kept) for base in bases):
                     continue
-                resolved[unit] = {"unit": unit, "kind": "deduplicated", "survivor": kept, "merge": merge["sha"]}
+                resolved[unit] = {"unit": unit, "kind": "deduplicated", "survivor": kept, "merge": merge["sha"], "keptBy": other, "chain": chain}
                 break
+
+
+def unresolve(ledger: Ledger, commit: str, masks: dict[str, int], resolved: dict) -> None:
+    """Drop each resolution whose unit a commit that descends from its merge holds again in its file."""
+    for unit, record in list(resolved.items()):
+        if commit != record["merge"] and masks[commit] & own_bit(masks, record["merge"]):
+            if holds(ledger, commit, record["chain"].split("\0", 1)[0], unit):
+                del resolved[unit]
+
+
+def resolution_survivors(record: dict, rewrites: dict[str, list[list[str]]], masks: dict[str, int]) -> list[str]:
+    """The kept unit of a resolution, then the rewrites of it along its chain by commits that descend from the one that kept it."""
+    kept_by = own_bit(masks, record["keptBy"])
+    later = [new for commit, new in rewrites.get(record["chain"], []) if commit != record["keptBy"] and masks[commit] & kept_by]
+    return [record["survivor"], *later]
 
 
 def history_paths(git: Git, shas: list[str]) -> dict[str, list[str]]:
@@ -1429,10 +1486,10 @@ def run_coverage(root: Path, ledger: Ledger, config: dict, migration: bool, cach
 
     masks = ancestry(commits)
     for commit in commits[restored:]:
+        if resolved:
+            unresolve(ledger, commit["sha"], masks, resolved)
         if len(commit["parents"]) > 1:
-            resolve_merged_rewrites(
-                ledger, commit, rewrites, masks, protected, resolved, lambda sha: ledger.commit_model(sha, base_budget["modeSets"])
-            )
+            resolve_merged_rewrites(ledger, commit, rewrites, masks, protected, resolved)
             continue
         parent = commit["parents"][0]
         if commit["migration"]:
@@ -1456,7 +1513,7 @@ def run_coverage(root: Path, ledger: Ledger, config: dict, migration: bool, cach
             chain = roots.get(f"{path}\0{old}", f"{path}\0{old}")
             roots[f"{path}\0{new}"] = chain
             rewrites.setdefault(chain, []).append([commit["sha"], new])
-        follow_survivors(protected, resolved | ledger.recorded_dispositions(parent), before, after)
+        follow_survivors(protected, ledger.recorded_dispositions(parent), before, after)
         expected = apply_upstream(protected, expected, before, after)
     if checkpoints and restored < len(commits):
         checkpoints.save(names[-1], {
@@ -1479,7 +1536,7 @@ def run_coverage(root: Path, ledger: Ledger, config: dict, migration: bool, cach
         errors += migration_errors("the uncommitted migration", changed_paths(head_tree, working_tree), head_tree, working_tree)
     else:
         head_model = ledger.commit_model(head, base_budget["modeSets"])
-        follow_survivors(protected, resolved | ledger.recorded_dispositions(head), head_model, working_model)
+        follow_survivors(protected, ledger.recorded_dispositions(head), head_model, working_model)
         expected = apply_upstream(protected, expected, head_model, working_model)
     unresolved = expected & ~working_model["universe"]
     if unresolved:
@@ -1519,10 +1576,17 @@ def run_coverage(root: Path, ledger: Ledger, config: dict, migration: bool, cach
         where = f"{record['path']}:{record['line']} unit {unit}"
         disposition = by_unit.get(unit)
         resolution = resolved.get(unit) if disposition is None else None
-        if resolution is not None and judge(resolution, unit, record, lost, working_model, ledger, config, guards, required) is None:
+        survivor = None
+        if resolution is not None:
+            survivor = next((
+                candidate for candidate in resolution_survivors(resolution, rewrites, masks)
+                if judge({"kind": "deduplicated", "survivor": candidate}, unit, record, lost, working_model, ledger, config, guards, required) is None
+            ), None)
+        if survivor is not None:
+            now = f", now {survivor}" if survivor != resolution["survivor"] else ""
             warnings.append(
                 f"{where} was dropped by merge {resolution['merge'][:12]}, which kept {resolution['survivor']}, "
-                "a concurrent rewrite of the same unit; review that the resolution lost no rule"
+                f"a concurrent rewrite of the same unit{now}; review that the resolution lost no rule"
             )
             continue
         if disposition is None:

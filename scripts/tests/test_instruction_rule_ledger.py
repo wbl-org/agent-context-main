@@ -840,7 +840,60 @@ class LedgerTests(unittest.TestCase):
         self.commit("docs: widen the push rule")
         report = self.check(migration=False)
         self.assertEqual([], report["errors"])
-        self.assertEqual([], report["warnings"])
+        self.assertEqual(1, len(report["warnings"]))
+        self.assertIn(f"now {unit('docs/core.md', 'Never push without three reviews.')}", report["warnings"][0])
+
+    def test_branch_resolution_does_not_excuse_the_rule_its_merge_back_kept(self):
+        two, recorded = "Never push without two reviews.", "Never push without a recorded review."
+        for keep_both in (False, True):
+            with self.subTest(keep_both=keep_both):
+                self.setUp()
+                self.rewrite_push_rule_on_both_sides()
+                git(self.root, "checkout", "--quiet", "side")
+                git(self.root, "merge", "--quiet", "--no-ff", "-s", "ours", "-m", "merge main into side", "main")
+                self.edit("docs/core.md", recorded, "Never push without a recorded peer review.")
+                self.commit("docs: name the peer review")
+                git(self.root, "checkout", "--quiet", "main")
+                git(self.root, "merge", "--quiet", "--no-ff", "--no-commit", "-s", "ours", "side")
+                if keep_both:
+                    self.edit("docs/core.md", f"- {two}\n", f"- {two}\n- Never push without a recorded peer review.\n")
+                self.commit("merge side")
+                self.edit("docs/core.md", f"- {two}\n", "")
+                self.migrate()
+                errors = self.check(migration=False)["errors"]
+                self.assertTrue(any(unit("docs/core.md", two) in error for error in errors), errors)
+
+    def test_rule_restored_after_the_merge_that_dropped_it_stays_protected(self):
+        recorded = "Never push without a recorded review."
+        self.rewrite_push_rule_on_both_sides()
+        git(self.root, "merge", "--quiet", "--no-ff", "-s", "ours", "-m", "merge side", "side")
+        self.edit("docs/core.md", "- Never push without two reviews.\n", f"- Never push without two reviews.\n- {recorded}\n")
+        self.commit("docs: restore the recorded review rule")
+        self.edit("docs/core.md", f"- {recorded}\n", "")
+        self.migrate()
+        report = self.check(migration=False)
+        self.assertTrue(any(unit("docs/core.md", recorded) in error for error in report["errors"]), report)
+        self.assertFalse(report["warnings"], report)
+
+    def test_merge_dropping_the_refinement_of_a_cherry_picked_rewrite_is_a_loss(self):
+        refined = "Never push without two recorded reviews."
+        git(self.root, "checkout", "--quiet", "-B", "side")
+        self.edit("docs/alpha.md", "nightly", "weekly")
+        self.commit("docs: change the Alpha cache")
+        git(self.root, "checkout", "--quiet", "main")
+        self.edit("docs/core.md", PUSH_RULE, "Never push without two reviews.")
+        self.commit("docs: narrow the push rule")
+        rewrite = self.head()
+        git(self.root, "checkout", "--quiet", "side")
+        git(self.root, "cherry-pick", "--quiet", rewrite)
+        self.assertNotEqual(rewrite, self.head())
+        self.edit("docs/core.md", "Never push without two reviews.", refined)
+        self.commit("docs: record the two reviews")
+        git(self.root, "checkout", "--quiet", "main")
+        git(self.root, "merge", "--quiet", "--no-ff", "-s", "ours", "-m", "merge side", "side")
+        report = self.check(migration=False)
+        self.assertTrue(any(unit("docs/core.md", refined) in error for error in report["errors"]), report)
+        self.assertFalse(report["warnings"], report)
 
     def test_merge_keeping_a_reverted_rule_over_a_concurrent_rewrite_is_a_loss(self):
         cases = {
