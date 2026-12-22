@@ -587,7 +587,8 @@ class SettingsFragmentTests(unittest.TestCase):
         self.assertEqual(guard["matcher"], "Edit|Write|MultiEdit|NotebookEdit|Bash|PowerShell")
         wrapper = guard["hooks"][0]["args"]
         self.assertEqual(wrapper[0], "-c")
-        self.assertIn("r'{{repositoryPath}}/scripts/plan_guard.py'", wrapper[1])
+        self.assertIn("sys.argv[1] + '/scripts/plan_guard.py'", wrapper[1])
+        self.assertEqual(wrapper[2], "{{repositoryPath}}")
         stop = data["hooks"]["Stop"][0]["hooks"][0]
         self.assertEqual(stop["args"], ["{{repositoryPath}}/scripts/finisher_check.py"])
         brief = data["hooks"]["PreCompact"][0]["hooks"][0]
@@ -604,7 +605,7 @@ class SettingsFragmentTests(unittest.TestCase):
             hooks = json.loads(settings.read_text(encoding="utf-8"))["hooks"]
             self.assertEqual(hooks["Stop"][0]["hooks"][0]["args"], ["D:/checkout/scripts/finisher_check.py"])
             self.assertEqual(hooks["PreCompact"][0]["hooks"][0]["args"], ["D:/checkout/scripts/compaction_brief.py", "save"])
-            self.assertIn("r'D:/checkout/scripts/plan_guard.py'", hooks["PreToolUse"][0]["hooks"][0]["args"][1])
+            self.assertEqual(hooks["PreToolUse"][0]["hooks"][0]["args"][2], "D:/checkout")
 
 
 def make_skill_repository(base: Path, scripts: tuple[str, ...] = ("package_skill.py", "quick_validate.py")) -> Path:
