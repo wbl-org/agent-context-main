@@ -58,14 +58,16 @@ Subcommands:
   (neither an ancestor of the other) each rewrote the same Markdown unit of a
   file in place, each step of a rewrite swapping one unit for one new unit
   that shares at least 30% of the words of both (`REWRITE_SIMILARITY`), and
-  the merge that joins the two sides kept one side's unit
-  and dropped the other's, the merge releases the dropped unit where the kept
-  one reaches every combination it needs, as for a `deduplicated` disposition,
-  and the check names it in a warning. The kept unit stays protected. A unit
+  the merge that joins the two sides kept one side's unit, which no common
+  ancestor of the two rewrites held, and dropped the other's, the merge
+  records an implicit `deduplicated` disposition of the dropped unit whose
+  survivor is the kept one. Both units stay protected, the check judges the
+  record against the working tree as a recorded disposition, and names an
+  excused loss in a warning; a recorded disposition of the unit wins. A unit
   that a merge drops without such a concurrent rewrite (a rule a side added,
   put in place of an unrelated one, or rewrote beside another in the same
-  hunk), a unit dropped before or after that merge, or a rewrite the merge
-  replaced with new text, stays a loss. When an upstream change drops a survivor of a
+  hunk, or a revert to earlier text), a unit dropped before or after that
+  merge, or a rewrite the merge replaced with new text, stays a loss. When an upstream change drops a survivor of a
   `deduplicated` disposition that the tree before it records, the lost part of
   the unit's requirement moves to its survivors where the disposition held, and
   the copies the unit still has stay required. The change then releases that
@@ -1121,48 +1123,52 @@ def ancestry(commits: list[dict]) -> dict[str, int]:
     return masks
 
 
-def release_merged_rewrites(merge: dict, rewrites: dict[str, list[list[str]]], masks: dict[str, int], protected: dict, model_of) -> list[dict]:
-    """Release each protected rewrite that a merge dropped for a concurrent rewrite of the same unit, and return them.
+def resolve_merged_rewrites(ledger: Ledger, merge: dict, rewrites: dict[str, list[list[str]]], masks: dict[str, int], protected: dict, resolved: dict, model_of) -> None:
+    """Record in `resolved` each protected rewrite that a merge dropped for a concurrent rewrite of the same unit.
 
     `rewrites` maps `path\\0unit`, the first unit of a chain of in-place
     rewrites, to the `[commit, new]` pairs of `rewrite_pairs` along it. A
-    rewrite is released when the merge joins it with another commit's rewrite
-    of the same chain: one parent holds the rewrite and has its commit but not
-    the other, another parent has the other commit but not its, the merge's
-    tree lacks the rewrite but holds the other commit's unit, and that unit
-    reaches every combination the dropped one needs, as the survivor of a
-    `deduplicated` disposition does.
+    rewrite is resolved when the merge joins it with another commit's rewrite
+    of the same chain: one parent has the rewrite's commit but not the other
+    and holds the rewrite, another parent has the other commit but not the
+    rewrite's and holds its unit, no common ancestor of the two commits holds
+    that unit (so a revert is no rewrite), and the merge's tree lacks the
+    rewrite but holds the other unit. The record is an implicit `deduplicated`
+    disposition whose survivor is the kept unit; the unit stays protected, and
+    the check judges the record against the working tree as it judges a
+    recorded one. The first record of a unit wins.
     """
-    released: list[dict] = []
     parents = [masks.get(parent, 0) for parent in merge["parents"]]
 
     def own(sha: str) -> int:
         return 1 << (masks[sha].bit_length() - 1)
 
-    for entries in rewrites.values():
+    def held(sha: str, unit: str) -> bool:
+        return unit in model_of(sha)["reach"]
+
+    for chain, entries in rewrites.items():
         if len(entries) < 2:
             continue
+        path = chain.split("\0", 1)[0]
         for sha, unit in entries:
-            if unit not in protected:
+            if unit not in protected or unit in resolved:
                 continue
             for other, kept in entries:
                 if other == sha or kept == unit:
                     continue
                 mine, theirs = own(sha), own(other)
                 holders = [merge["parents"][i] for i, mask in enumerate(parents) if mask & mine and not mask & theirs]
-                if not holders or not any(mask & theirs and not mask & mine for mask in parents):
-                    continue
-                if not any(unit in model_of(holder)["reach"] for holder in holders):
+                keepers = [merge["parents"][i] for i, mask in enumerate(parents) if mask & theirs and not mask & mine]
+                if not any(held(holder, unit) for holder in holders) or not any(held(keeper, kept) for keeper in keepers):
                     continue
                 model = model_of(merge["sha"])
                 if unit in model["reach"] or kept not in model["reach"]:
                     continue
-                if required_mask(protected[unit]["levels"]) & ~level_of(reach_of(model, kept), 0):
+                bases = ledger.git.run("merge-base", "--all", sha, other).split()
+                if any(kept in {item["hash"] for item in ledger.file_units(CommitTree(ledger.git, base), path)} for base in bases):
                     continue
-                record = protected.pop(unit)
-                released.append({"merge": merge["sha"], "unit": unit, "kept": kept, "path": record["path"], "line": record["line"]})
+                resolved[unit] = {"unit": unit, "kind": "deduplicated", "survivor": kept, "merge": merge["sha"]}
                 break
-    return released
 
 
 def history_paths(git: Git, shas: list[str]) -> dict[str, list[str]]:
@@ -1287,7 +1293,7 @@ class ReplayCache:
     """Replay checkpoints under `agent-context-checks/coverage-cache/` in the Git common directory, never versioned.
 
     A checkpoint holds the replay state after the commits of `anchor..HEAD`,
-    merges included, since a merge can release a rewrite. Its name chains the
+    merges included, since a merge can resolve a rewrite. Its name chains the
     SHA-256 of the cache schema, the Python version, every file of the running
     code's directory, the alias registry, the baseline path and anchor, then
     each commit in turn, so a run restores the longest
@@ -1298,7 +1304,7 @@ class ReplayCache:
 
     SCHEMA = 2
     KEEP = 20
-    FIELDS = ("protected", "expected", "errors", "replayed", "migrations", "rewrites", "roots", "released", "combinations", "sources", "texts")
+    FIELDS = ("protected", "expected", "errors", "replayed", "migrations", "rewrites", "roots", "resolved", "combinations", "sources", "texts")
 
     def __init__(self, git: Git, baseline_path: str, anchor: str):
         common = git.run("rev-parse", "--path-format=absolute", "--git-common-dir").strip()
@@ -1410,7 +1416,7 @@ def run_coverage(root: Path, ledger: Ledger, config: dict, migration: bool, cach
     if state is not None:
         protected, expected, errors = state["protected"], state["expected"], state["errors"]
         replayed, migrations = state["replayed"], state["migrations"]
-        rewrites, roots, released = state["rewrites"], state["roots"], state["released"]
+        rewrites, roots, resolved = state["rewrites"], state["roots"], state["resolved"]
     else:
         protected = {
             unit: {"levels": list(record[0]), "path": record[1], "line": record[2]}
@@ -1419,13 +1425,13 @@ def run_coverage(root: Path, ledger: Ledger, config: dict, migration: bool, cach
         }
         expected = base_model["universe"]
         replayed = migrations = 0
-        rewrites, roots, released = {}, {}, []
+        rewrites, roots, resolved = {}, {}, {}
 
     masks = ancestry(commits)
     for commit in commits[restored:]:
         if len(commit["parents"]) > 1:
-            released += release_merged_rewrites(
-                commit, rewrites, masks, protected, lambda sha: ledger.commit_model(sha, base_budget["modeSets"])
+            resolve_merged_rewrites(
+                ledger, commit, rewrites, masks, protected, resolved, lambda sha: ledger.commit_model(sha, base_budget["modeSets"])
             )
             continue
         parent = commit["parents"][0]
@@ -1450,7 +1456,7 @@ def run_coverage(root: Path, ledger: Ledger, config: dict, migration: bool, cach
             chain = roots.get(f"{path}\0{old}", f"{path}\0{old}")
             roots[f"{path}\0{new}"] = chain
             rewrites.setdefault(chain, []).append([commit["sha"], new])
-        follow_survivors(protected, ledger.recorded_dispositions(parent), before, after)
+        follow_survivors(protected, resolved | ledger.recorded_dispositions(parent), before, after)
         expected = apply_upstream(protected, expected, before, after)
     if checkpoints and restored < len(commits):
         checkpoints.save(names[-1], {
@@ -1461,7 +1467,7 @@ def run_coverage(root: Path, ledger: Ledger, config: dict, migration: bool, cach
             "migrations": migrations,
             "rewrites": rewrites,
             "roots": roots,
-            "released": released,
+            "resolved": resolved,
             "combinations": ledger.universe.combinations,
             "sources": ledger.sources,
             "texts": ledger.texts,
@@ -1473,7 +1479,7 @@ def run_coverage(root: Path, ledger: Ledger, config: dict, migration: bool, cach
         errors += migration_errors("the uncommitted migration", changed_paths(head_tree, working_tree), head_tree, working_tree)
     else:
         head_model = ledger.commit_model(head, base_budget["modeSets"])
-        follow_survivors(protected, ledger.recorded_dispositions(head), head_model, working_model)
+        follow_survivors(protected, resolved | ledger.recorded_dispositions(head), head_model, working_model)
         expected = apply_upstream(protected, expected, head_model, working_model)
     unresolved = expected & ~working_model["universe"]
     if unresolved:
@@ -1484,11 +1490,7 @@ def run_coverage(root: Path, ledger: Ledger, config: dict, migration: bool, cach
 
     dispositions = load_dispositions(root, config["dispositions"])
     by_unit: dict[str, dict] = {}
-    warnings: list[str] = [
-        f"{item['path']}:{item['line']} unit {item['unit']} was dropped by merge {item['merge'][:12]}, which kept {item['kept']}, "
-        "a concurrent rewrite of the same unit; review that the resolution lost no rule"
-        for item in released
-    ]
+    warnings: list[str] = []
     for position, disposition in enumerate(dispositions):
         shape = disposition_shape_errors(position, disposition)
         errors += shape
@@ -1516,6 +1518,13 @@ def run_coverage(root: Path, ledger: Ledger, config: dict, migration: bool, cach
             continue
         where = f"{record['path']}:{record['line']} unit {unit}"
         disposition = by_unit.get(unit)
+        resolution = resolved.get(unit) if disposition is None else None
+        if resolution is not None and judge(resolution, unit, record, lost, working_model, ledger, config, guards, required) is None:
+            warnings.append(
+                f"{where} was dropped by merge {resolution['merge'][:12]}, which kept {resolution['survivor']}, "
+                "a concurrent rewrite of the same unit; review that the resolution lost no rule"
+            )
+            continue
         if disposition is None:
             verb = "is lost" if not lost & level_of(reach, 0) else "loses a copy"
             errors.append(

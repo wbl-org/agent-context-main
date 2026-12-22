@@ -840,8 +840,68 @@ class LedgerTests(unittest.TestCase):
         self.commit("docs: widen the push rule")
         report = self.check(migration=False)
         self.assertEqual([], report["errors"])
-        self.assertEqual(1, len(report["warnings"]))
-        self.assertIn(unit("docs/core.md", "Never push without a recorded review."), report["warnings"][0])
+        self.assertEqual([], report["warnings"])
+
+    def test_merge_keeping_a_reverted_rule_over_a_concurrent_rewrite_is_a_loss(self):
+        cases = {
+            "the kept side reverted": ("main", "Never push without two reviews.", "Never push without a recorded review."),
+            "the dropped side reverted": ("side", "Never push without a recorded review.", "Never push without two reviews."),
+        }
+        for name, (reverting, reverted, lost) in cases.items():
+            with self.subTest(name):
+                self.setUp()
+                self.rewrite_push_rule_on_both_sides()
+                git(self.root, "checkout", "--quiet", reverting)
+                self.edit("docs/core.md", reverted, PUSH_RULE)
+                self.commit("docs: restore the push rule")
+                git(self.root, "checkout", "--quiet", "main")
+                git(self.root, "merge", "--quiet", "--no-ff", "--no-commit", "-s", "ours", "side")
+                self.write("docs/core.md", CORE)
+                self.commit("merge side, keeping the original push rule")
+                report = self.check(migration=False)
+                self.assertTrue(any(unit("docs/core.md", lost) in error for error in report["errors"]), report)
+                self.assertFalse(report["warnings"], report)
+
+    def test_opposite_resolutions_of_a_criss_cross_merge_cannot_drop_the_rule(self):
+        self.rewrite_push_rule_on_both_sides()
+        main_rewrite = self.head()
+        git(self.root, "checkout", "--quiet", "side")
+        git(self.root, "merge", "--quiet", "--no-ff", "-s", "ours", "-m", "merge main into side", main_rewrite)
+        git(self.root, "checkout", "--quiet", "main")
+        git(self.root, "merge", "--quiet", "--no-ff", "-s", "ours", "-m", "merge side into main", "side~1")
+        git(self.root, "merge", "--quiet", "--no-ff", "--no-commit", "-s", "ours", "side")
+        self.edit("docs/core.md", "- Never push without two reviews.\n", "")
+        self.commit("merge side again, dropping the push rule")
+        errors = self.check(migration=False)["errors"]
+        for text in ("Never push without a recorded review.", "Never push without two reviews."):
+            self.assertTrue(any(unit("docs/core.md", text) in error for error in errors), errors)
+
+    def test_merge_keeping_a_superseded_step_of_the_other_rewrite_is_a_loss(self):
+        git(self.root, "checkout", "--quiet", "-B", "side")
+        self.edit("docs/core.md", PUSH_RULE, "Never push without a review.")
+        self.commit("docs: reword the push rule")
+        self.edit("docs/core.md", "Never push without a review.", "Never push without a recorded review.")
+        self.commit("docs: apply the review note to the push rule")
+        git(self.root, "checkout", "--quiet", "main")
+        self.edit("docs/core.md", PUSH_RULE, "Never push without two reviews.")
+        self.commit("docs: narrow the push rule")
+        git(self.root, "merge", "--quiet", "--no-ff", "--no-commit", "-s", "ours", "side")
+        self.edit("docs/core.md", "Never push without two reviews.", "Never push without a review.")
+        self.commit("merge side, keeping its first wording")
+        errors = self.check(migration=False)["errors"]
+        self.assertTrue(any(unit("docs/core.md", "Never push without two reviews.") in error for error in errors), errors)
+
+    def test_rule_kept_by_ours_after_its_rewrite_was_dropped_elsewhere_stays_protected(self):
+        kept, dropped = "Never push without a recorded review.", "Never push without two reviews."
+        self.rewrite_push_rule_on_both_sides()
+        git(self.root, "checkout", "--quiet", "side")
+        git(self.root, "merge", "--quiet", "--no-ff", "-s", "ours", "-m", "merge main into side", "main")
+        git(self.root, "checkout", "--quiet", "main")
+        git(self.root, "merge", "--quiet", "--no-ff", "-s", "ours", "-m", "merge side", "side")
+        self.edit("docs/core.md", f"- {dropped}\n", "")
+        self.migrate()
+        errors = self.check(migration=False)["errors"]
+        self.assertTrue(any(unit("docs/core.md", dropped) in error for error in errors), errors)
 
     def test_merge_keeping_one_rewrite_still_loses_what_else_the_other_side_changed(self):
         added = "Never delete the audit log."
