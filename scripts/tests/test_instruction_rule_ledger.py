@@ -873,6 +873,67 @@ class LedgerTests(unittest.TestCase):
                 errors = self.check(migration=False)["errors"]
                 self.assertTrue(any(unit("docs/core.md", lost) in error for error in errors), errors)
 
+    def test_merge_keeping_one_side_of_a_rule_rewritten_twice_on_the_other_needs_no_disposition(self):
+        git(self.root, "checkout", "--quiet", "-B", "side")
+        self.edit("docs/core.md", PUSH_RULE, "Never push without a review.")
+        self.commit("docs: reword the push rule")
+        self.edit("docs/core.md", "Never push without a review.", "Never push without a recorded review.")
+        self.commit("docs: apply the review note to the push rule")
+        git(self.root, "checkout", "--quiet", "main")
+        self.edit("docs/core.md", PUSH_RULE, "Never push without two reviews.")
+        self.commit("docs: narrow the push rule")
+        git(self.root, "merge", "--quiet", "--no-ff", "-s", "ours", "-m", "merge side", "side")
+        report = self.check(migration=False)
+        self.assertEqual([], report["errors"])
+        self.assertEqual(1, len(report["warnings"]))
+        self.assertIn(unit("docs/core.md", "Never push without a recorded review."), report["warnings"][0])
+
+    def test_merge_dropping_an_unrelated_rule_put_in_place_of_a_rewritten_one_is_a_loss(self):
+        added = "Never delete the audit log."
+        git(self.root, "checkout", "--quiet", "-B", "side")
+        self.edit("docs/core.md", PUSH_RULE, added)
+        self.commit("docs: replace the push rule with the audit rule")
+        git(self.root, "checkout", "--quiet", "main")
+        self.edit("docs/core.md", PUSH_RULE, "Never push without two reviews.")
+        self.commit("docs: narrow the push rule")
+        git(self.root, "merge", "--quiet", "--no-ff", "-s", "ours", "-m", "merge side", "side")
+        errors = self.check(migration=False)["errors"]
+        self.assertTrue(any(unit("docs/core.md", added) in error for error in errors), errors)
+
+    def test_rewrite_dropped_after_the_merge_that_kept_both_sides_is_a_loss(self):
+        recorded = "Never push without a recorded review."
+        self.rewrite_push_rule_on_both_sides()
+        git(self.root, "merge", "--quiet", "--no-ff", "--no-commit", "-s", "ours", "side")
+        self.edit("docs/core.md", "- Never push without two reviews.\n", f"- Never push without two reviews.\n- {recorded}\n")
+        self.commit("merge side, keeping both rules")
+        git(self.root, "checkout", "--quiet", "-B", "other", "HEAD~1")
+        self.edit("docs/alpha.md", "nightly", "weekly")
+        self.commit("docs: change the Alpha cache")
+        git(self.root, "checkout", "--quiet", "main")
+        for name, drop in (("by a migration", self.migrate), ("by a later merge", None)):
+            with self.subTest(name):
+                git(self.root, "checkout", "--quiet", "-B", "attempt", "main")
+                self.edit("docs/core.md", f"- {recorded}\n", "")
+                if drop is not None:
+                    drop()
+                    git(self.root, "merge", "--quiet", "--no-ff", "-m", "merge other", "other")
+                else:
+                    git(self.root, "merge", "--quiet", "--no-ff", "--no-commit", "other")
+                    self.commit("merge other, dropping a rule")
+                report = self.check(migration=False)
+                self.assertTrue(any(unit("docs/core.md", recorded) in error for error in report["errors"]), report)
+                self.assertFalse(report["warnings"], report)
+
+    def test_a_release_restored_from_a_checkpoint_reports_what_a_full_replay_reports(self):
+        self.checkpoints()
+        self.rewrite_push_rule_on_both_sides()
+        git(self.root, "merge", "--quiet", "--no-ff", "-s", "ours", "-m", "merge side", "side")
+        cold = ledger.coverage(self.root, False, cache=True)
+        self.assertEqual(1, len(cold["warnings"]))
+        self.edit("docs/core.md", "Never push without two reviews.", "Never push without three reviews.")
+        self.commit("docs: widen the push rule")
+        self.assertEqual(self.check(migration=False), ledger.coverage(self.root, False, cache=True))
+
     def test_merge_dropping_a_rule_put_in_place_of_a_line_both_sides_deleted_is_a_loss(self):
         added = "Never delete the audit log."
         codex = "- Codex agents run the setup script after cloning.\n"

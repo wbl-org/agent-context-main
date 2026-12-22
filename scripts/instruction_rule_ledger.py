@@ -55,14 +55,17 @@ Subcommands:
   catch. Merge commits are never replayed, so a merge resolution that drops a
   unit is a loss; a `deduplicated` disposition records a resolution that kept
   an equivalent unit. One resolution needs none: when two concurrent commits
-  (neither an ancestor of the other) each replaced the same Markdown unit of a
-  file in place with one new unit, and a merge of both kept one side's unit
+  (neither an ancestor of the other) each rewrote the same Markdown unit of a
+  file in place, each step of a rewrite swapping one unit for one new unit
+  that shares at least 30% of the words of both (`REWRITE_SIMILARITY`), and
+  the merge that joins the two sides kept one side's unit
   and dropped the other's, the merge releases the dropped unit where the kept
   one reaches every combination it needs, as for a `deduplicated` disposition,
   and the check names it in a warning. The kept unit stays protected. A unit
-  that a merge drops without such a one-for-one concurrent rewrite (a rule a
-  side added, or a second rule it rewrote in the same hunk), or a rewrite the
-  merge replaced with new text, stays a loss. When an upstream change drops a survivor of a
+  that a merge drops without such a concurrent rewrite (a rule a side added,
+  put in place of an unrelated one, or rewrote beside another in the same
+  hunk), a unit dropped before or after that merge, or a rewrite the merge
+  replaced with new text, stays a loss. When an upstream change drops a survivor of a
   `deduplicated` disposition that the tree before it records, the lost part of
   the unit's requirement moves to its survivors where the disposition held, and
   the copies the unit still has stay required. The change then releases that
@@ -1066,12 +1069,23 @@ def nul_records(output: str) -> list[str]:
     return records[:-1] if records and records[-1] == "" else records
 
 
+REWRITE_SIMILARITY = 0.3
+
+
+def similar(old: str, new: str) -> bool:
+    """Whether two unit texts share enough of their words, by Jaccard index, for the new one to rewrite the old one."""
+    old_words, new_words = set(re.findall(r"\w+", old.lower())), set(re.findall(r"\w+", new.lower()))
+    union = old_words | new_words
+    return bool(union) and len(old_words & new_words) >= REWRITE_SIMILARITY * len(union)
+
+
 def rewrite_pairs(ledger: Ledger, parent: str, commit: dict, before: dict, after: dict) -> list[list[str]]:
-    """`[path, old, new]` for each Markdown unit that a commit replaced with exactly one other in place.
+    """`[path, old, new]` for each Markdown unit that a commit rewrote in place.
 
     The pair is a hunk of the diff between the file's unit sequences before and
     after the commit that swaps one unit, which the commit removes, for one new
-    unit; a hunk that also adds, drops or rewrites a neighbor pairs nothing.
+    unit that shares enough of its words; a hunk that also adds, drops or
+    rewrites a neighbor, or puts an unrelated rule in its place, pairs nothing.
     """
     pairs: list[list[str]] = []
     trees = None
@@ -1080,60 +1094,73 @@ def rewrite_pairs(ledger: Ledger, parent: str, commit: dict, before: dict, after
             continue
         if trees is None:
             trees = CommitTree(ledger.git, parent), CommitTree(ledger.git, commit["sha"])
-        old = [unit["hash"] for unit in ledger.file_units(trees[0], path)]
-        new = [unit["hash"] for unit in ledger.file_units(trees[1], path)]
-        for tag, start, end, new_start, new_end in difflib.SequenceMatcher(None, old, new, autojunk=False).get_opcodes():
+        old = ledger.file_units(trees[0], path)
+        new = ledger.file_units(trees[1], path)
+        matcher = difflib.SequenceMatcher(None, [unit["hash"] for unit in old], [unit["hash"] for unit in new], autojunk=False)
+        for tag, start, end, new_start, new_end in matcher.get_opcodes():
             if tag != "replace" or end - start != 1 or new_end - new_start != 1:
                 continue
             removed, added = old[start], new[new_start]
-            if removed in before["reach"] and removed not in after["reach"] and added in after["reach"] and added not in before["reach"]:
-                pairs.append([path, removed, added])
+            if not (removed["hash"] in before["reach"] and removed["hash"] not in after["reach"]):
+                continue
+            if not (added["hash"] in after["reach"] and added["hash"] not in before["reach"]):
+                continue
+            if similar(removed["text"], added["text"]):
+                pairs.append([path, removed["hash"], added["hash"]])
     return pairs
 
 
-def descends(commit: str, ancestor: str, parents: dict[str, list[str]]) -> bool:
-    """Whether `ancestor` is `commit` or one of its ancestors inside the replayed range."""
-    seen, pending = set(), [commit]
-    while pending:
-        current = pending.pop()
-        if current == ancestor:
-            return True
-        if current not in seen:
-            seen.add(current)
-            pending.extend(parents.get(current, []))
-    return False
+def ancestry(commits: list[dict]) -> dict[str, int]:
+    """Each commit's ancestors inside the replayed range, itself included, as a bitmask by position in `commits`."""
+    masks: dict[str, int] = {}
+    for position, commit in enumerate(commits):
+        mask = 1 << position
+        for parent in commit["parents"]:
+            mask |= masks.get(parent, 0)
+        masks[commit["sha"]] = mask
+    return masks
 
 
-def release_merged_rewrites(merge: str, rewrites: dict[str, list[list[str]]], parents: dict[str, list[str]], protected: dict, model_of) -> list[dict]:
+def release_merged_rewrites(merge: dict, rewrites: dict[str, list[list[str]]], masks: dict[str, int], protected: dict, model_of) -> list[dict]:
     """Release each protected rewrite that a merge dropped for a concurrent rewrite of the same unit, and return them.
 
-    `rewrites` maps `path\\0old` to the `[commit, new]` pairs of `rewrite_pairs`.
-    A rewrite is released when another commit replaced the same unit of the
-    same file, neither commit is an ancestor of the other and both are
-    ancestors of the merge, the merge's tree lacks the rewrite but holds the
-    other commit's, and that one reaches every combination the dropped one
-    needs, as the survivor of a `deduplicated` disposition does.
+    `rewrites` maps `path\\0unit`, the first unit of a chain of in-place
+    rewrites, to the `[commit, new]` pairs of `rewrite_pairs` along it. A
+    rewrite is released when the merge joins it with another commit's rewrite
+    of the same chain: one parent holds the rewrite and has its commit but not
+    the other, another parent has the other commit but not its, the merge's
+    tree lacks the rewrite but holds the other commit's unit, and that unit
+    reaches every combination the dropped one needs, as the survivor of a
+    `deduplicated` disposition does.
     """
     released: list[dict] = []
-    model = None
+    parents = [masks.get(parent, 0) for parent in merge["parents"]]
+
+    def own(sha: str) -> int:
+        return 1 << (masks[sha].bit_length() - 1)
+
     for entries in rewrites.values():
+        if len(entries) < 2:
+            continue
         for sha, unit in entries:
             if unit not in protected:
                 continue
             for other, kept in entries:
                 if other == sha or kept == unit:
                     continue
-                if not (descends(merge, sha, parents) and descends(merge, other, parents)):
+                mine, theirs = own(sha), own(other)
+                holders = [merge["parents"][i] for i, mask in enumerate(parents) if mask & mine and not mask & theirs]
+                if not holders or not any(mask & theirs and not mask & mine for mask in parents):
                     continue
-                if descends(sha, other, parents) or descends(other, sha, parents):
+                if not any(unit in model_of(holder)["reach"] for holder in holders):
                     continue
-                model = model or model_of(merge)
+                model = model_of(merge["sha"])
                 if unit in model["reach"] or kept not in model["reach"]:
                     continue
                 if required_mask(protected[unit]["levels"]) & ~level_of(reach_of(model, kept), 0):
                     continue
                 record = protected.pop(unit)
-                released.append({"merge": merge, "unit": unit, "kept": kept, "path": record["path"], "line": record["line"]})
+                released.append({"merge": merge["sha"], "unit": unit, "kept": kept, "path": record["path"], "line": record["line"]})
                 break
     return released
 
@@ -1259,10 +1286,11 @@ def regeneration_error(path: str, commit: str, committed: bytes, regenerated: st
 class ReplayCache:
     """Replay checkpoints under `agent-context-checks/coverage-cache/` in the Git common directory, never versioned.
 
-    A checkpoint holds the replay state after the non-merge commits of
-    `anchor..HEAD`. Its name chains the SHA-256 of the cache schema, the Python
-    version, every file of the running code's directory, the alias registry, the baseline path and
-    anchor, then each replayed commit in turn, so a run restores the longest
+    A checkpoint holds the replay state after the commits of `anchor..HEAD`,
+    merges included, since a merge can release a rewrite. Its name chains the
+    SHA-256 of the cache schema, the Python version, every file of the running
+    code's directory, the alias registry, the baseline path and anchor, then
+    each commit in turn, so a run restores the longest
     prefix of its own replay that an earlier run saved, and any change to the
     code or the history replays it again. A checkpoint that cannot be read is
     ignored; saving one that cannot be written is skipped.
@@ -1270,7 +1298,7 @@ class ReplayCache:
 
     SCHEMA = 2
     KEEP = 20
-    FIELDS = ("protected", "expected", "errors", "replayed", "migrations", "rewrites", "released", "combinations", "sources", "texts")
+    FIELDS = ("protected", "expected", "errors", "replayed", "migrations", "rewrites", "roots", "released", "combinations", "sources", "texts")
 
     def __init__(self, git: Git, baseline_path: str, anchor: str):
         common = git.run("rev-parse", "--path-format=absolute", "--git-common-dir").strip()
@@ -1382,7 +1410,7 @@ def run_coverage(root: Path, ledger: Ledger, config: dict, migration: bool, cach
     if state is not None:
         protected, expected, errors = state["protected"], state["expected"], state["errors"]
         replayed, migrations = state["replayed"], state["migrations"]
-        rewrites, released = state["rewrites"], state["released"]
+        rewrites, roots, released = state["rewrites"], state["roots"], state["released"]
     else:
         protected = {
             unit: {"levels": list(record[0]), "path": record[1], "line": record[2]}
@@ -1391,13 +1419,13 @@ def run_coverage(root: Path, ledger: Ledger, config: dict, migration: bool, cach
         }
         expected = base_model["universe"]
         replayed = migrations = 0
-        rewrites, released = {}, []
+        rewrites, roots, released = {}, {}, []
 
-    parents = {commit["sha"]: commit["parents"] for commit in commits}
+    masks = ancestry(commits)
     for commit in commits[restored:]:
         if len(commit["parents"]) > 1:
             released += release_merged_rewrites(
-                commit["sha"], rewrites, parents, protected, lambda sha: ledger.commit_model(sha, base_budget["modeSets"])
+                commit, rewrites, masks, protected, lambda sha: ledger.commit_model(sha, base_budget["modeSets"])
             )
             continue
         parent = commit["parents"][0]
@@ -1419,7 +1447,9 @@ def run_coverage(root: Path, ledger: Ledger, config: dict, migration: bool, cach
         replayed += 1
         after = ledger.commit_model(commit["sha"], base_budget["modeSets"])
         for path, old, new in rewrite_pairs(ledger, parent, commit, before, after):
-            rewrites.setdefault(f"{path}\0{old}", []).append([commit["sha"], new])
+            chain = roots.get(f"{path}\0{old}", f"{path}\0{old}")
+            roots[f"{path}\0{new}"] = chain
+            rewrites.setdefault(chain, []).append([commit["sha"], new])
         follow_survivors(protected, ledger.recorded_dispositions(parent), before, after)
         expected = apply_upstream(protected, expected, before, after)
     if checkpoints and restored < len(commits):
@@ -1430,6 +1460,7 @@ def run_coverage(root: Path, ledger: Ledger, config: dict, migration: bool, cach
             "replayed": replayed,
             "migrations": migrations,
             "rewrites": rewrites,
+            "roots": roots,
             "released": released,
             "combinations": ledger.universe.combinations,
             "sources": ledger.sources,
