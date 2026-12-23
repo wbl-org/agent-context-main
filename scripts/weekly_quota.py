@@ -32,7 +32,9 @@ seen earlier still replaces a newer lower one.
 neither `--weekly-used` nor `AGENT_CONTEXT_WEEKLY_USED` gives one; a missing,
 malformed, future-dated or stale (older than MAX_AGE) value stays unknown.
 
-Enabling it is the user's decision; no setup script does. Without a status
+It is off by default, and stays off: on 2026-12-23 the user decided not to
+enable it (#625), and no setup script does. Before enabling it later, check
+that the client in use runs a status line (see below). Without a status
 line, set the `statusLine` object of `~/.claude/settings.json` to
 `{"type": "command", "command": "<command>"}`; with one, change only its
 `command` and keep its other keys (`padding`, `refreshInterval` and so on).
