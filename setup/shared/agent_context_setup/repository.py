@@ -64,8 +64,8 @@ INSTRUCTION_FRAGMENTS = {
     "Antigravity": "setup/antigravity-local/GEMINI.fragment.md",
 }
 CONFIG_FRAGMENTS = {
-    "Codex": "setup/codex-local/config.fragment.toml",
-    "Claude": "setup/claude-local/settings.fragment.json",
+    "Codex": ("setup/codex-local/config.fragment.toml", "setup/codex-local/hooks.fragment.json"),
+    "Claude": ("setup/claude-local/settings.fragment.json",),
 }
 _SSH_CONFIGURED: dict[str, bool] = {}
 
@@ -302,7 +302,7 @@ def protected_pathspecs(fragment_clients: list[str] = (), config_clients: list[s
             pathspecs.append(INSTRUCTION_FRAGMENTS[client])
     for client in sorted(set(config_clients)):
         if client in CONFIG_FRAGMENTS:
-            pathspecs.append(CONFIG_FRAGMENTS[client])
+            pathspecs.extend(CONFIG_FRAGMENTS[client])
     return pathspecs
 
 

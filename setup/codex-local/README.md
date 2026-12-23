@@ -89,6 +89,14 @@ The portable subagent default uses `medium` reasoning effort; select a higher ef
 - `Enable` merges the fragment.
 - `Disable` removes the managed key lines and markers, under the Codex config rules of the shared contract.
 
+### Stop hook
+
+The same switch installs the `Stop` hook of [`hooks.fragment.json`](hooks.fragment.json) in `<CodexHome>\hooks.json`. The hook runs `finisher_check.py` at the end of each Codex turn, as the Claude `Stop` hook does. The check reads the Codex rollout through `codex_transcript.py`. A turn whose rollout is missing, unreadable or of an unknown format always ends (`--client codex`), and so does a subagent's turn.
+
+The handler whose `statusMessage` is `Agent Context finisher check` is the managed entry. Setup and `Disable` change only that handler and keep every other hook. A `hooks.json` that holds more than that handler is backed up before it is rewritten. A file that is not valid JSON stops setup before any change, and validation fails when the managed handler drifted.
+
+Codex skips a new or changed hook until you trust it. Open `/hooks` in Codex and trust the hook after the first install, and again after each setup run that warns that the hook changed.
+
 Add only portable, declarative settings to the fragment: no secrets, tokens, absolute user paths, `notify`, or `[projects.*]` entries. `{{repositoryPath}}`, `{{agentsPath}}`, and `{{codexHome}}` are resolved from the installer parameters. The Claude session sync does not write `config.toml`; until a Codex setup run applies a changed fragment, it warns to rerun setup for Codex, as the shared contract in `../README.md` describes. Validation reports `codexConfigSyncEnabled` and fails when a managed key drifted or no longer matches the fragment, unless it names its clients without Codex, which only warns.
 
 ## Compatibility options

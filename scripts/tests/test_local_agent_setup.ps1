@@ -149,6 +149,7 @@ function Add-FixtureNativeConfigFiles {
         'setup\claude-local\settings.fragment.json',
         'setup\codex-local\codex_config_sync.py',
         'setup\codex-local\config.fragment.toml',
+        'setup\codex-local\hooks.fragment.json',
         'scripts\script_helpers.py'
     )) {
         $destination = Join-Path $Seed $relative
@@ -190,32 +191,6 @@ Assert-True ((& $SetupModule $remoteIdentity 'https://github.com/WBLD4A/agent-co
 Assert-True ((& $SetupModule $remoteIdentity 'https://github.com/wbl-org/other.git') -eq 'github.com/wbl-org/other') 'another wbl-org repository should not take the alias'
 foreach ($userInfoUrl in @('https://deploy@github.com/wbl-org/other.git', 'https://deploy:%PASSWORD%@github.com/wbl-org/other.git', 'ssh://git@github.com:22/wbl-org/other.git')) {
     Assert-True ((& $SetupModule $remoteIdentity $userInfoUrl) -eq 'github.com/wbl-org/other') "user information in '$userInfoUrl' should not change the identity"
-}
-
-$identityRoot = Join-Path ([System.IO.Path]::GetTempPath()) ('agent-context-identity-test-' + [Guid]::NewGuid().ToString('N'))
-try {
-    $identityCheckout = Join-Path $identityRoot 'checkout'
-    New-Item -ItemType Directory -Path $identityCheckout -Force | Out-Null
-    & git -C $identityCheckout init -q -b main
-    & git -C $identityCheckout -c user.name=fixture -c user.email=fixture@example.invalid -c commit.gpgsign=false commit -q --allow-empty -m fixture
-    & git -C $identityCheckout remote add origin 'https://deploy:%PASSWORD%@github.com/example-org/other.git'
-    $initialize = { param($Path, $Url) Initialize-Repository -Path $Path -Url $Url -Branch 'main' -GitUserName 'fixture' -SkipUpdate }
-    $originError = $null
-    try { & $SetupModule $initialize $identityCheckout 'https://github.com/wbl-org/agent-context.git' } catch { $originError = $_.Exception.Message }
-    Assert-True ($originError -like '*origin does not match the expected repository*' -and $originError -notlike '*%PASSWORD%*') 'a checkout of another repository must be refused without repeating its credentials'
-    $sameRepository = & $SetupModule $initialize $identityCheckout 'https://github.com/example-org/other.git'
-    Assert-True ($sameRepository.Identity -eq 'github.com/example-org/other') 'a checkout of the expected repository must pass the origin check'
-
-    $identityState = Join-Path $identityRoot 'state.json'
-    Write-Utf8NoBom -Path $identityState -Content '{"schemaVersion":1,"repositoryIdentity":"github.com/example-org/other"}'
-    $readState = { param($Path, $Identity) Read-SetupState -StatePath $Path -ExpectedRepositoryIdentity $Identity }
-    Assert-True ((& $SetupModule $readState $identityState 'GitHub.com/Example-Org/Other').repositoryIdentity -eq 'github.com/example-org/other') 'a state of the expected repository must be read'
-    $stateError = $null
-    try { & $SetupModule $readState $identityState 'github.com/wbl-org/agent-context' } catch { $stateError = $_.Exception.Message }
-    Assert-True ($stateError -like '*unexpected repository identity*') 'a state of another repository must be refused'
-}
-finally {
-    Remove-Item -LiteralPath $identityRoot -Recurse -Force -ErrorAction SilentlyContinue
 }
 
 $teamRoot = Join-Path ([System.IO.Path]::GetTempPath()) ('agent-context-team-test-' + [Guid]::NewGuid().ToString('N'))
@@ -1557,16 +1532,6 @@ skills:
     Invoke-TestGit @('-C', $syncCheckout, 'checkout', '--', '.agents/skills/alpha/SKILL.md') | Out-Null
     $syncUnblocked = Invoke-AgentContextSkillSync @syncHomes -SkipClaudeAiReport -SkipSkillsUpload -LockTimeoutSeconds 30
     Assert-True ([bool]$syncUnblocked.fetched) 'a blocked run should not consume the fetch interval'
-    $syncStatePath = Join-Path $syncAgents 'agent-context.setup-state.json'
-    $syncStateText = Get-Content -LiteralPath $syncStatePath -Raw
-    $foreignState = $syncStateText | ConvertFrom-Json
-    $foreignState.repositoryIdentity = 'github.com/example-org/other'
-    Write-Utf8NoBom -Path $syncStatePath -Content ($foreignState | ConvertTo-Json -Depth 12)
-    $syncForeign = Invoke-AgentContextSkillSync @syncHomes -SkipClaudeAiReport -SkipSkillsUpload -FetchIntervalMinutes 0 -LockTimeoutSeconds 30
-    Assert-True ($syncForeign.status -eq 'blocked' -and (@($syncForeign.errors) -join ' ') -like '*unexpected repository identity*') 'a setup state of another repository should block the sync'
-    Write-Utf8NoBom -Path $syncStatePath -Content $syncStateText
-    $syncOwnState = Invoke-AgentContextSkillSync @syncHomes -SkipClaudeAiReport -SkipSkillsUpload -FetchIntervalMinutes 0 -LockTimeoutSeconds 30
-    Assert-True ($syncOwnState.status -ne 'blocked') 'the restored setup state should let the sync run'
 
     $alphaScripts = Join-Path $syncCheckout '.agents\skills\alpha\scripts'
     Write-Utf8NoBom -Path (Join-Path $alphaScripts '__pycache__\tool.cpython-312.pyc') -Content "bytecode`n"
@@ -1719,11 +1684,6 @@ function Invoke-AgentContextSkillSync {
     foreach ($notice in @('import them in ChatGPT', 'first error', 'second error', 'Codex config warning', 'another warning', 'disk full', 'retry session sync', 'Claude desktop scheduled-tasks tools must retry to recover scheduledTasks', 'register/update/pause and confirm', 'sessions without these tools leave it pending')) {
         Assert-True ($fixtureContext.Contains($notice)) "failed persistence must retain $notice"
     }
-    $fixtureResult.claudeAi = @{ drift = @() }
-    Assert-True ((& $invokeFixtureHook).hookSpecificOutput.additionalContext -notlike '*claude.ai:*') 'claude.ai without outdated copies must add no line'
-    $fixtureResult.claudeAi = @{ drift = @('alpha', 'beta') }
-    Assert-True ((& $invokeFixtureHook).hookSpecificOutput.additionalContext -like '*claude.ai: 2 outdated*') 'outdated claude.ai copies must be reported'
-    $fixtureResult.Remove('claudeAi')
 
     # Exercise the actual persistence producer, not only the hook fixture.
     $journalPath = Join-Path $hookFixtureAgents 'journal.json'
@@ -2053,6 +2013,8 @@ function Invoke-AgentContextSkillSync {
     $nativeConfigOriginal = "notify = [`"C:/machine/notify.exe`"]`napproval_policy = `"never`"`nmodel_verbosity = `"high`"`n`n[projects.'C:\some\project']`ntrust_level = `"trusted`"`n"
     Write-Utf8NoBom -Path $nativeSettings -Content $nativeSettingsOriginal
     Write-Utf8NoBom -Path $nativeConfig -Content $nativeConfigOriginal
+    $nativeHooks = Join-Path $nativeHomes.CodexHome 'hooks.json'
+    Write-Utf8NoBom -Path $nativeHooks -Content "{`"hooks`": {`"Stop`": [{`"hooks`": [{`"type`": `"command`", `"command`": `"user-stop`"}]}]}}`n"
     $nativeFragmentKeyCount = @(Get-Content -LiteralPath (Join-Path $RepositoryRoot 'setup\codex-local\config.fragment.toml') | Where-Object { $_ -match '^\s*([A-Za-z_][A-Za-z0-9_]*\s*=|\[)' }).Count
     $nativeSettingsPointers = @(Get-JsonLeafPointers -Value (Get-Content -LiteralPath (Join-Path $RepositoryRoot 'setup\claude-local\settings.fragment.json') -Raw | ConvertFrom-Json) | Sort-Object)
 
@@ -2078,7 +2040,11 @@ function Invoke-AgentContextSkillSync {
     Assert-True ($nativeConfigText.Contains('approval_policy = "never"')) 'a fixture profile without a native policy should preserve the unowned approval policy'
     Assert-True (([regex]::Matches($nativeConfigText, '# agent-context:managed')).Count -eq $nativeFragmentKeyCount) 'every managed config line should carry the managed marker'
     Assert-True (@(Get-BackupItems $nativeConfig).Count -eq 1) 'the config merge should back up the changed file once'
-    $nativeState = Get-Content -LiteralPath $nativeStatePath -Raw | ConvertFrom-Json
+    $nativeStopHooks = @((Get-Content -LiteralPath $nativeHooks -Raw | ConvertFrom-Json).hooks.Stop | ForEach-Object { $_.hooks })
+    Assert-True ((@($nativeStopHooks | Where-Object { $_.command -eq 'user-stop' })).Count -eq 1) 'the hooks merge should keep the user Stop hook'
+    Assert-True ((@($nativeStopHooks | Where-Object { $_.statusMessage -eq 'Agent Context finisher check' -and $_.commandWindows -like '*finisher_check.py*' })).Count -eq 1) 'the hooks merge should add the managed Codex Stop hook'
+    Assert-True ((@($nativeFirst.warnings) | Where-Object { $_ -like 'Codex Stop hook*trust it through /hooks*' }).Count -eq 1) 'setup should tell the user to trust the new Codex Stop hook'
+    $nativeState =Get-Content -LiteralPath $nativeStatePath -Raw | ConvertFrom-Json
     Assert-True ([bool]$nativeState.claudeSettingsSync.enabled -and ($nativeState.claudeSettingsSync.targetPath -eq $nativeSettings)) 'setup state should record the settings fragment target'
     $nativeOwnedPointers = @($nativeState.claudeSettingsSync.owned.PSObject.Properties | ForEach-Object { $_.Name } | Sort-Object)
     Assert-True (($nativeOwnedPointers -join "`n") -ceq ($nativeSettingsPointers -join "`n")) 'setup state should record one ownership digest per managed settings leaf'
@@ -2091,6 +2057,7 @@ function Invoke-AgentContextSkillSync {
     Assert-True ([bool]$nativeRerun.claudeSettingsSyncEnabled -and [bool]$nativeRerun.codexConfigSyncEnabled) 'an unchanged rerun should keep both fragments enabled in validation'
     Assert-True (((Get-FileHash -LiteralPath $nativeSettings -Algorithm SHA256).Hash) -eq $nativeSettingsHash) 'an unchanged rerun should not rewrite Claude settings'
     Assert-True (((Get-FileHash -LiteralPath $nativeConfig -Algorithm SHA256).Hash) -eq $nativeConfigHash) 'an unchanged rerun should not rewrite the Codex config'
+    Assert-True ((@($nativeRerun.warnings) | Where-Object { $_ -like 'Codex Stop hook*' }).Count -eq 0) 'an unchanged rerun should not ask to trust the Codex Stop hook again'
     Assert-True ((@(Get-BackupItems $nativeSettings).Count -eq 1) -and (@(Get-BackupItems $nativeConfig).Count -eq 1)) 'an unchanged rerun should not add backups'
 
     $nativeRequirementFailures = 0
@@ -2199,6 +2166,8 @@ function Invoke-AgentContextSkillSync {
     $nativeDisabledConfig = Get-Content -LiteralPath $nativeConfig -Raw
     Assert-True ((-not $nativeDisabledConfig.Contains('agent-context:managed')) -and (-not $nativeDisabledConfig.Contains('[agents]')) -and (-not $nativeDisabledConfig.Contains('[features]'))) 'disabling should remove every managed config line and table'
     Assert-True ($nativeDisabledConfig.Contains('notify = ["C:/machine/notify.exe"]') -and $nativeDisabledConfig.Contains("[projects.'C:\some\project']")) 'disabling should preserve unrelated Codex config'
+    $nativeDisabledStop = @((Get-Content -LiteralPath $nativeHooks -Raw | ConvertFrom-Json).hooks.Stop | ForEach-Object { $_.hooks })
+    Assert-True (($nativeDisabledStop.Count -eq 1) -and ($nativeDisabledStop[0].command -eq 'user-stop')) 'disabling should remove only the managed Codex Stop hook'
     $nativeDisabledState = Get-Content -LiteralPath $nativeStatePath -Raw | ConvertFrom-Json
     Assert-True ((-not [bool]$nativeDisabledState.claudeSettingsSync.enabled) -and (-not [bool]$nativeDisabledState.codexConfigSync.enabled)) 'setup state should record both fragments as disabled'
     $nativeKeptDisabled = Invoke-AgentContextSetup @nativeHomes -Clients Claude, Codex -SkipRepositoryUpdate

@@ -14,7 +14,9 @@ sys.dont_write_bytecode = True
 ROOT = Path(__file__).resolve().parents[2]
 HELPER = ROOT / "setup" / "codex-local" / "codex_config_sync.py"
 FRAGMENT_FILE = ROOT / "setup" / "codex-local" / "config.fragment.toml"
+HOOKS_FRAGMENT_FILE = ROOT / "setup" / "codex-local" / "hooks.fragment.json"
 MARKER = "# agent-context:managed"
+REPOSITORY = {"repositoryPath": "D:/checkout/agent-context"}
 
 
 codex_sync = load_module("codex_config_sync_under_test", HELPER)
@@ -381,15 +383,133 @@ class FragmentValidationTests(CodexConfigTestCase):
 
     def test_the_shipped_fragment_applies_cleanly_to_a_realistic_file(self):
         self.write_config(REALISTIC_CONFIG)
-        result, _ = codex_sync.config_fragment("install", self.config, FRAGMENT_FILE, {})
+        result, _ = codex_sync.config_fragment("install", self.config, FRAGMENT_FILE, REPOSITORY)
         self.assertEqual(result["status"], "installed")
+        self.assertEqual(result["hooks"], "installed")
         data = tomllib.loads(self.text())
         self.assertEqual(data["projects"], {"c:\\work\\repo": {"trust_level": "trusted"}})
         self.assertEqual(data["features"]["goals"], True)
-        self.assertEqual(codex_sync.config_fragment("check", self.config, FRAGMENT_FILE, {})[1], 0)
+        self.assertEqual(codex_sync.config_fragment("check", self.config, FRAGMENT_FILE, REPOSITORY)[1], 0)
         codex_sync.config_fragment("remove", self.config, FRAGMENT_FILE, {})
         self.assertNotIn("agent-context", self.text())
         self.assertEqual(tomllib.loads(self.text())["projects"], data["projects"])
+        self.assertFalse((self.config.parent / "hooks.json").exists())
+
+
+class StopHookTests(CodexConfigTestCase):
+    USER_HOOKS = {
+        "hooks": {
+            "Stop": [{"hooks": [{"type": "command", "command": "notify-me", "timeout": 5}]}],
+            "PreToolUse": [{"matcher": "Bash", "hooks": [{"type": "command", "command": "guard"}]}],
+        },
+        "note": "kept",
+    }
+
+    def setUp(self) -> None:
+        super().setUp()
+        (self.base / "hooks.fragment.json").write_bytes(HOOKS_FRAGMENT_FILE.read_bytes())
+        self.hooks = self.config.parent / "hooks.json"
+
+    def write_hooks(self, data: object) -> None:
+        self.hooks.parent.mkdir(parents=True, exist_ok=True)
+        self.hooks.write_text(json.dumps(data), encoding="utf-8")
+
+    def read_hooks(self) -> dict:
+        return json.loads(self.hooks.read_text(encoding="utf-8"))
+
+    def managed(self, data: dict) -> list[dict]:
+        return [handler for group in data["hooks"].get("Stop", []) for handler in group["hooks"]
+                if handler.get("statusMessage") == codex_sync.HOOK_MARKER]
+
+    def test_install_keeps_the_users_hooks_and_asks_for_trust(self):
+        self.write_hooks(self.USER_HOOKS)
+        result, code = self.apply(placeholders=REPOSITORY)
+        self.assertEqual((result["status"], result["hooks"], code), ("installed", "installed", 0))
+        self.assertTrue(any("/hooks" in notice for notice in result["notices"]))
+        self.assertTrue(any("backed up" in notice for notice in result["notices"]))
+        data = self.read_hooks()
+        self.assertEqual(data["note"], "kept")
+        self.assertEqual(data["hooks"]["PreToolUse"], self.USER_HOOKS["hooks"]["PreToolUse"])
+        self.assertEqual(data["hooks"]["Stop"][0], self.USER_HOOKS["hooks"]["Stop"][0])
+        [handler] = self.managed(data)
+        self.assertEqual(handler["commandWindows"], 'python "D:/checkout/agent-context/scripts/finisher_check.py" --client codex')
+        self.assertEqual(handler["command"], 'python3 "D:/checkout/agent-context/scripts/finisher_check.py" --client codex')
+
+        written = self.hooks.read_bytes()
+        again, _ = self.apply(placeholders=REPOSITORY)
+        self.assertEqual((again["status"], again["hooks"], again["notices"]), ("unchanged", "unchanged", []))
+        self.assertEqual(self.hooks.read_bytes(), written)
+        self.assertEqual(self.apply("check", placeholders=REPOSITORY)[0]["status"], "present")
+
+    def test_a_changed_hook_is_different_and_reinstalled_once(self):
+        self.apply(placeholders=REPOSITORY)
+        data = self.read_hooks()
+        self.managed(data)[0]["timeout"] = 1
+        data["hooks"]["Stop"].append({"hooks": [{"type": "command", "command": "mine"}]})
+        self.write_hooks(data)
+        result, code = self.apply("check", placeholders=REPOSITORY)
+        self.assertEqual((result["status"], code), ("different", 3))
+        self.assertEqual(self.apply("check", placeholders={"repositoryPath": "E:/elsewhere"})[1], 3)
+        self.assertEqual(self.apply(placeholders=REPOSITORY)[0]["hooks"], "installed")
+        repaired = self.read_hooks()
+        self.assertEqual(len(self.managed(repaired)), 1)
+        self.assertEqual(self.managed(repaired)[0]["timeout"], 30)
+        self.assertIn({"hooks": [{"type": "command", "command": "mine"}]}, repaired["hooks"]["Stop"])
+
+    def test_remove_drops_only_the_managed_handler(self):
+        self.write_hooks(self.USER_HOOKS)
+        self.apply(placeholders=REPOSITORY)
+        data = self.read_hooks()
+        data["hooks"]["Stop"][-1]["hooks"].append({"type": "command", "command": "shared-group"})
+        self.write_hooks(data)
+        result, _ = self.apply("remove")
+        self.assertEqual(result["hooks"], "removed")
+        left = self.read_hooks()
+        self.assertEqual(self.managed(left), [])
+        self.assertEqual(left["hooks"]["PreToolUse"], self.USER_HOOKS["hooks"]["PreToolUse"])
+        self.assertEqual(
+            left["hooks"]["Stop"],
+            [self.USER_HOOKS["hooks"]["Stop"][0], {"hooks": [{"type": "command", "command": "shared-group"}]}],
+        )
+        self.assertEqual(self.apply("remove")[0]["hooks"], "preserved")
+
+    def test_a_file_holding_only_the_hook_is_deleted_on_removal(self):
+        self.assertEqual(self.apply(placeholders=REPOSITORY)[0]["notices"][:1], [
+            f"Codex Stop hook (Agent Context finisher check) installed or changed in '{self.hooks}': Codex skips it "
+            "until you trust it through /hooks, and again after each change."
+        ])
+        self.assertEqual(self.apply("remove")[0]["hooks"], "removed")
+        self.assertFalse(self.hooks.exists())
+        self.assertEqual(self.apply("remove")[0]["hooks"], "absent")
+
+    def test_an_unreadable_hooks_file_is_never_rewritten(self):
+        for content in (b"{not json", b"[]", b'{"hooks": {"Stop": {}}}', b"\xff\xfe"):
+            with self.subTest(content=content):
+                self.hooks.parent.mkdir(parents=True, exist_ok=True)
+                self.hooks.write_bytes(content)
+                before = self.config.read_bytes() if self.config.exists() else None
+                for action in ("install", "check", "remove"):
+                    with self.assertRaises(codex_sync.SyncError):
+                        self.apply(action, placeholders=REPOSITORY)
+                self.assertEqual(self.hooks.read_bytes(), content)
+                self.assertEqual(self.config.read_bytes() if self.config.exists() else None, before)
+
+    def test_a_placeholder_that_breaks_the_command_quoting_is_refused(self):
+        with self.assertRaises(codex_sync.SyncError):
+            self.apply(placeholders={"repositoryPath": 'D:/a"b'})
+        with self.assertRaises(codex_sync.SyncError):
+            self.apply()
+        self.assertFalse(self.hooks.exists())
+
+    def test_the_shipped_hook_runs_the_finisher_check_and_is_portable(self):
+        text = HOOKS_FRAGMENT_FILE.read_text(encoding="utf-8")
+        self.assertNotRegex(text, r"[A-Za-z]:[\\/]|/Users/|/home/", "no absolute machine path")
+        hooks = codex_sync.load_hooks_fragment(FRAGMENT_FILE, REPOSITORY)
+        [group] = hooks["Stop"]
+        [handler] = group["hooks"]
+        self.assertTrue(handler["command"].endswith('/scripts/finisher_check.py" --client codex'))
+        self.assertTrue((ROOT / "scripts" / "finisher_check.py").is_file())
+        self.assertEqual(set(hooks), {"Stop"})
 
 
 class CommandLineTests(CodexConfigTestCase):

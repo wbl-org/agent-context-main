@@ -161,6 +161,29 @@ class NativeConfigTests(AdapterTestCase):
         self.assertFalse(self.state()["codexConfigSync"]["enabled"])
 
     @unittest.skipUnless(HAS_TOMLLIB, "The Codex config helper needs tomllib")
+    def test_the_codex_stop_hook_is_merged_and_its_trust_step_is_a_warning(self):
+        handler = {"type": "command", "command": "python3 \"{{repositoryPath}}/scripts/finisher_check.py\"",
+                   "statusMessage": "Agent Context finisher check"}
+        self.publish("add the hooks fragment",
+                     {"setup/codex-local/hooks.fragment.json": json.dumps({"hooks": {"Stop": [{"hooks": [handler]}]}}) + "\n"})
+        hooks = self.codex / "hooks.json"
+        user_group = {"hooks": [{"type": "command", "command": "user-stop"}]}
+        self.write_json(hooks, {"hooks": {"Stop": [user_group]}})
+
+        result = self.install(codex_config_sync="enable")
+
+        self.assert_passed(result)
+        stop = self.read_json(hooks)["hooks"]["Stop"]
+        self.assertEqual(stop[0], user_group)
+        self.assertEqual(len(stop), 2)
+        self.assertNotIn("{{repositoryPath}}", stop[1]["hooks"][0]["command"])
+        self.assertEqual(sum("through /hooks" in w for w in result["warnings"]), 1)
+        self.assertFalse(any("through /hooks" in w for w in self.install()["warnings"]))
+
+        self.assert_passed(self.install(codex_config_sync="disable"))
+        self.assertEqual(self.read_json(hooks)["hooks"]["Stop"], [user_group])
+
+    @unittest.skipUnless(HAS_TOMLLIB, "The Codex config helper needs tomllib")
     def test_an_enabled_fragment_is_kept_when_its_client_is_not_selected(self):
         self.install(claude_settings_sync="enable", codex_config_sync="enable")
         recorded = self.state()

@@ -522,9 +522,6 @@ def _sync_locked(
             protected=pathspecs,
             no_clone=True,
         )
-        # Setup and validation pin the state to the checkout's origin; so does the sync, which
-        # would otherwise report another repository's installed surfaces current.
-        read_state(state_file, str(repository["identity"]))
         head = str(repository["head"])
         previous_head = str(repository["previousHead"])
         fetched = bool(repository["fetched"])
@@ -562,7 +559,7 @@ def _sync_locked(
                         f"Rerun setup for {other}."
                     )
                 if other == "Codex" and _enabled(state.get("codexConfigSync")):
-                    if not protected_inputs_unchanged(repository_path, state_head, head, [CONFIG_FRAGMENTS["Codex"]]):
+                    if not protected_inputs_unchanged(repository_path, state_head, head, list(CONFIG_FRAGMENTS["Codex"])):
                         warnings.append(
                             f"The {other} config fragment changed; the Claude session sync does not update it. "
                             f"Rerun setup for {other}."

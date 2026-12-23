@@ -41,6 +41,10 @@ MARKER = "agent-context:managed"
 RULES_FILE_NAME = "agent-context.rules"
 # The first line of the managed rules file; scripts/permission_profiles.py writes it.
 RULES_MARKER_PREFIX = f"# {MARKER} "
+HOOKS_FILE_NAME = "hooks.json"
+HOOKS_FRAGMENT_NAME = "hooks.fragment.json"
+# The `statusMessage` of each managed hook handler: JSON has no comments, so it is the ownership record.
+HOOK_MARKER = "Agent Context finisher check"
 PLACEHOLDER_PATTERN = re.compile(r"\{\{([A-Za-z][A-Za-z0-9]*)\}\}")
 PLACEHOLDER_NAME_PATTERN = re.compile(r"[A-Za-z][A-Za-z0-9]*")
 BARE_KEY_PATTERN = re.compile(r"[A-Za-z0-9_-]+")
@@ -794,6 +798,150 @@ class RulesFile:
         _write_atomic(self.path, self.text.encode("utf-8"))
 
 
+def hooks_path(config: Path) -> Path:
+    return config.parent / HOOKS_FILE_NAME
+
+
+def _managed_handler(handler: object) -> bool:
+    return isinstance(handler, dict) and handler.get("statusMessage") == HOOK_MARKER
+
+
+def load_hooks_fragment(fragment: Path, placeholders: dict[str, str]) -> dict[str, list] | None:
+    """The hook groups of `hooks.fragment.json` beside the config fragment, by event; None when there is none."""
+    path = fragment.parent / HOOKS_FRAGMENT_NAME
+    if not path.is_file():
+        return None
+    try:
+        data = json.loads(path.read_bytes().decode("utf-8"))
+    except (UnicodeDecodeError, ValueError) as exc:
+        raise SyncError(f"Codex hooks fragment is not valid UTF-8 JSON: {path}") from exc
+
+    def resolve(value: object) -> object:
+        if isinstance(value, dict):
+            return {key: resolve(item) for key, item in value.items()}
+        if isinstance(value, list):
+            return [resolve(item) for item in value]
+        if not isinstance(value, str):
+            return value
+
+        def substitute(match: re.Match[str]) -> str:
+            name = match.group(1)
+            if name not in placeholders:
+                raise SyncError(f"Codex hooks fragment uses an unknown placeholder {{{{{name}}}}}: {path}")
+            if '"' in placeholders[name]:
+                raise SyncError(f"Placeholder {name} contains a double quote, which a hook command cannot quote.")
+            return placeholders[name]
+
+        return PLACEHOLDER_PATTERN.sub(substitute, value)
+
+    hooks = resolve(data.get("hooks")) if isinstance(data, dict) else None
+    valid = isinstance(hooks, dict) and all(
+        isinstance(groups, list) and groups and all(
+            isinstance(group, dict) and isinstance(group.get("hooks"), list) and group["hooks"]
+            and all(_managed_handler(handler) for handler in group["hooks"])
+            for group in groups
+        )
+        for groups in hooks.values()
+    )
+    if not valid:
+        raise SyncError(f"Codex hooks fragment must hold event groups whose handlers carry the marker: {path}")
+    return hooks
+
+
+class HooksFile:
+    """`hooks.json` beside `config.toml`: only the handlers whose `statusMessage` is the marker are managed."""
+
+    def __init__(self, config: Path) -> None:
+        self.path = hooks_path(config)
+        self.data: dict | None = None
+        self.bom = False
+        if self.path.is_symlink() or (self.path.exists() and not self.path.is_file()):
+            raise SyncError(f"Codex hooks file is not a regular file: {self.path}")
+        if not self.path.exists():
+            return
+        raw = self.path.read_bytes()
+        self.bom = raw.startswith(b"\xef\xbb\xbf")
+        try:
+            data = json.loads(raw.decode("utf-8-sig")) if raw.strip() else {}
+        except (UnicodeDecodeError, ValueError) as exc:
+            raise SyncError(f"Codex hooks file is not valid UTF-8 JSON and will not be rewritten: {self.path}") from exc
+        events = data.get("hooks", {}) if isinstance(data, dict) else None
+        if not isinstance(events, dict) or not all(isinstance(groups, list) for groups in events.values()):
+            raise SyncError(f"Codex hooks file has no object of event lists under `hooks`: {self.path}")
+        self.data = data
+
+    def managed(self) -> dict[str, list]:
+        """The groups holding a managed handler, by event."""
+        events = (self.data or {}).get("hooks", {})
+        found = {
+            event: [g for g in groups if isinstance(g, dict) and any(map(_managed_handler, g.get("hooks") or []))]
+            for event, groups in events.items()
+        }
+        return {event: groups for event, groups in found.items() if groups}
+
+    def current(self, wanted: dict[str, list]) -> bool:
+        return self.managed() == wanted
+
+    def _without_managed(self) -> dict:
+        data = copy.deepcopy(self.data or {})
+        events = data.get("hooks", {})
+        for event in list(events):
+            kept = []
+            for group in events[event]:
+                handlers = group.get("hooks") if isinstance(group, dict) else None
+                if isinstance(handlers, list) and any(map(_managed_handler, handlers)):
+                    group = {**group, "hooks": [h for h in handlers if not _managed_handler(h)]}
+                    if not group["hooks"]:
+                        continue
+                kept.append(group)
+            if kept:
+                events[event] = kept
+            else:
+                del events[event]
+        return data
+
+    def _write(self, data: dict) -> str | None:
+        """Write `data`, backing up a file that holds more than managed hooks; return the backup path."""
+        backup = None
+        unmanaged = self._without_managed()
+        if self.data is not None and (unmanaged.get("hooks") or set(unmanaged) - {"hooks"}):
+            backup = _backup_path(self.path)
+            shutil.copy2(self.path, backup)
+        text = json.dumps(data, indent=2, ensure_ascii=False) + "\n"
+        _write_atomic(self.path, (b"\xef\xbb\xbf" if self.bom else b"") + text.encode("utf-8"))
+        return os.fspath(backup) if backup else None
+
+    def install(self, wanted: dict[str, list]) -> tuple[str, str | None]:
+        if self.current(wanted):
+            return "unchanged", None
+        data = self._without_managed()
+        events = data.setdefault("hooks", {})
+        for event, groups in wanted.items():
+            events.setdefault(event, []).extend(copy.deepcopy(groups))
+        return "installed", self._write(data)
+
+    def remove(self) -> tuple[str, str | None]:
+        if not self.managed():
+            return ("absent" if self.data is None else "preserved"), None
+        data = self._without_managed()
+        if not data.get("hooks") and set(data) <= {"hooks"}:
+            self.path.unlink()  # the file held only the managed hooks
+            return "removed", None
+        return "removed", self._write(data)
+
+
+def _hooks_notices(status: str, backup: str | None, path: Path) -> list[str]:
+    notices = []
+    if status == "installed":
+        notices.append(
+            f"Codex Stop hook (Agent Context finisher check) installed or changed in '{path}': Codex skips it until "
+            "you trust it through /hooks, and again after each change."
+        )
+    if backup:
+        notices.append(f"Codex hooks file was backed up to '{backup}'.")
+    return notices
+
+
 def config_fragment(
     action: str,
     config: Path,
@@ -807,6 +955,9 @@ def config_fragment(
     items = [] if action == "remove" else load_fragment(fragment, placeholders, overlay)
     # Only a run that names the registry manages the rules file; every removal removes it.
     rules = RulesFile(config) if action == "remove" or overlay is not None else None
+    # Read before any write, so a hooks file that cannot be rewritten stops the run first.
+    hooks = HooksFile(config)
+    wanted_hooks = None if action == "remove" else load_hooks_fragment(fragment, placeholders)
     base: dict[str, object] = {"config": os.fspath(config)}
     if overlay is not None:
         base["permissionProfile"] = overlay.profile
@@ -818,10 +969,13 @@ def config_fragment(
         # write preserves the existing permission policy and its matching rules.
         backup = document.save(plan.text) if changed else None
         rules_status = rules.remove()
+        hooks_status, hooks_backup = hooks.remove()
+        extra = {"rules": rules_status, "hooks": hooks_status,
+                 "notices": _hooks_notices(hooks_status, hooks_backup, hooks.path)}
         if not changed:
-            status = "removed" if rules_status == "removed" else "absent"
-            return {"status": status, **base, "backup": None, "removed": 0, "rules": rules_status}, 0
-        return {"status": "removed", **base, "backup": backup, "removed": plan.removed, "rules": rules_status}, 0
+            status = "removed" if "removed" in (rules_status, hooks_status) else "absent"
+            return {"status": status, **base, "backup": None, "removed": 0, **extra}, 0
+        return {"status": "removed", **base, "backup": backup, "removed": plan.removed, **extra}, 0
 
     plan = build_plan(document, items, remove=False)
     if action == "check":
@@ -829,10 +983,11 @@ def config_fragment(
         if rules is not None:
             rules.assert_replaceable()
             rules_current = rules.text == overlay.rules
-        if plan.text == document.text and rules_current:
+        hooks_current = wanted_hooks is None or hooks.current(wanted_hooks)
+        if plan.text == document.text and rules_current and hooks_current:
             return {"status": "present", **base}, 0
         managed = any(s.managed for s in parse_statements(document.text, "Codex config"))
-        managed = managed or (rules is not None and rules.managed)
+        managed = managed or (rules is not None and rules.managed) or bool(hooks.managed())
         return {"status": "different" if managed else "absent", **base}, 3
 
     if rules is not None:
@@ -850,10 +1005,16 @@ def config_fragment(
             # config keeps no prompts until setup runs again.
             rules.restore()
         raise
-    if plan.text == document.text and rules_status not in ("installed", "removed"):
+    # The Stop hook comes last: Codex skips a new or changed hook until the user trusts it.
+    hooks_status, hooks_backup = hooks.install(wanted_hooks) if wanted_hooks is not None else (None, None)
+    notices = _hooks_notices(hooks_status or "", hooks_backup, hooks.path)
+    if (
+        plan.text == document.text and rules_status not in ("installed", "removed")
+        and hooks_status != "installed"
+    ):
         return {
             "status": "unchanged", **base, "backup": None, "inserted": 0, "replaced": 0, "adopted": 0, "removed": 0,
-            "rules": rules_status,
+            "rules": rules_status, "hooks": hooks_status, "notices": notices,
         }, 0
     return {
         "status": "installed",
@@ -864,6 +1025,8 @@ def config_fragment(
         "adopted": plan.adopted,
         "removed": plan.removed,
         "rules": rules_status,
+        "hooks": hooks_status,
+        "notices": notices,
     }, 0
 
 

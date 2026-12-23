@@ -409,7 +409,7 @@ function Get-ClientFragmentPathspecs {
     }
     # Portable native-config fragments merged by -ClaudeSettingsSync / -CodexConfigSync.
     $configFragments = @{
-        Codex = 'setup/codex-local/config.fragment.toml'
+        Codex = @('setup/codex-local/config.fragment.toml', 'setup/codex-local/hooks.fragment.json')
         Claude = 'setup/claude-local/settings.fragment.json'
     }
     $pathspecs = @()
@@ -4038,6 +4038,10 @@ function Invoke-NativeConfigPlan {
     if ($preserved.Count -gt 0) {
         $Warnings.Add("$($Plan.Definition.Label) left user-modified value(s) unchanged: $($preserved -join ', ').") | Out-Null
     }
+    # The Codex helper's notices, such as trusting a new or changed Stop hook through /hooks.
+    foreach ($notice in @(Get-ObjectProperty $result 'notices' @())) {
+        $Warnings.Add([string]$notice) | Out-Null
+    }
     if ($Plan.Action -eq 'remove') {
         return New-NativeConfigState -Enabled $false -TargetPath $Plan.Definition.TargetPath
     }
@@ -5675,8 +5679,6 @@ function Invoke-AgentContextSkillSync {
                 (([DateTime]::UtcNow - $lastFetchAttemptUtc).TotalMinutes -lt $FetchIntervalMinutes)
             $attemptStartedUtc = [DateTime]::UtcNow
             $repository = Initialize-Repository -Path $RepositoryPath -Url $RepositoryUrl -Branch $Branch -GitUserName $GitUserName -SkipUpdate:$skipFetch -AllowUnrelatedLocalChanges -ProtectedPathspecs $pathspecs -NoClone
-            # Setup and validation pin the state to the checkout's origin; so does the sync.
-            $null = Read-SetupState -StatePath (Join-Path $AgentsPath 'agent-context.setup-state.json') -ExpectedRepositoryIdentity $repository.Identity
             $head = $repository.Head
             $previousHead = $repository.PreviousHead
             $fetched = [bool]$repository.Fetched
