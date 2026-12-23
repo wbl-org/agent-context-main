@@ -119,6 +119,10 @@ class CollectTests(TranscriptCase):
                 "type": "queued_command", "commandMode": "task-notification",
                 "prompt": "<task-notification>\n<task-id>bg-1</task-id>\n<status>completed</status>\n</task-notification>",
             }}),
+            json.dumps({"type": "attachment", "attachment": {
+                "type": "queued_command", "commandMode": "prompt",
+                "prompt": "why did <task-id>bg-2</task-id> say <status>completed</status>?",
+            }}),
         )
         self.assertEqual(facts["background"], {"bg-2": "python other.py"})
 

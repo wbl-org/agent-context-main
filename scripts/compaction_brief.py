@@ -132,7 +132,9 @@ def collect(transcript: Path) -> dict[str, Any]:
     for event in events(transcript):
         cwd = str(event.get("cwd") or cwd)
         attached = event.get("attachment")
-        if isinstance(attached, dict) and attached.get("type") == "queued_command":
+        # A notification delivered mid-turn arrives as a queued attachment; a queued prompt can only quote one.
+        if isinstance(attached, dict) and attached.get("type") == "queued_command" \
+                and attached.get("commandMode") == "task-notification":
             ended.update(task for task, _status in NOTIFICATION.findall(str(attached.get("prompt", ""))))
         said = human_text(event)
         if said:
