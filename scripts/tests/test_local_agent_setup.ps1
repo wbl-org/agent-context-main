@@ -2042,7 +2042,7 @@ function Invoke-AgentContextSkillSync {
     Assert-True (@(Get-BackupItems $nativeConfig).Count -eq 1) 'the config merge should back up the changed file once'
     $nativeStopHooks = @((Get-Content -LiteralPath $nativeHooks -Raw | ConvertFrom-Json).hooks.Stop | ForEach-Object { $_.hooks })
     Assert-True ((@($nativeStopHooks | Where-Object { $_.command -eq 'user-stop' })).Count -eq 1) 'the hooks merge should keep the user Stop hook'
-    Assert-True ((@($nativeStopHooks | Where-Object { $_.statusMessage -eq 'Agent Context finisher check' -and $_.commandWindows -like '*finisher_check.py*' })).Count -eq 1) 'the hooks merge should add the managed Codex Stop hook'
+    Assert-True ((@($nativeStopHooks | Where-Object { $_.PSObject.Properties['statusMessage'] -and $_.statusMessage -eq 'Agent Context finisher check' -and $_.commandWindows -like '*finisher_check.py*' })).Count -eq 1) 'the hooks merge should add the managed Codex Stop hook'
     Assert-True ((@($nativeFirst.warnings) | Where-Object { $_ -like 'Codex Stop hook*trust it through /hooks*' }).Count -eq 1) 'setup should tell the user to trust the new Codex Stop hook'
     $nativeState = Get-Content -LiteralPath $nativeStatePath -Raw | ConvertFrom-Json
     Assert-True ([bool]$nativeState.claudeSettingsSync.enabled -and ($nativeState.claudeSettingsSync.targetPath -eq $nativeSettings)) 'setup state should record the settings fragment target'
