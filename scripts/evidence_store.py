@@ -497,7 +497,11 @@ class EvidenceStore:
                     raise EvidenceError(f"invalid plan {relative}: {errors}")
             elif section == "runs":
                 from dev_run import load_index, record_errors
-                errors = record_errors(json.loads(text), path, load_index(self.root))
+                from pipeline_gate import gate_errors
+                record = json.loads(text)
+                errors = record_errors(record, path, load_index(self.root))
+                if not errors and relative not in existing:
+                    errors = gate_errors(record)
                 if errors:
                     raise EvidenceError(f"invalid run {relative}: {errors}")
             elif section == "metrics":
@@ -625,9 +629,11 @@ class EvidenceStore:
                     raise EvidenceError("published paths changed before verification; local candidate preserved")
                 if verified == parent:
                     # Nobody else published: the remote refused the push itself, and a retry would be refused again.
-                    status = push_ref_status(result.stdout) or "no ref status reported"
+                    # Without a ref status, a timeout or a network failure is as likely as a refusal.
+                    status = push_ref_status(result.stdout)
+                    outcome = "was refused" if status else "failed or was refused"
                     raise EvidenceError(
-                        f"evidence Git push was refused while the remote did not move ({status}); this is not a concurrent "
+                        f"evidence Git push {outcome} while the remote did not move ({status or 'no ref status reported'}); this is not a concurrent "
                         "publication: verify repository access, permissions, branch protection and the network; "
                         "local candidate preserved"
                     )
