@@ -541,6 +541,9 @@ def fetch_scoped_log(
     return result.stdout, ""
 
 
+TERMINAL_ESCAPE = re.compile(rb"\x1b\[[0-?]*[ -/]*[@-~]")
+
+
 def repo_api_target(repo: str | None, repo_root: Path) -> tuple[list[str], str] | None:
     """The `gh api` host option and the REST path prefix of the repository, or None when it is unknown."""
     repo_slug = repo or fetch_repo_slug(repo_root)
@@ -555,7 +558,11 @@ def fetch_job_log(job_id: str, repo_root: Path, repo: str | None = None) -> tupl
     if not target:
         return "", "Error: unable to resolve repository name for job logs."
     hostname, prefix = target
-    returncode, stdout_bytes, stderr = run_gh_command_raw(["api", *hostname, f"{prefix}/actions/jobs/{job_id}/logs"], cwd=repo_root)
+    args = ["api", *hostname, f"{prefix}/actions/jobs/{job_id}/logs"]
+    returncode, stdout_bytes, stderr = run_gh_command_raw(args, cwd=repo_root)
+    if returncode != 0 and "--allow-escape-sequences" in stderr:
+        returncode, stdout_bytes, stderr = run_gh_command_raw([*args, "--allow-escape-sequences"], cwd=repo_root)
+        stdout_bytes = TERMINAL_ESCAPE.sub(b"", stdout_bytes)
     if returncode != 0:
         message = (stderr or stdout_bytes.decode(errors="replace")).strip()
         return "", message or "gh api job logs failed"

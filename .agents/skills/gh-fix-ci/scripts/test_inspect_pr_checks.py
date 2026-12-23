@@ -321,6 +321,17 @@ class InspectPrChecksTests(unittest.TestCase):
                     self.assertEqual(inspect_pr_checks.fetch_annotations("5", Path("."), "owner/repo"), (expected, ""))
                 self.assertEqual(calls, [["api", "--paginate", "/repos/owner/repo/check-runs/5/annotations?per_page=100"]])
 
+    def test_job_log_with_escape_sequences_is_fetched_again_and_cleaned(self):
+        refusal = "the response contains terminal escape sequences; pass --allow-escape-sequences"
+
+        def run(args, cwd):
+            if "--allow-escape-sequences" in args:
+                return 0, b"\x1b[31mFAIL\x1b[0m suite", ""
+            return 1, b"", refusal
+
+        with mock.patch.object(inspect_pr_checks, "run_gh_command_raw", run):
+            self.assertEqual(inspect_pr_checks.fetch_job_log("5", Path("."), "owner/repo"), ("FAIL suite", ""))
+
     def test_an_enterprise_host_is_kept_for_gh(self):
         self.assertEqual(inspect_pr_checks.repo_from_url("https://GitHub.com/owner/repo/pull/12"), "owner/repo")
         self.assertEqual(inspect_pr_checks.repo_from_url("https://ghe.example.com/owner/repo/pull/12"), "ghe.example.com/owner/repo")
