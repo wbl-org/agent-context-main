@@ -656,38 +656,60 @@ def remove_link(link: Path) -> None:
         raise LinkError(f"{link} still exists after deleting the link")
 
 
+def guard_token(guard: Path) -> str | None:
+    """The token a takeover guard holds; None when it is gone or unreadable."""
+    try:
+        return guard.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        return None
+
+
+def delete_guard(guard: Path, token: str) -> None:
+    """Delete the takeover guard only while it still holds `token`: another process may have replaced it."""
+    if guard_token(guard) == token:
+        guard.unlink(missing_ok=True)
+
+
 def replace_stale_lock(store_entry: Path) -> bool:
     """Delete a stale lock while holding the takeover guard; False when another process holds the guard.
 
     The age is read again under the guard: a process that saw the old lock
-    before another one replaced it finds the fresh lock and keeps it.
+    before another one replaced it finds the fresh lock and keeps it. The guard
+    holds a token of its creator, and a guard is deleted only while it holds
+    the token its deleter created or read, so no process deletes a guard that
+    another one took meanwhile.
     """
     guard = store_entry / TAKEOVER
+    token = os.urandom(16).hex()
     try:
         descriptor = os.open(guard, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
     except FileExistsError:
+        stale_token = guard_token(guard)
         try:
             guard_age = time.time() - os.stat(guard).st_mtime
         except FileNotFoundError:
             return True
-        if guard_age < STALE_TAKEOVER_SECONDS:
+        if guard_age < STALE_TAKEOVER_SECONDS or stale_token is None:
             return False
         # A process died while holding the guard; the next attempt takes it.
-        guard.unlink(missing_ok=True)
+        delete_guard(guard, stale_token)
         return True
     try:
+        os.write(descriptor, token.encode("ascii"))
         age = lock_age(store_entry)
         if age is not None and age >= STALE_LOCK_SECONDS:
             (store_entry / LOCK).unlink(missing_ok=True)
         return True
     finally:
         os.close(descriptor)
-        guard.unlink(missing_ok=True)
+        delete_guard(guard, token)
 
 
 def take_lock(store_entry: Path) -> None:
     """Create the entry's lock; a lock older than three hours is left by a dead run and replaced."""
-    for _attempt in range(3):
+    # A stale guard and a stale lock take one attempt each before the lock can be created, and a
+    # guard another process replaced meanwhile one more.
+    for _attempt in range(4):
         try:
             descriptor = os.open(store_entry / LOCK, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
         except FileExistsError:

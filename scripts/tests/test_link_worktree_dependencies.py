@@ -393,6 +393,39 @@ class LinkWorktreeDependenciesTests(unittest.TestCase):
         self.assertLess(links.lock_age(store_entry), 60)
         self.assertFalse((store_entry / links.TAKEOVER).exists())
 
+    def test_guard_replaced_while_held_is_kept(self):
+        store_entry = self.lock_entry(lock_age=links.STALE_LOCK_SECONDS + 60)
+        guard = store_entry / links.TAKEOVER
+        real_age = links.lock_age
+
+        def another_process_takes_the_guard(entry):
+            # This process stalled past the guard's staleness: another one deleted its guard and took its own.
+            guard.write_text("other", encoding="utf-8")
+            return real_age(entry)
+
+        with mock.patch.object(links, "lock_age", side_effect=another_process_takes_the_guard):
+            self.assertTrue(links.replace_stale_lock(store_entry))
+
+        self.assertEqual(guard.read_text(encoding="utf-8"), "other")
+
+    def test_stale_guard_replaced_before_its_deletion_is_kept(self):
+        store_entry = self.lock_entry(lock_age=links.STALE_LOCK_SECONDS + 60, guard_age=links.STALE_TAKEOVER_SECONDS + 60)
+        guard = store_entry / links.TAKEOVER
+        real_token = links.guard_token
+        reads = []
+
+        def replaced_before_the_deletion(path):
+            if reads:
+                # Another process deleted the stale guard and took a fresh one after its age was read.
+                guard.write_text("fresh", encoding="utf-8")
+            reads.append(path)
+            return real_token(path)
+
+        with mock.patch.object(links, "guard_token", side_effect=replaced_before_the_deletion):
+            self.assertTrue(links.replace_stale_lock(store_entry))
+
+        self.assertEqual(guard.read_text(encoding="utf-8"), "fresh")
+
     def test_remove_link_refuses_a_real_directory(self):
         real = self.base / "real"
         real.mkdir()
