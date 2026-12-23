@@ -1736,6 +1736,28 @@ function Get-ClaudeAgentTeamWarnings {
     return $warnings
 }
 
+function Get-ShellToolWarnings {
+    <#
+    The bootstrap tells every client to search with rg (ripgrep). Claude Code's
+    Grep tool bundles its own, but a shell command such as Codex's `rg -n`
+    fails when rg is not on PATH. Setup installs no software, so a missing rg
+    is only a warning naming the install command and the fallback.
+    #>
+    param(
+        [AllowEmptyString()][string]$RipgrepPath = $(
+            $command = Get-Command 'rg' -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+            if ($null -ne $command) { $command.Source } else { '' }
+        ),
+        [bool]$WindowsHost = ($env:OS -eq 'Windows_NT')
+    )
+
+    if (-not [string]::IsNullOrWhiteSpace($RipgrepPath)) {
+        return @()
+    }
+    $install = if ($WindowsHost) { 'winget install --id BurntSushi.ripgrep.MSVC --exact' } else { "your package manager's ripgrep package" }
+    return @("rg (ripgrep) is not on PATH, so the bootstrap's rg searches fail in shell commands; install it with $install and restart the clients, or search with git grep -n meanwhile.")
+}
+
 function Get-ClaudeHiddenSkillWarnings {
     <#
     .SYNOPSIS
@@ -4434,9 +4456,7 @@ function Test-AgentContextSetup {
         $warnings.Add($requiredWarning) | Out-Null
     }
 
-    # The gate protects ssh.github.com only as ssh://[git@]ssh.github.com:443/..., so no other form of it warns.
-    if (($identity -in @('github.com/wbld4a/agent-context', 'github.com/wbl-org/agent-context')) -or
-        (($identity -in @('ssh.github.com/wbld4a/agent-context', 'ssh.github.com/wbl-org/agent-context')) -and ($origin -match '^(?i)ssh://(git@)?ssh\.github\.com:443/'))) {
+    if ($identity -in @('github.com/wbld4a/agent-context', 'github.com/wbl-org/agent-context', 'ssh.github.com/wbld4a/agent-context', 'ssh.github.com/wbl-org/agent-context')) {
         $signingWarning = Get-MainSigningWarning -RepositoryPath $RepositoryPath
         if ($null -ne $signingWarning) {
             $warnings.Add($signingWarning) | Out-Null
@@ -4608,6 +4628,10 @@ function Test-AgentContextSetup {
         catch {
             $errors.Add($_.Exception.Message) | Out-Null
         }
+    }
+
+    if (@($clientsToValidate).Count -gt 0) {
+        foreach ($toolWarning in @(Get-ShellToolWarnings)) { $warnings.Add($toolWarning) | Out-Null }
     }
 
     $uiMcpClients = @(@($clientsToValidate) + @($NativeConfigClients) | Where-Object { $_ } | Sort-Object -Unique)
