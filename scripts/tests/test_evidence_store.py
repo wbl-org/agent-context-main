@@ -451,5 +451,22 @@ class SnapshotStoreRootTests(unittest.TestCase):
             self.assertIsNone(evidence.snapshot_store_root(main / "logs"))
 
 
+class NetworkPromptTests(EvidenceStoreTestCase):
+    def test_only_the_commands_that_reach_the_remote_run_without_a_prompt(self):
+        store = self.store("prompt-guard")
+        done = subprocess.CompletedProcess([], 0, b"", b"")
+        with patch.object(evidence, "run_bounded", return_value=done) as run:
+            store.git("fetch", "--quiet")
+            store.git("push", "--porcelain")
+            store.git("rev-parse", "HEAD")
+            store.git("fetch", env={"FIXTURE_TOKEN_HEADER": "fixture-value"})
+        fetch, push, local, supplied = (call.kwargs["env"] for call in run.call_args_list)
+        for environment in (fetch, push, supplied):
+            self.assertEqual(environment["GIT_ASKPASS"], "")
+            self.assertEqual(environment["GIT_LITERAL_PATHSPECS"], "1")
+        self.assertNotEqual(local.get("GIT_ASKPASS"), "")
+        self.assertEqual(supplied["FIXTURE_TOKEN_HEADER"], "fixture-value")
+
+
 if __name__ == "__main__":
     unittest.main()

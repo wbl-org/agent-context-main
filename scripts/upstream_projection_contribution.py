@@ -23,7 +23,7 @@ from publish_repository_projection import (
     projection_source_sha,
 )
 from repository_identity import canonical_repository
-from script_helpers import run_bounded, GIT_TIMEOUT_SECONDS
+from script_helpers import run_bounded, GIT_TIMEOUT_SECONDS, network_git_environment
 from sync_repository_content import SyncError, SyncRule, path_is_included
 from classify_changed_paths import is_upstream_sensitive
 from validate_commit_message import is_conventional_subject, jira_keys
@@ -102,6 +102,8 @@ def _git(
     """Run Git with the caller's identity and credentials, never prompting."""
 
     command_environment = dict(environment or os.environ)
+    if arguments and arguments[0] in ("fetch", "push", "ls-remote", "clone"):
+        command_environment = network_git_environment(repository_root, command_environment)
     command_environment["GIT_TERMINAL_PROMPT"] = "0"
     try:
         result = run_bounded(["git", "-C", os.fspath(repository_root), *arguments], binary=True, input_data=input_bytes, env=command_environment, timeout=timeout)
@@ -193,10 +195,9 @@ def _map_base_to_source(
     source_root: Path,
     base_sha: str,
     profile: str,
-) -> tuple[str, tuple[SyncRule, ...], frozenset[str], frozenset[str]]:
-    """Return the source commit whose exact projection is the base tree, its rules,
-    the source paths that projection excludes (by rule or content denylist), and the
-    paths it publishes rewritten.
+) -> tuple[str, tuple[SyncRule, ...], frozenset[str]]:
+    """Return the source commit whose exact projection is the base tree, its rules, and
+    the source paths that projection excludes (by rule or content denylist) or prunes.
 
     The projection message names the source commit, and recomputing that commit's
     projection tree proves the mapping, so a forged or stale message is refused.
@@ -226,9 +227,8 @@ def _map_base_to_source(
         raise UpstreamError(
             f"{base_sha} does not match the {profile} projection of {source_sha}"
         )
-    # A pruned registry or a Markdown file without its links to withheld paths
-    # differs from its source file, so it cannot be mapped back.
-    return source_sha, rules, frozenset(snapshot.excluded_paths), frozenset(snapshot.rewritten_paths)
+    # A pruned registry differs from its source file, so it cannot be mapped back.
+    return source_sha, rules, frozenset((*snapshot.excluded_paths, *snapshot.rewritten_paths))
 
 
 def _tree_changes(source_root: Path, base_sha: str, head_sha: str) -> tuple[TreeChange, ...]:
@@ -477,16 +477,13 @@ def upstream_contribution(
             f"{work_root}/derived-main" if pull_request is not None else None,
             profile,
         )
-        source_sha, rules, excluded_paths, rewritten_paths = _map_base_to_source(
-            source_root, base_sha, profile
-        )
+        source_sha, rules, excluded_paths = _map_base_to_source(source_root, base_sha, profile)
         # A unit (skill, skill evaluation, or mod directory) with any excluded file is
-        # withheld as a whole, so a contribution cannot add files to it either. A
-        # rewritten file is refused alone: its unit stays published.
+        # withheld as a whole, so a contribution cannot add files to it either.
         withheld_units = {
             unit for unit in (_content_exclusion_unit(path) for path in excluded_paths) if unit
         }
-        folded_excluded_paths = {path.casefold() for path in (*excluded_paths, *rewritten_paths)}
+        folded_excluded_paths = {path.casefold() for path in excluded_paths}
         changes = _tree_changes(source_root, base_sha, head_sha)
         if not changes:
             raise UpstreamError(f"{provenance} changes nothing relative to its base")
@@ -505,7 +502,7 @@ def upstream_contribution(
         ]
         if excluded:
             raise UpstreamError(
-                f"Paths excluded or rewritten by the {profile} profile cannot be upstreamed: "
+                f"Paths excluded by the {profile} profile cannot be upstreamed: "
                 + ", ".join(excluded)
             )
         sensitive = tuple(change.path for change in changes if _is_sensitive(change.path))

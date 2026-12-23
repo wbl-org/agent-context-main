@@ -1083,5 +1083,15 @@ class NetworkGitTests(unittest.TestCase):
         self.assertIn("fatal:", error)
 
 
+    def test_a_given_base_keeps_the_callers_variables_and_still_guards_the_prompts(self):
+        base = {"FIXTURE_TOKEN_HEADER": "fixture-value", "GIT_ASKPASS": "fixture-program", "PATH": os.environ.get("PATH", "")}
+        with mock.patch.dict(os.environ, {"FIXTURE_ONLY_IN_THE_PROCESS": "1"}):
+            environment = script_helpers.network_git_environment(self.root, base)
+        self.assertEqual(environment["FIXTURE_TOKEN_HEADER"], "fixture-value")
+        self.assertEqual(environment["GIT_ASKPASS"], "")
+        self.assertEqual(environment["GIT_TERMINAL_PROMPT"], "0")
+        self.assertNotIn("FIXTURE_ONLY_IN_THE_PROCESS", environment)
+
+
 if __name__ == "__main__":
     unittest.main()

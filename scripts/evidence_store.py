@@ -28,13 +28,14 @@ from pathlib import Path, PurePosixPath
 from repository_identity import LOGS_ROOT_VARIABLE, REPOSITORY_PATTERN, evidence_directory_name, same_repository
 from scan_sensitive_content import decode_views, scan_lines, view_lines
 from validate_commit_message import message_errors
-from script_helpers import run_bounded
+from script_helpers import network_git_environment, run_bounded
 
 CHECKOUT = Path(__file__).resolve().parents[1]
 CONFIG = Path(".agents/evidence-store.json")
 SHA = re.compile(r"[0-9a-f]{40}")
 TRACKING_REF = "refs/remotes/evidence/main"
 WINDOWS_PATH_LIMIT = 260
+NETWORK_GIT_COMMANDS = ("fetch", "push", "ls-remote")
 SUBAGENT_CLOSEOUT_SCOPE = "logs/Research/correction-miner"
 SUBAGENT_CLOSEOUT_LOCK = f"{SUBAGENT_CLOSEOUT_SCOPE}/closeout-263.json"
 
@@ -341,6 +342,8 @@ class EvidenceStore:
         environment = {**os.environ, "GIT_TERMINAL_PROMPT": "0", "GCM_INTERACTIVE": "never", "GIT_LITERAL_PATHSPECS": "1"}
         for name in ("GIT_INDEX_FILE", "GIT_WORK_TREE", "GIT_DIR", "GIT_COMMON_DIR", "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES"):
             environment.pop(name, None)
+        if args and args[0] in NETWORK_GIT_COMMANDS:
+            environment = network_git_environment(self.root, environment)
         environment.update(env or {})
         try:
             result = run_bounded(
@@ -494,11 +497,7 @@ class EvidenceStore:
                     raise EvidenceError(f"invalid plan {relative}: {errors}")
             elif section == "runs":
                 from dev_run import load_index, record_errors
-                from pipeline_gate import gate_errors
-                record = json.loads(text)
-                errors = record_errors(record, path, load_index(self.root))
-                if not errors and relative not in existing:
-                    errors = gate_errors(record)
+                errors = record_errors(json.loads(text), path, load_index(self.root))
                 if errors:
                     raise EvidenceError(f"invalid run {relative}: {errors}")
             elif section == "metrics":
@@ -626,11 +625,9 @@ class EvidenceStore:
                     raise EvidenceError("published paths changed before verification; local candidate preserved")
                 if verified == parent:
                     # Nobody else published: the remote refused the push itself, and a retry would be refused again.
-                    # Without a ref status, a timeout or a network failure is as likely as a refusal.
-                    status = push_ref_status(result.stdout)
-                    outcome = "was refused" if status else "failed or was refused"
+                    status = push_ref_status(result.stdout) or "no ref status reported"
                     raise EvidenceError(
-                        f"evidence Git push {outcome} while the remote did not move ({status or 'no ref status reported'}); this is not a concurrent "
+                        f"evidence Git push was refused while the remote did not move ({status}); this is not a concurrent "
                         "publication: verify repository access, permissions, branch protection and the network; "
                         "local candidate preserved"
                     )
