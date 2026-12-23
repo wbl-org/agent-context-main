@@ -34,7 +34,7 @@ Subcommands:
   does not regenerate it: the running code must resolve that tree exactly as
   the code that froze it did, whichever commit, merge, or imported module
   changed it, so a new normalization or a change to how that tree resolves
-  fails the check. It then replays every later non-merge commit without
+  fails the check. It then replays every later non-merge commit that has a parent, without
   an `Instruction-Migration:` trailer as an upstream change: a unit it adds
   becomes protected where it reaches, a unit it removes or narrows is no longer
   required there, and a combination it adds or removes becomes expected or no
@@ -1217,7 +1217,10 @@ def resolve_merged_rewrites(ledger: Ledger, merge: dict, rewrites: dict[str, lis
                     continue
                 if holds(ledger, merge["sha"], path, unit) or not holds(ledger, merge["sha"], path, kept):
                     continue
-                bases = ledger.git.run("merge-base", "--all", sha, other).split()
+                try:
+                    bases = ledger.git.run("merge-base", "--all", sha, other).split()
+                except LedgerError:
+                    continue  # the sides share no ancestor, so nothing shows the rewrites were concurrent: report the loss
                 if any(holds(ledger, base, path, kept) for base in bases):
                     continue
                 resolved[unit] = {"unit": unit, "kind": "deduplicated", "survivor": kept, "merge": merge["sha"], "keptBy": other, "chain": chain}

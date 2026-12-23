@@ -834,13 +834,29 @@ class LedgerTests(unittest.TestCase):
                 self.assertIn(unit("docs/core.md", kept), report["warnings"][0])
 
     def test_unrelated_history_merged_into_the_range_does_not_crash_the_replay(self):
-        git(self.root, "checkout", "--quiet", "--orphan", "unrelated")
+        git(self.root, "checkout", "--quiet", "--orphan", "unrelated-root")
         git(self.root, "rm", "--quiet", "-rf", ".")
         self.write("notes.md", "# Notes\n")
         self.commit("docs: start an unrelated history")
         git(self.root, "checkout", "--quiet", "main")
-        git(self.root, "merge", "--quiet", "--no-ff", "--allow-unrelated-histories", "-m", "merge unrelated", "unrelated")
-        self.assertEqual([], self.check(migration=False)["errors"])
+        git(self.root, "merge", "--quiet", "--no-ff", "--allow-unrelated-histories", "-m", "merge unrelated-root", "unrelated-root")
+        report = self.check(migration=False)
+        self.assertEqual([], report["errors"])
+        self.assertEqual(0, report["replayedCommits"])
+
+    def test_rewrites_in_unrelated_histories_are_reported_as_a_loss_not_a_crash(self):
+        git(self.root, "checkout", "--quiet", "--orphan", "unrelated-rewrite")
+        (self.root / BASELINE).unlink()
+        self.commit("docs: copy the tree into an unrelated history")
+        self.edit("docs/core.md", PUSH_RULE, "Never push without a recorded review.")
+        self.commit("docs: shorten the push rule")
+        git(self.root, "checkout", "--quiet", "main")
+        self.edit("docs/core.md", PUSH_RULE, "Never push without two reviews.")
+        self.commit("docs: narrow the push rule")
+        git(self.root, "merge", "--quiet", "--no-ff", "--allow-unrelated-histories", "-s", "ours", "-m", "merge unrelated-rewrite", "unrelated-rewrite")
+        errors = self.check(migration=False)["errors"]
+        self.assertEqual(1, len(errors))
+        self.assertIn(unit("docs/core.md", "Never push without a recorded review."), errors[0])
 
     def test_later_edit_of_the_kept_concurrent_rewrite_needs_no_disposition(self):
         self.rewrite_push_rule_on_both_sides()
