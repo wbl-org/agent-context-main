@@ -138,6 +138,14 @@ class GateTests(unittest.TestCase):
             with self.subTest(later=later):
                 self.assertEqual(gates(record(validation=(REGRESSION, TESTS, later))), [])
 
+    def test_an_approval_revoked_later_in_the_same_line_still_counts(self):
+        for line in (
+            "review: VERDICT: APPROVE; approval was revoked",
+            "review: approved, later approval revoked",
+        ):
+            with self.subTest(line=line):
+                self.assertEqual(gates(record(validation=(REGRESSION, TESTS, line))), [])
+
     def test_a_request_for_changes_after_the_last_approval_withdraws_it(self):
         for line in (
             "review: approved at first, then requested changes",
@@ -219,6 +227,8 @@ class GateTests(unittest.TestCase):
             "tests: pending (CI)",
             "tests - pending",
             "tests: exempt (reason)",
+            "tests: passed (pending)",
+            "pytest ok (TBD).",
         ):
             with self.subTest(line=line):
                 self.assertEqual(gates(record(validation=(REGRESSION, REVIEW, line))), ["tests"])
@@ -235,6 +245,7 @@ class GateTests(unittest.TestCase):
             {"command": "pytest", "status": "Passed", "note": "tests: pending docs"},
             {"command": "pytest", "details": "status: pending docs", "status": "passed"},
             "pytest passed; status pending review",
+            "unit tests passed (pending CI)",
         ):
             with self.subTest(passing=passing):
                 self.assertEqual(gates(record(validation=(REGRESSION, REVIEW, passing))), [])

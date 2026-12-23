@@ -204,10 +204,11 @@ class ArgumentTests(unittest.TestCase):
                 self.assertIn(message, self.refused("record", "--plan", PLAN, "--row", row))
 
     def test_every_line_boundary_is_refused_before_synchronization(self):
-        for boundary in (" ", " ", "\x0b", "\x0c", "\x1c", "\x1d", "\x1e", "\x85", "\r"):
+        for boundary in ("\u2028", "\u2029", "\x0b", "\x0c", "\x1c", "\x1d", "\x1e", "\x85", "\r"):
             with self.subTest(boundary=hex(ord(boundary))):
-                self.assertIn("must fit on one line", self.refused("record", "--plan", PLAN, "--row", f"review|pr-reviewer|subagent|one{boundary}two|x"))
-                self.assertIn("must fit on one line", self.refused("record", "--plan", PLAN, "--state", f"Pull request=#1{boundary}#2"))
+                named = f"must fit on one line, without a line break or a line separator: it holds U+{ord(boundary):04X}"
+                self.assertIn(named, self.refused("record", "--plan", PLAN, "--row", f"review|pr-reviewer|subagent|one{boundary}two|x"))
+                self.assertIn(named, self.refused("record", "--plan", PLAN, "--state", f"Pull request=#1{boundary}#2"))
 
     def test_cells_keep_escaped_pipes_and_stage_and_context_lose_backticks(self):
         self.assertEqual(
@@ -613,6 +614,20 @@ class CloseTests(EvidenceTestCase):
         self.assertEqual(1, code)
         self.assertEqual({"deliveryPlan": True, "runRecord": False, "localHandoff": False}, self.validity(report))
         self.assertIn("schemaVersion must be 3", report["checks"]["runRecord"]["errors"])
+        self.assertEqual("not-attempted", report["publication"]["status"])
+        self.assertTrue((Path(report["evidence"]["root"]) / RECORD).is_file())
+        self.assertEqual(head, self.remote_head())
+
+    def test_a_record_without_its_pipeline_gates_publishes_nothing(self):
+        write(self.record, json.dumps(run_record(commitsCreated=["a" * 40], validation=["python -m unittest: OK"])))
+        head = self.remote_head()
+        code, report, _ = self.close("--projection-dir", str(self.projection))
+        self.assertEqual(1, code)
+        self.assertFalse(report["checks"]["runRecord"]["valid"])
+        self.assertEqual(
+            ["pipeline gate regression has no evidence", "pipeline gate review has no evidence"],
+            [error.split(":")[0] for error in report["checks"]["runRecord"]["errors"]],
+        )
         self.assertEqual("not-attempted", report["publication"]["status"])
         self.assertTrue((Path(report["evidence"]["root"]) / RECORD).is_file())
         self.assertEqual(head, self.remote_head())

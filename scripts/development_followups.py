@@ -21,23 +21,20 @@ no snapshot on disk, and an unconfigured checkout reads its own `logs/`.
 
 To read less, `--branch <name>` or `--target <dir>` keeps one target directory,
 `--grep <text>` keeps the follow-ups whose id or summary contains the text, `--brief`
-prints one line per follow-up and `--count` only the summary. `--older-than <days>`
-keeps the follow-ups opened at least that many days ago, the list that
-docs/follow-up-triage.md triages. Filters combine; with a target, text or age filter
-the counts of the summary are those of the matches. Without these options the output
-is unchanged.
+prints one line per follow-up and `--count` only the summary. Filters combine; with a
+target or text filter the counts of the summary are those of the matches. Without
+these options the output is unchanged.
 
 Usage:
   python scripts/development_followups.py [--logs-root <root>] [--repository owner/repo ...] [--status open|closed|all] [--legacy] [--json]
-      [--branch <name> | --target <dir>] [--grep <text>] [--older-than <days>] [--brief | --count]
+      [--branch <name> | --target <dir>] [--grep <text>] [--brief | --count]
 
 A closing entry applies to a follow-up that an earlier run opened, whatever the
-target or the repository of either run, so `--repository` still reads every
-record to match closes; runs are ordered by the time their run ID starts with, then
+target of either run; runs are ordered by the time their run ID starts with, then
 by the ID. Any other closing entry is reported as unmatched.
 
-Exit status: 0 when the report is complete, 1 when a run record of the listed
-repositories is unreadable or none is found (the report is still printed, marked
+Exit status: 0 when the report is complete, 1 when a run record is unreadable or
+the log root holds no run record (the report is still printed, marked
 incomplete), 2 when the log root cannot be read.
 """
 
@@ -48,7 +45,7 @@ import json
 import os
 import sys
 from collections.abc import Callable, Iterator
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 from pathlib import Path, PurePosixPath
 from urllib.parse import quote
 
@@ -112,24 +109,19 @@ def _record_files(source: Path | dict[str, bytes]) -> Iterator[tuple[PurePosixPa
 
 
 def load_records(source: Path | dict[str, bytes], repositories: list[str]) -> tuple[list[dict], list[str]]:
-    """Every readable run record of `source` (`logs/Development`, or its records by path), oldest first, with its target.
-
-    Each record says whether it belongs to `repositories` (`selected`; every record without them). The records of
-    other repositories are read too, since their runs may close a listed follow-up; only the selected ones warn.
-    """
+    """Every readable run record of `source` (`logs/Development`, or its records by path), oldest first, with its target."""
     wanted = _wanted_directories(repositories)
     records, warnings = [], []
     for relative, read in _record_files(source):
-        selected = not wanted or relative.parts[0].casefold() in wanted
+        if wanted and relative.parts[0].casefold() not in wanted:
+            continue
         try:
             record = json.loads(read().decode("utf-8"))
         except (OSError, UnicodeDecodeError, json.JSONDecodeError) as error:
-            if selected:
-                warnings.append(f"{relative.as_posix()}: unreadable record: {error}")
+            warnings.append(f"{relative.as_posix()}: unreadable record: {error}")
             continue
         if not isinstance(record, dict):
-            if selected:
-                warnings.append(f"{relative.as_posix()}: the record is not a JSON object")
+            warnings.append(f"{relative.as_posix()}: the record is not a JSON object")
             continue
         run_id = record.get("runId") if isinstance(record.get("runId"), str) else relative.stem
         records.append(
@@ -140,7 +132,6 @@ def load_records(source: Path | dict[str, bytes], repositories: list[str]) -> tu
                 "path": relative.as_posix(),
                 "at": _instant(record, run_id),
                 "record": record,
-                "selected": selected,
             }
         )
     records.sort(key=lambda item: (item["at"], item["runId"]))
@@ -164,26 +155,21 @@ def _entries(item: dict, field: str, warnings: list[str]) -> list[dict]:
 
 
 def collect(source: Path | dict[str, bytes], repositories: list[str] | None = None) -> dict:
-    """Build the follow-up report of the run records of `repositories` in `source` (see `load_records`).
-
-    A run of any repository can close a listed follow-up, so closes are matched over every record.
-    """
-    every, warnings = load_records(source, repositories or [])
+    """Build the follow-up report of every run record of `source` (see `load_records`)."""
+    records, warnings = load_records(source, repositories or [])
     unreadable = len(warnings)
-    records = [item for item in every if item["selected"]]
-    order = sorted(every, key=lambda item: (run_id_time(item["runId"]) or EPOCH, item["runId"]))
+    order = sorted(records, key=lambda item: (run_id_time(item["runId"]) or EPOCH, item["runId"]))
     position = {item["runId"]: index for index, item in enumerate(order)}
     follow_ups: dict[str, dict] = {}
-    for item in every:
-        notes = warnings if item["selected"] else []
-        for entry in _entries(item, "followUps", notes):
+    for item in records:
+        for entry in _entries(item, "followUps", warnings):
             identifier, summary = _text(entry.get("id")), _text(entry.get("summary"))
             if identifier is None:
-                notes.append(f"{item['path']}: a follow-up has no id")
+                warnings.append(f"{item['path']}: a follow-up has no id")
                 continue
             ref = f"{item['runId']}#{identifier}"
-            if ref in follow_ups and (follow_ups[ref]["selected"] or not item["selected"]):
-                notes.append(f"{item['path']}: follow-up {ref} is opened twice; the first is kept")
+            if ref in follow_ups:
+                warnings.append(f"{item['path']}: follow-up {ref} is opened twice; the first is kept")
                 continue
             follow_ups[ref] = {
                 "ref": ref,
@@ -197,20 +183,19 @@ def collect(source: Path | dict[str, bytes], repositories: list[str] | None = No
                 "closedBy": None,
                 "closedAt": None,
                 "resolution": None,
-                "selected": item["selected"],
             }
     unmatched = []
     for item in order:
-        notes = warnings if item["selected"] else []
-        for entry in _entries(item, "closesFollowUps", notes):
+        for entry in _entries(item, "closesFollowUps", warnings):
             ref = _text(entry.get("ref"))
             if parse_follow_up_ref(ref) is None:
-                notes.append(f"{item['path']}: a closing entry has no valid ref")
+                warnings.append(f"{item['path']}: a closing entry has no valid ref")
                 continue
             follow_up = follow_ups.get(ref)
-            if follow_up is None or position[follow_up["openedBy"]] >= position[item["runId"]]:
-                if item["selected"]:
-                    unmatched.append({"ref": ref, "closedBy": item["runId"], "target": item["target"]})
+            if follow_up is None:
+                unmatched.append({"ref": ref, "closedBy": item["runId"], "target": item["target"]})
+            elif position[follow_up["openedBy"]] >= position[item["runId"]]:
+                unmatched.append({"ref": ref, "closedBy": item["runId"], "target": item["target"]})
             elif follow_up["status"] == "open":
                 follow_up.update(
                     status="closed",
@@ -228,7 +213,7 @@ def collect(source: Path | dict[str, bytes], repositories: list[str] | None = No
         items = [text for text in map(_text, remaining) if text] if isinstance(remaining, list) else []
         if "followUps" not in record and items:
             legacy.append({"target": target, "runId": item["runId"], "items": items})
-    listed = [{key: value for key, value in entry.items() if key != "selected"} for entry in follow_ups.values() if entry["selected"]]
+    listed = list(follow_ups.values())
     return {
         "summary": {
             "records": len(records),
@@ -292,26 +277,6 @@ def narrow(report: dict, target: str | None, text: str | None) -> dict:
     return {**report, "summary": summary, "followUps": follow_ups, "unmatchedCloses": unmatched, "legacy": legacy}
 
 
-def older_than(report: dict, days: int | None, now: datetime | None = None) -> dict:
-    """Keep the follow-ups opened at least `days` days before `now`; recount them.
-
-    A follow-up without an opening time is kept, since its age is unknown. Unmatched
-    closes and legacy items have no opening time of their own and are dropped.
-    """
-    if days is None:
-        return report
-    cutoff = (now or datetime.now(timezone.utc)) - timedelta(days=days)
-    follow_ups = [entry for entry in report["followUps"] if entry["openedAt"] is None or datetime.fromisoformat(entry["openedAt"]) <= cutoff]
-    summary = {
-        **report["summary"],
-        "open": sum(1 for entry in follow_ups if entry["status"] == "open"),
-        "closed": sum(1 for entry in follow_ups if entry["status"] == "closed"),
-        "unmatchedCloses": 0,
-        "legacyRemainingItems": 0,
-    }
-    return {**report, "summary": summary, "followUps": follow_ups, "unmatchedCloses": [], "legacy": []}
-
-
 def render_summary(summary: dict) -> str:
     text = (
         f"Follow-ups: {summary['open']} open, {summary['closed']} closed, {summary['unmatchedCloses']} unmatched closes "
@@ -355,16 +320,17 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--grep", metavar="TEXT", help="Only follow-ups whose id or summary contains TEXT (case-insensitive)")
     parser.add_argument("--brief", action="store_true", help="One line per follow-up: no target line; JSON entries keep ref, status and summary")
     parser.add_argument("--count", action="store_true", help="Print only the summary (the counts of the matches when a filter is given)")
-    parser.add_argument("--older-than", type=int, metavar="DAYS", help="Only follow-ups opened at least DAYS days ago, for triage (docs/follow-up-triage.md)")
     args = parser.parse_args(argv)
     if args.target is not None and args.branch is not None:
         parser.error("--target and --branch are mutually exclusive")
-    if args.older_than is not None and args.older_than < 0:
-        parser.error("--older-than takes a number of days, 0 or more")
+    for option in ("target", "branch", "grep"):
+        value = getattr(args, option)
+        if value is not None and not value.strip():
+            parser.error(f"--{option} needs a non-empty value: an empty filter would match every follow-up")
     target = f"branches/{quote(args.branch, safe='')}" if args.branch is not None else args.target
     try:
         logs_root, source = record_source(args.repository_root, args.logs_root)
-        report = select(older_than(narrow(collect(source, args.repository), target, args.grep), args.older_than), args.status, args.legacy)
+        report = select(narrow(collect(source, args.repository), target, args.grep), args.status, args.legacy)
     except (EvidenceError, OSError, ValueError) as error:
         print(json.dumps({"status": "blocked", "error": str(error)}), file=sys.stderr)
         return 2

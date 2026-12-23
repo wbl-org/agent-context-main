@@ -106,7 +106,7 @@ class EvidencePublicationTests(EvidenceStoreTestCase):
     def test_a_failed_push_without_ref_status_and_a_fetch_failure_do_not_claim_publication_or_freshness(self):
         snapshot = self.first.sync(TARGET)
         with patch.object(self.first, "push", return_value=subprocess.CompletedProcess([], 1, b"", b"")) as push:
-            with self.assertRaisesRegex(evidence.EvidenceError, r"push was refused while the remote did not move \(no ref status reported\)"):
+            with self.assertRaisesRegex(evidence.EvidenceError, r"push failed or was refused while the remote did not move \(no ref status reported\)"):
                 self.publish(self.first, snapshot, TARGET + "/blocked.md", "blocked\n")
         self.assertEqual(1, push.call_count)
         self.first.remote = str(self.base / "missing.git")
@@ -137,6 +137,25 @@ class EvidencePublicationTests(EvidenceStoreTestCase):
         record["result"] = "partial"
         with self.assertRaisesRegex(evidence.EvidenceError, "immutable"):
             self.publish(self.second, self.second.sync(TARGET), path, json.dumps(record))
+
+    def test_a_new_run_record_without_its_pipeline_gates_is_refused(self):
+        plan_path = TARGET + "/plans/" + RUN + "/implementation-plan.md"
+        self.publish(self.first, self.first.sync(TARGET), plan_path, self.plan())
+        snapshot = self.first.sync(TARGET)
+        record = json.loads((ROOT / "templates/development/run.json").read_text())
+        record.update(runId=RUN, startedAt="2026-10-23T12:00:00Z", completedAt="2026-10-23T12:01:00Z",
+                      workflow="agent-context-maintainer", mode="mutation", runtimeProfile="codex-local",
+                      planPath=f"plans/{RUN}/implementation-plan.md", repositoryStatus="repository-complete",
+                      target={"repository": "owner/repo", "branch": "main"}, result="completed",
+                      commitsCreated=["a" * 40], validation=["regression-finder: REGRESSION: NONE", "python -m unittest: OK"],
+                      sourceSnapshot={"instructionFingerprint": "sha256:" + "0" * 64, "processedHead": snapshot["head"]})
+        path = TARGET + "/runs/" + RUN + ".json"
+        with self.assertRaisesRegex(evidence.EvidenceError, f"invalid run {path}: .*pipeline gate review has no evidence"):
+            self.publish(self.first, snapshot, path, json.dumps(record))
+        record["validation"].append("independent review: VERDICT: APPROVE")
+        self.publish(self.first, snapshot, path, json.dumps(record))
+        published = Path(self.second.sync(TARGET)["root"]) / path
+        self.assertEqual(record, json.loads(published.read_text(encoding="utf-8")))
 
     def test_unsafe_paths_and_out_of_scope_publication_are_refused(self):
         for path in (".", "../logs/a", "logs/../secret", "logs/a:stream", "logs/NUL.txt", "logs/state.json", "logs//a", "logs/a\nb"):

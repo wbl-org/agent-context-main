@@ -931,12 +931,19 @@ def check_handoff(
 
 
 def publish(args: argparse.Namespace) -> tuple[dict[str, object], int]:
-    """Validate the given plans and run records of one run, then publish them in one commit."""
+    """Check the given run records of one run, then publish them with its plans in one commit; the store checks the plans."""
     from evidence_store import configured_store, snapshot_store_root
 
     files = [Path(value).resolve() for value in args.files]
     snapshot = snapshot_of(files[0])
-    logical = [PurePosixPath(path.relative_to(snapshot).as_posix()) for path in files]
+    outside = [path for path in files if not path.is_relative_to(snapshot)]
+    if outside:
+        raise ValueError(
+            f"files of more than one evidence snapshot: {outside[0]} is not in {snapshot}, which holds {files[0]};"
+            " publish the files of each snapshot separately"
+        )
+    given = list(files)
+    logical =[PurePosixPath(path.relative_to(snapshot).as_posix()) for path in files]
     run_ids = {run_id_of(path) for path in logical}
     if len(run_ids) != 1:
         raise ValueError(f"files of more than one run: {sorted(run_ids)}")
@@ -970,6 +977,10 @@ def publish(args: argparse.Namespace) -> tuple[dict[str, object], int]:
             files = copies
     checks = check_fields(files, root)
     check_gates(files, checks)
+    # A moved file is checked in the resynced snapshot; the report names the file the author gave.
+    names = {path.as_posix(): source.as_posix() for path, source in zip(files, given)}
+    for check in checks:
+        check["path"] = names.get(check["path"], check["path"])
     report["checks"] = checks
     if not all(check["valid"] for check in checks):
         report["publication"] = {"status": "not-attempted"}
@@ -1068,7 +1079,7 @@ def build_parser() -> argparse.ArgumentParser:
     pending.add_argument("target_directory", help="Target directory holding plans/ and runs/")
     pending.add_argument("--run-id", help="Only report this run's plan")
     pending.add_argument("--repository-root", default=str(CHECKOUT), help="Agent Context governance checkout")
-    release = commands.add_parser("publish", help="Validate plans and run records of one run, then publish them")
+    release = commands.add_parser("publish", help="Check the run records of one run here, then publish them with its plans, which the evidence store checks")
     release.add_argument("files", nargs="+", help="Plan or run record files in an evidence snapshot")
     release.add_argument(
         "--base",

@@ -61,7 +61,9 @@ REVIEW_RE = re.compile(r"review|\bverdict\b", re.IGNORECASE)
 NOT_RUN_RE = re.compile(
     r"\bnot[- ](?:run|executed)\b|\bno\s+tests?\s+(?:were\s+)?(?:run|executed)\b"
     r"|(?:^|[:=—-]\s*)(?:(?:pending|tbd|todo)\s*(?:\([^)]*\))?|exempt)\s*\.?\s*$"
-    r"|\bexempt\s*\(\s*(?:<[^)]*|reason\s*)?\)",
+    r"|\bexempt\s*\(\s*(?:<[^)]*|reason\s*)?\)"
+    # A bare pending note that ends the entry, as in "tests: passed (pending)", leaves its result pending.
+    r"|\(\s*(?:pending|tbd|todo)\s*\)\s*\.?\s*$",
     re.IGNORECASE,
 )
 TEST_RE = re.compile(
