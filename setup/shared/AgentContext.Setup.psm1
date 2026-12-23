@@ -5675,8 +5675,6 @@ function Invoke-AgentContextSkillSync {
                 (([DateTime]::UtcNow - $lastFetchAttemptUtc).TotalMinutes -lt $FetchIntervalMinutes)
             $attemptStartedUtc = [DateTime]::UtcNow
             $repository = Initialize-Repository -Path $RepositoryPath -Url $RepositoryUrl -Branch $Branch -GitUserName $GitUserName -SkipUpdate:$skipFetch -AllowUnrelatedLocalChanges -ProtectedPathspecs $pathspecs -NoClone
-            # Setup and validation pin the state to the checkout's origin; so does the sync.
-            $null = Read-SetupState -StatePath (Join-Path $AgentsPath 'agent-context.setup-state.json') -ExpectedRepositoryIdentity $repository.Identity
             $head = $repository.Head
             $previousHead = $repository.PreviousHead
             $fetched = [bool]$repository.Fetched
