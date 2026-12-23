@@ -4456,7 +4456,9 @@ function Test-AgentContextSetup {
         $warnings.Add($requiredWarning) | Out-Null
     }
 
-    if ($identity -in @('github.com/wbld4a/agent-context', 'github.com/wbl-org/agent-context', 'ssh.github.com/wbld4a/agent-context', 'ssh.github.com/wbl-org/agent-context')) {
+    # The gate protects ssh.github.com only as ssh://[git@]ssh.github.com:443/..., so no other form of it warns.
+    if (($identity -in @('github.com/wbld4a/agent-context', 'github.com/wbl-org/agent-context')) -or
+        (($identity -in @('ssh.github.com/wbld4a/agent-context', 'ssh.github.com/wbl-org/agent-context')) -and ($origin -match '^(?i)ssh://(git@)?ssh\.github\.com:443/'))) {
         $signingWarning = Get-MainSigningWarning -RepositoryPath $RepositoryPath
         if ($null -ne $signingWarning) {
             $warnings.Add($signingWarning) | Out-Null
