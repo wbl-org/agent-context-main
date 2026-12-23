@@ -996,7 +996,7 @@ MAIN_PUSH_CHECKS = (
 
 
 def main_push_checks() -> list[tuple[str, Callable[[str, list[str]], None]]]:
-    """Every check the pre-push hook runs on an update of Agent Context ``main``, in order, with its report name.
+    """Every check the pre-push hook runs only on an update of Agent Context ``main``, in order, with its report name.
 
     The hook and ``git_state.py --push-preflight`` both run exactly these, so a check added to ``MAIN_PUSH_CHECKS``
     is replayed by the preflight without another edit. Functions are resolved when called, as the hook always did.
