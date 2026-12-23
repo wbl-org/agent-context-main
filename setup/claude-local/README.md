@@ -52,14 +52,16 @@ When `bounded-roles:reviewer` is listed, a Claude parent delegates the independe
 - Dispatch `bounded-roles:reviewer` without `name`; never resume it. The fresh worker reads the artifacts and relevant source at the reviewed snapshot, evaluates every required pass, and returns the independent verdict, scorecard, findings, coverage and missing evidence. It cannot invoke the skill, shell, GitHub or Jira.
 - The parent gathers missing evidence on request without suggesting findings, checks freshness before accepting the result and before publication, and starts a fresh worker if the head or material inputs changed. A missing, partial, turn-limited or stale result is incomplete, not approval; obtain a complete independent result or report blocked. When a range cannot be split into parts that each fit one bounded run, review it whole with a fresh item-6 subagent.
 - **Large ranges.** One worker reviews the whole range first, since one verdict on the whole change catches problems between files. Only when that run comes back `INCOMPLETE` at its turn limit does the parent split the range:
-  - it groups the files so that every file of the range is in exactly one group, and sends each group to a fresh worker with the whole range's brief and diff;
-  - each worker reviews its own files, and the places where its group meets the other groups, such as calls, inputs and outputs, and documented contracts.
-  
+  - it groups the files so that every file of the range is in exactly one group;
+  - it sends each group to a fresh worker with the whole range's brief and diff. The brief names that worker's group and the places where the group meets the others (calls, inputs and outputs, documented contracts), and states that the worker's verdict covers only that scope.
+
   For `review_approval.py approve`, which takes one verdict file, the parent writes a combined file:
-  - it lists each worker's group of files and that worker's verdict and findings, unchanged;
-  - its first line is `VERDICT: APPROVE` only when every group returned `VERDICT: APPROVE` on the current head and the groups cover every file of the range;
-  - a group that returns `INCOMPLETE`, `REQUEST_CHANGES` or nothing gets a fresh worker on a narrower group, or blocks the approval.
-  
+  - It names the reviewed base..head and every commit of the range.
+  - For each group, it lists the files and that worker's verdict and findings, unchanged. Blocking findings from any run on this head stay in the file, including those in the partial output of an `INCOMPLETE` report.
+  - Its first line is `VERDICT: APPROVE` only when every group returned `VERDICT: APPROVE` on the current head, the groups cover every file of the range, and no listed blocking finding is open. Otherwise its first line is `VERDICT: REQUEST_CHANGES`, and `approve` refuses it.
+  - Only a group that returned `INCOMPLETE` or nothing may go to a fresh worker on a narrower group.
+  - A `REQUEST_CHANGES` blocks until the change is fixed and reviewed again on the new head. Another worker on the same head never replaces it.
+
   An `INCOMPLETE` report never counts as an approval, alone or combined. Preserve the worker's verdict and findings unchanged; the parent performs the skill's publication, labels and reporting, without substituting its own assessment.
 - For the Agent Context pre-push gate, the parent generates the [independent brief](../../templates/development/independent-review-brief.md), materializes the exact per-commit first-parent diffs and neutral check outputs, obtains any additional checks requested by the reviewer, and records the complete independent verdict only after checking the range is unchanged. Full-tier review uses the session's model. Never record approval for partial or missing evidence; the fallback above for a range that cannot be split applies here too. Other runtimes and unrestricted independent contexts retain their existing workflow.
 
