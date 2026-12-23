@@ -6,9 +6,9 @@ user's home folder by default, where the agent clients and T3 Code keep their
 state) and the running agent sessions: Claude Code and Codex processes whose
 parent is not a process of the same program, whether or not they hold a session
 lease. A session's own helper processes (a Claude Code `rg` search server runs
-from its own executable) and the Claude desktop app are not counted, and the
-Codex threads of one app server count as one session, so the count is a lower
-bound.
+from its own executable) and the Claude desktop app are not counted. The Codex
+threads of one app server count as one session, and a Codex desktop app's own
+`codex` process counts as one, so the count is an estimate.
 
 `check` passes when the available memory and the free disk of every path are at
 least the floors of `--kind` and, for `--kind session`, the running sessions are
@@ -46,8 +46,8 @@ FLOORS = {
     "suite": {"memory": 6.0, "disk": 10.0},
 }
 AGENT_PROGRAMS = ("claude", "codex")
-# Desktop app executables share a program name with the command-line agents but are not sessions.
-DESKTOP_MARKERS = ("anthropicclaude", "\\windowsapps\\", "/windowsapps/", ".app/contents/macos/")
+# The Claude desktop app's executables share the `claude` name with Claude Code but are not sessions.
+CLAUDE_DESKTOP_MARKERS = ("anthropicclaude", "\\windowsapps\\", "/windowsapps/", ".app/contents/macos/")
 
 
 def memory_gib() -> tuple[float | None, float | None]:
@@ -164,7 +164,8 @@ def agent_sessions(processes: list[tuple[int, int, str, str]]) -> dict:
     counts = {program: 0 for program in AGENT_PROGRAMS}
     for _, parent, name, image in processes:
         program = _program(name)
-        if program not in AGENT_PROGRAMS or any(marker in image.lower() for marker in DESKTOP_MARKERS):
+        if program not in AGENT_PROGRAMS or (
+                program == "claude" and any(marker in image.lower() for marker in CLAUDE_DESKTOP_MARKERS)):
             continue
         parent_name, parent_image = by_pid.get(parent, ("", ""))
         same = (image and parent_image and image.lower() == parent_image.lower()) or (

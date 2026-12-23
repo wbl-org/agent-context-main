@@ -27,12 +27,13 @@ PROCESSES = [
     (32, 30, "claude.exe", r"C:\Users\u\AppData\Roaming\Claude\claude-code\2.0\claude.exe"),
     (40, 0, "claude", ""),
     (41, 40, "claude", ""),
+    (50, 0, "codex.exe", r"C:\Program Files\WindowsApps\OpenAI.Codex\app\codex.exe"),
 ]
 
 
 class AgentSessionsTests(unittest.TestCase):
     def test_counts_top_level_agents_only(self):
-        self.assertEqual(machine_load.agent_sessions(PROCESSES), {"claude": 4, "codex": 1})
+        self.assertEqual(machine_load.agent_sessions(PROCESSES), {"claude": 4, "codex": 2})
 
     def test_parent_of_another_program_counts(self):
         self.assertEqual(machine_load.agent_sessions([(5, 4, "codex", ""), (4, 1, "claude", "")]), {"claude": 1, "codex": 1})
