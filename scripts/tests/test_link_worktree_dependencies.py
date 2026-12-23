@@ -424,6 +424,18 @@ class LinkWorktreeDependenciesTests(unittest.TestCase):
 
         self.assertEqual(guard.read_text(encoding="utf-8"), "fresh")
 
+    def test_stale_guard_with_a_corrupt_token_is_replaced(self):
+        store_entry = self.lock_entry(lock_age=links.STALE_LOCK_SECONDS + 60, guard_age=links.STALE_TAKEOVER_SECONDS + 60)
+        guard = store_entry / links.TAKEOVER
+        stamp = guard.stat().st_mtime
+        guard.write_bytes(b"\xff\xfe")
+        os.utime(guard, (stamp, stamp))
+
+        links.take_lock(store_entry)
+
+        self.assertLess(links.lock_age(store_entry), 60)
+        self.assertFalse(guard.exists())
+
     def test_fresh_guard_is_not_read(self):
         store_entry = self.lock_entry(lock_age=links.STALE_LOCK_SECONDS + 60, guard_age=0)
 

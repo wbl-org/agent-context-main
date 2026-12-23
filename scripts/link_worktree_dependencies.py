@@ -659,10 +659,10 @@ def remove_link(link: Path) -> None:
 
 
 def guard_token(guard: Path) -> str | None:
-    """The token a takeover guard holds; None when it is gone or unreadable."""
+    """The token a takeover guard holds; None when it is gone or cannot be opened."""
     try:
-        return guard.read_text(encoding="utf-8")
-    except (OSError, UnicodeDecodeError):
+        return guard.read_bytes().decode("utf-8", errors="replace")
+    except OSError:
         return None
 
 
