@@ -677,17 +677,21 @@ def guard_age(guard: Path) -> float | None:
 def delete_guard(guard: Path, token: str) -> None:
     """Delete the takeover guard only while it still holds `token`: another process may have replaced it.
 
-    On Windows a process reading the guard keeps it from being deleted for a
-    moment: a few short retries follow, and a guard still held is left to turn
-    stale rather than failing the install.
+    On Windows another process using the guard keeps it from being read or
+    deleted for a moment: a few short retries follow, and a guard still held is
+    left to turn stale rather than failing the install.
     """
     for _attempt in range(GUARD_DELETE_ATTEMPTS):
+        current = guard_token(guard)
         try:
-            if guard_token(guard) == token:
+            if current == token:
                 guard.unlink(missing_ok=True)
-            return
+                return
+            if current is not None or not guard.exists():
+                return
         except PermissionError:
-            time.sleep(GUARD_DELETE_PAUSE_SECONDS)
+            pass
+        time.sleep(GUARD_DELETE_PAUSE_SECONDS)
 
 
 def replace_stale_lock(store_entry: Path) -> bool:
@@ -698,7 +702,8 @@ def replace_stale_lock(store_entry: Path) -> bool:
     holds a token of its creator, and a guard is deleted only while it holds
     the token its deleter created or read, so a process deletes a guard that
     another one took meanwhile only if that happens between its read and its
-    deletion. Only a guard that is stale both before and after its read is read
+    deletion, or if both are empty, as one an older version or a crash before
+    the write leaves. Only a guard that is stale both before and after its read is read
     and deleted.
     """
     guard = store_entry / TAKEOVER

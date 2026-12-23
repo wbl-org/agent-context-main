@@ -475,6 +475,20 @@ class LinkWorktreeDependenciesTests(unittest.TestCase):
 
         self.assertFalse(guard.exists())
 
+    def test_guard_unreadable_for_a_moment_is_deleted_once_readable(self):
+        guard = self.base / links.TAKEOVER
+        guard.write_text("mine", encoding="utf-8")
+        real_token = links.guard_token
+        reads = [None, None]
+
+        def unreadable_twice(path):
+            return reads.pop() if reads else real_token(path)
+
+        with mock.patch.object(links, "guard_token", side_effect=unreadable_twice), mock.patch.object(links.time, "sleep"):
+            links.delete_guard(guard, "mine")
+
+        self.assertFalse(guard.exists())
+
     def test_guard_held_by_another_process_never_fails_the_takeover(self):
         store_entry = self.lock_entry(lock_age=links.STALE_LOCK_SECONDS + 60)
         real_unlink = Path.unlink
