@@ -640,15 +640,17 @@ def _prune_registries(
     )
 
 
-# A Markdown inline link or image: optional `!`, text with at most one level of
-# nested brackets, and a target without spaces, with an optional quoted title.
+# A Markdown inline image, then an inline link whose text may hold one level of
+# brackets (such as an image badge): a target without spaces or parentheses and an
+# optional title in double quotes, single quotes or parentheses.
+_MARKDOWN_LINK_TARGET = r"\((?P<target>[^()\s]+)(?:\s+(?:\"[^\"\n]*\"|'[^'\n]*'|\([^()\n]*\)))?\s*\)"
+_MARKDOWN_IMAGE_PATTERN = re.compile(r"!\[(?P<text>[^\[\]\n]*)\]" + _MARKDOWN_LINK_TARGET)
 _MARKDOWN_LINK_PATTERN = re.compile(
-    r"(?P<image>!?)\[(?P<text>(?:[^\[\]\n]|\[[^\[\]\n]*\])*)\]"
-    r"\((?P<target>[^()\s]+)(?:\s+\"[^\"\n]*\")?\)"
+    r"\[(?P<text>(?:[^\[\]\n]|\[[^\[\]\n]*\])*)\]" + _MARKDOWN_LINK_TARGET
 )
-_MARKDOWN_FENCE_PATTERN = re.compile(r"^ {0,3}(?:```|~~~)")
-_MARKDOWN_CODE_SPAN_PATTERN = re.compile(r"`[^`\n]*`")
-_URL_SCHEME_PATTERN =re.compile(r"^[A-Za-z][A-Za-z0-9+.-]*:")
+_MARKDOWN_FENCE_PATTERN = re.compile(r"^ {0,3}(?P<fence>`{3,}|~{3,})")
+_MARKDOWN_CODE_SPAN_PATTERN = re.compile(r"(?<!`)(?P<ticks>`+)(?!`).*?(?<!`)(?P=ticks)(?!`)")
+_URL_SCHEME_PATTERN = re.compile(r"^[A-Za-z][A-Za-z0-9+.-]*:")
 
 
 def _withheld_link_target(source_path: str, target: str, published: "Callable[[str], bool]") -> bool:
@@ -670,26 +672,42 @@ def _withheld_link_target(source_path: str, target: str, published: "Callable[[s
     return not published("" if resolved == "." else resolved)
 
 
-def _unlink_withheld_targets_text(source_path: str, text: str, published: "Callable[[str], bool]") -> str:
-    """Replace each Markdown link to a withheld path by its text, outside code."""
+def _unlink_line(source_path: str, line: str, published: "Callable[[str], bool]") -> str:
+    """Replace each image, then each link, of one line that targets a withheld path by its text."""
 
-    lines = text.splitlines(keepends=True)
-    in_fence = False
-    for index, line in enumerate(lines):
-        if _MARKDOWN_FENCE_PATTERN.match(line):
-            in_fence = not in_fence
-            continue
-        if in_fence or "](" not in line:
-            continue
+    for pattern in (_MARKDOWN_IMAGE_PATTERN, _MARKDOWN_LINK_PATTERN):
         code_spans = [span.span() for span in _MARKDOWN_CODE_SPAN_PATTERN.finditer(line)]
 
         def unlink(match: re.Match[str]) -> str:
-            in_code = any(start < match.start() < end for start, end in code_spans)
+            in_code = any(start <= match.start() < end for start, end in code_spans)
             if not in_code and _withheld_link_target(source_path, match.group("target"), published):
                 return match.group("text")
             return match.group(0)
 
-        lines[index] = _MARKDOWN_LINK_PATTERN.sub(unlink, line)
+        line = pattern.sub(unlink, line)
+    return line
+
+
+def _unlink_withheld_targets_text(source_path: str, text: str, published: "Callable[[str], bool]") -> str:
+    """Replace each Markdown image or link to a withheld path by its text, outside code.
+
+    A fence closes only on a fence of the same character at least as long as the
+    one that opened it; a code span is delimited by equal backtick runs.
+    """
+
+    lines = text.splitlines(keepends=True)
+    fence = ""
+    for index, line in enumerate(lines):
+        match = _MARKDOWN_FENCE_PATTERN.match(line)
+        if match:
+            marker = match.group("fence")
+            if not fence:
+                fence = marker
+            elif marker[0] == fence[0] and len(marker) >= len(fence) and not line[match.end():].strip():
+                fence = ""
+            continue
+        if not fence and "](" in line:
+            lines[index] = _unlink_line(source_path, line, published)
     return "".join(lines)
 
 
@@ -702,49 +720,70 @@ def _unlink_withheld_targets(
 
     A link to a file or directory the projection does not publish would be broken
     in the published tree, so its text stays and its target goes. A file whose
-    rewritten text matches the denylist is withheld like any other file.
+    rewritten text matches the denylist (read as the content exclusions read a
+    blob) is withheld with its unit, like any other denied file; the reduction then
+    runs again against the smaller tree, until no file is newly withheld.
     """
 
     if not patterns:
         return snapshot
-    published_files = set(snapshot.included_paths)
-    published_directories = {
-        "/".join(parts[:depth])
-        for parts in (path.split("/") for path in published_files)
-        for depth in range(0, len(parts))
-    }
-
-    def published(path: str) -> bool:
-        return path in published_files or path in published_directories
-
-    rewritten = dict(snapshot.rewritten)
-    markdown = [
-        entry
+    registries = dict(snapshot.rewritten)
+    markdown_paths = {
+        entry.path
         for entry in snapshot.entries
         if entry.path.casefold().endswith(".md") and entry.mode != "120000"
-    ]
-    blobs = _read_blobs(source_root, (entry for entry in markdown if entry.path not in rewritten))
-    denied: set[str] = set()
-    for entry in markdown:
-        content = rewritten.get(entry.path, blobs.get(entry.path))
-        try:
-            text = content.decode("utf-8")
-        except UnicodeDecodeError:
-            continue
-        unlinked = _unlink_withheld_targets_text(entry.path, text, published)
-        if unlinked == text:
-            continue
-        if _matches_any(unlinked, patterns):
-            denied.add(entry.path)
-        else:
-            rewritten[entry.path] = unlinked.encode("utf-8")
-    kept = tuple(entry for entry in snapshot.entries if entry.path not in denied)
+    }
+    sources = dict(registries)
+    sources.update(
+        _read_blobs(
+            source_root,
+            (entry for entry in snapshot.entries if entry.path in markdown_paths and entry.path not in registries),
+        )
+    )
+    entries = snapshot.entries
+    excluded = set(snapshot.excluded_paths)
+    while True:
+        published_files = {entry.path for entry in entries}
+        published_directories = {
+            "/".join(parts[:depth])
+            for parts in (path.split("/") for path in published_files)
+            for depth in range(len(parts))
+        }
+
+        def published(path: str) -> bool:
+            return path in published_files or path in published_directories
+
+        rewritten = {path: content for path, content in registries.items() if path in published_files}
+        denied: set[str] = set()
+        for path in sorted(markdown_paths & published_files):
+            try:
+                text = sources[path].decode("utf-8")
+            except UnicodeDecodeError:
+                continue
+            unlinked = _unlink_withheld_targets_text(path, text, published)
+            if unlinked == text:
+                continue
+            content = unlinked.encode("utf-8")
+            if _blob_matches_any(content, patterns):
+                denied.add(path)
+            else:
+                rewritten[path] = content
+        if not denied:
+            break
+        units = {unit for unit in (_content_exclusion_unit(path) for path in denied) if unit}
+        dropped = {
+            entry.path
+            for entry in entries
+            if entry.path in denied or any(entry.path.casefold().startswith(unit) for unit in units)
+        }
+        excluded.update(dropped)
+        entries = tuple(entry for entry in entries if entry.path not in dropped)
     return ProjectionSnapshot(
         source_sha=snapshot.source_sha,
-        entries=kept,
-        included_paths=tuple(entry.path for entry in kept),
-        excluded_paths=tuple(sorted((*snapshot.excluded_paths, *denied))),
-        rewritten=tuple(sorted((path, content) for path, content in rewritten.items() if path not in denied)),
+        entries=entries,
+        included_paths=tuple(entry.path for entry in entries),
+        excluded_paths=tuple(sorted(excluded)),
+        rewritten=tuple(sorted(rewritten.items())),
     )
 
 
@@ -752,7 +791,7 @@ def _store_rewritten_blobs(
     repository_root: Path,
     snapshot: ProjectionSnapshot,
 ) -> ProjectionSnapshot:
-    """Write each pruned registry into the private repository and point its entry at it."""
+    """Write each rewritten file into the private repository and point its entry at it."""
 
     if not snapshot.rewritten:
         return snapshot
