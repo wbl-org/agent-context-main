@@ -3338,6 +3338,22 @@ function Get-CanonicalClients {
     return $result
 }
 
+function Get-DefaultSetupClients {
+    <#
+    .SYNOPSIS
+    Returns the clients of a setup that names none.
+    .DESCRIPTION
+    Codex and Claude are the minimum supported installation; the other clients
+    are opt-in. A client the setup state records stays selected, so a rerun
+    keeps its bootstrap current.
+    #>
+    param([Parameter(Mandatory = $true)][string]$AgentsPath)
+
+    $statePath = Join-Path (Resolve-NormalizedPath $AgentsPath) 'agent-context.setup-state.json'
+    $recorded = Get-AdapterMap (Read-SetupState -StatePath $statePath)
+    return Get-CanonicalClients (@('Codex', 'Claude') + @($recorded.Keys))
+}
+
 function Get-AdapterMap {
     param([AllowNull()][object]$State)
 
@@ -4621,7 +4637,7 @@ function Invoke-AgentContextSetup {
 function Invoke-AgentContextSetupUnlocked {
     [CmdletBinding()]
     param(
-        [ValidateSet('Codex', 'Claude', 'Copilot', 'Antigravity')][string[]]$Clients = @('Codex', 'Claude', 'Copilot', 'Antigravity'),
+        [ValidateSet('Codex', 'Claude', 'Copilot', 'Antigravity')][string[]]$Clients,
         [string]$RepositoryUrl = 'https://github.com/wbl-org/agent-context.git',
         [string]$Branch = 'main',
         [string]$RepositoryPath = (Join-Path $HOME 'agent-context'),
@@ -4649,6 +4665,7 @@ function Invoke-AgentContextSetupUnlocked {
     if (-not (Get-Command git -ErrorAction SilentlyContinue)) {
         throw 'Git is required but was not found in PATH. Install Git for Windows, restart PowerShell, and rerun setup.'
     }
+    if (-not $PSBoundParameters.ContainsKey('Clients')) { $Clients = Get-DefaultSetupClients -AgentsPath $AgentsPath }
     $selectedClients = Get-CanonicalClients $Clients
     if (($ClaudeNativeSkills -ne 'Unchanged') -and (-not ($selectedClients -contains 'Claude'))) {
         throw '-ClaudeNativeSkills Enable or Disable requires Claude in -Clients.'
@@ -6029,4 +6046,4 @@ function Get-AgentContextUiMcpFindings {
     return [PSCustomObject]@{ Errors = $errors; Warnings = $warnings }
 }
 
-Export-ModuleMember -Function Invoke-AgentContextSetup, Test-AgentContextSetup, Invoke-AgentContextSkillSync
+Export-ModuleMember -Function Get-DefaultSetupClients, Invoke-AgentContextSetup, Test-AgentContextSetup, Invoke-AgentContextSkillSync

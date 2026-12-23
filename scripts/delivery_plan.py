@@ -25,11 +25,8 @@ Applies sections 4, 10, and 12 of
   to `dev_run.py metrics --correction`. The handoff check inspects
   `--repository-root`, else the working directory's checkout when it is a
   worktree of this repository, else this script's checkout, as
-  `dev_run.py publish` does; for a run of another repository it inspects
-  `--target-root`, else the working directory's checkout when its `origin`
-  names that repository, and fails without one, with `--base` a commit of it;
-  the evidence store is always read from `--repository-root`, else this
-  script's checkout.
+  `dev_run.py publish` does; the evidence store is always read from
+  `--repository-root`, else this script's checkout.
 
 Before any synchronization, both refuse an unknown stage, a context other than
 `controller`, `subagent`, `cli-session`, or `user-session`, an unknown state
@@ -42,7 +39,7 @@ refused stays inspectable in its snapshot.
 Usage:
   python scripts/delivery_plan.py record --plan logs/Development/<owner>__<repository>/<target>/plans/<run-id>/delivery-plan.md --row "review|pr-reviewer|subagent|Approved at 1a2b3c4d5e6f|<advisory comment link>" --state "Current stage=review"
   python scripts/delivery_plan.py record --plan <plan> --row "test|implementation-tester|controller|passed|<verdict>" --state current-stage=test --handoff test=<local handoff file>
-  python scripts/delivery_plan.py close --plan <plan> [--run-record <local run record>] --row "close|agent-context-maintainer|controller|<outcome>|<evidence>" --state "Session status=SUCCESS" [--base <commit>] [--target-root <checkout>] [--dry-run]
+  python scripts/delivery_plan.py close --plan <plan> [--run-record <local run record>] --row "close|agent-context-maintainer|controller|<outcome>|<evidence>" --state "Session status=SUCCESS" [--base <commit>] [--dry-run]
 
 Exit status: 0 when every check passed and the publication succeeded, or a dry
 run passed; 1 when a check failed, the plan is already closed, or the run
@@ -64,7 +61,7 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path, PurePosixPath
 
-from dev_run import FINGERPRINT_PATTERN, DevRunError, handoff_checkout, load_index, target_checkout, validate_file
+from dev_run import FINGERPRINT_PATTERN, DevRunError, handoff_checkout, load_index, validate_file
 from evidence_store import EvidenceError, EvidenceStore, configured_store, logical_path, safe_file
 from project_development_state import RUN_ID_RE
 from resolve_lifecycle_mode import LifecycleError
@@ -524,19 +521,9 @@ def plan_check(path: Path) -> dict[str, object]:
 
 
 def handoff_check(
-    root: Path,
-    record_file: Path,
-    base: str,
-    includes: list[str],
-    allow_unrelated: bool,
-    projection_dir: str | None,
-    target_root: str | None = None,
+    root: Path, record_file: Path, base: str, includes: list[str], allow_unrelated: bool, projection_dir: str | None
 ) -> dict[str, object]:
     """The `validate_local_handoff.py` result of the run record in the snapshot.
-
-    A run of another repository is checked in its checkout: `target_root`, else
-    the working directory's when its `origin` names that repository
-    (`dev_run.target_checkout`); none of them fails the check.
 
     The state projection goes to `projection_dir`, or else to a temporary
     directory removed once the check is done; the result then names no output
@@ -545,12 +532,11 @@ def handoff_check(
     message instead of ending the command.
     """
     try:
-        target = target_checkout([record_file], target_root, command="close")
         if projection_dir:
-            return validate_handoff(root, record_file, base, includes, allow_unrelated, Path(projection_dir), target_root=target)
+            return validate_handoff(root, record_file, base, includes, allow_unrelated, Path(projection_dir))
         with tempfile.TemporaryDirectory(prefix="delivery-plan-projection-", ignore_cleanup_errors=True) as temporary:
-            result = validate_handoff(root, record_file, base, includes, allow_unrelated, Path(temporary), target_root=target)
-    except (HandoffError, DevRunError, LifecycleError, OSError, ValueError) as error:
+            result = validate_handoff(root, record_file, base, includes, allow_unrelated, Path(temporary))
+    except (HandoffError, DevRunError, LifecycleError, OSError) as error:
         return {"valid": False, "errors": [str(error)]}
     if isinstance(result.get("stateProjection"), dict):
         result["stateProjection"]["outputPath"] = None
@@ -592,13 +578,7 @@ def record(request: Request, store: EvidenceStore) -> tuple[dict, int]:
 
 
 def close(
-    request: Request,
-    store: EvidenceStore,
-    root: Path,
-    base: str,
-    projection_dir: str | None,
-    allow_unrelated: bool,
-    target_root: str | None = None,
+    request: Request, store: EvidenceStore, root: Path, base: str, projection_dir: str | None, allow_unrelated: bool
 ) -> tuple[dict, int]:
     """Run `close`: one synchronization of the target, the run record, the edit, every check, and one publication.
 
@@ -632,7 +612,7 @@ def close(
     checks = {
         "deliveryPlan": plan_check(plan_file),
         "runRecord": {"valid": run_check["valid"], "errors": run_check["errors"]},
-        "localHandoff": handoff_check(root, record_file, base, includes, allow_unrelated, projection_dir, target_root),
+        "localHandoff": handoff_check(root, record_file, base, includes, allow_unrelated, projection_dir),
     }
     return finish(store, evidence, request, report, checks, includes if published else [*includes, record_path])
 
@@ -682,14 +662,7 @@ def build_parser() -> argparse.ArgumentParser:
         metavar="FILE",
         help="Local run record of the plan's run, saved as runs/<run-id>.json; optional once that record is published",
     )
-    close_command.add_argument(
-        "--base", default="HEAD", metavar="COMMIT",
-        help="Commit the run started from, for the local handoff check: of Agent Context, or of the target checkout for a run of another repository",
-    )
-    close_command.add_argument(
-        "--target-root", metavar="DIR",
-        help="Checkout of the run's target repository when it is not Agent Context; defaults to the working directory's when its origin names it",
-    )
+    close_command.add_argument("--base", default="HEAD", metavar="COMMIT", help="Agent Context commit the run started from, for the local handoff check")
     close_command.add_argument(
         "--projection-dir", metavar="DIR", help="Directory outside the checkout that keeps the derived state projection; else a removed temporary one"
     )
@@ -714,7 +687,7 @@ def main(argv: list[str] | None = None) -> int:
             report, code = record(request, store)
         else:
             handoff_root = handoff_checkout(args.repository_root)
-            report, code = close(request, store, handoff_root, args.base, args.projection_dir, args.allow_unrelated, args.target_root)
+            report, code = close(request, store, handoff_root, args.base, args.projection_dir, args.allow_unrelated)
     except DeliveryPlanRefusal as error:
         print(str(error), file=sys.stderr)
         return 1

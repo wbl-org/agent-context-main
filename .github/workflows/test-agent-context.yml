@@ -41,7 +41,7 @@ concurrency:
   # with the same base. Generated-file refreshes dispatch distinct ranges on
   # main. Explicit reruns retain their original SHA and get their own group,
   # as do pushes, schedules and unrelated PR labels.
-  group: ${{ github.workflow }}-${{ github.event_name }}${{ github.event_name == 'workflow_dispatch' && (github.run_attempt > 1 && '-rerun' || '-fresh') || '' }}-${{ github.ref }}${{ ((github.event_name != 'pull_request' && github.event_name != 'workflow_dispatch') || (github.event.action == 'labeled' && github.event.label.name != 'run-ci') || (github.event_name == 'workflow_dispatch' && github.run_attempt > 1)) && format('-{0}', github.run_id) || '' }}${{ github.event_name == 'workflow_dispatch' && format(':{0}', inputs.base) || '' }}
+  group: ${{ github.workflow }}-${{ github.event_name }}${{ github.event_name == 'workflow_dispatch' && (github.run_attempt > 1 && '-rerun' || '-fresh') || '' }}-${{ github.ref }}${{ ((github.event_name != 'pull_request' && github.event_name != 'workflow_dispatch') || (github.event.action == 'labeled' && github.event.label.name != 'run-ci') || github.run_attempt > 1) && format('-{0}', github.run_id) || '' }}${{ github.event_name == 'workflow_dispatch' && format(':{0}', inputs.base) || '' }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch' }}
 
 jobs:

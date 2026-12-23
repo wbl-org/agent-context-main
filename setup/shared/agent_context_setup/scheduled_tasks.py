@@ -803,8 +803,7 @@ def pending_lines(
             f"user), then run `{confirm_command} --task <id> --outcome retired`."
         )
     lines.append(
-        "- Scheduled task steps, which a session started by a scheduled task run, or one without the Claude desktop "
-        "scheduled-tasks tools, leaves to an interactive desktop session. "
+        "- Scheduled task steps, which a session started by a scheduled task run leaves to an interactive session. "
         + " ".join(steps)
     )
     return lines

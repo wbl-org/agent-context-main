@@ -53,11 +53,7 @@ target moves to a new snapshot of the run's target directory first. A run record
 needs `--base`: it must also pass `validate_local_handoff.py` in `--repository-root`,
 else in the working directory's checkout when it is a worktree of this
 repository, else in this script's checkout; without `--base`, `publish` refuses
-it unless `--no-handoff` states that the handoff is deliberately unchecked. A run
-of another repository, such as an application, is checked in that repository's
-checkout: `--target-root`, else the working directory's checkout when its
-`origin` names the record's target repository; `--base` is then a commit of
-that checkout, and `--repository-root` stays the Agent Context checkout. The
+it unless `--no-handoff` states that the handoff is deliberately unchecked. The
 handoff check may take `--handoff-timeout` seconds, 600 by default. Plans
 and metrics corrections publish without either option. Every run record must also pass
 `pipeline_gate.py`: a repository-complete record with commits carries the
@@ -82,7 +78,6 @@ from pathlib import Path, PurePosixPath
 from urllib.parse import quote
 
 from branch_name import JIRA_KEY_PATTERN
-from check_repository_context import origin_repository
 from compact_receipt import record_errors as receipt_record_errors
 from env_preflight import NEEDS as ENVIRONMENT_NEEDS
 from evidence_store import EvidenceError, evidence_location
@@ -211,10 +206,7 @@ def load_index(root: Path) -> dict[str, set[str]]:
         index = json.loads((root / INSTRUCTION_INDEX).read_text(encoding="utf-8"))
         loaded = {"modes": set(index["modes"]), "runtimeProfiles": set(index["runtimeProfiles"])}
     except (OSError, ValueError, KeyError, TypeError) as error:
-        raise DevRunError(
-            f"cannot read {INSTRUCTION_INDEX} under {root}: {error}; --repository-root names the Agent Context checkout"
-            " (dev_run.py publish takes an application checkout as --target-root)"
-        ) from error
+        raise DevRunError(f"cannot read {INSTRUCTION_INDEX} under {root}: {error}") from error
     skills = known_skills(root)
     if skills is not None:
         loaded["skills"] = skills
@@ -857,43 +849,6 @@ def handoff_checkout(repository_root: str | None) -> Path:
     return CHECKOUT
 
 
-def checkout_origin(directory: Path) -> str | None:
-    """The `owner/name` that the `origin` remote of the checkout at `directory` names, or None."""
-    url = _git_output(directory, "remote", "get-url", "origin")
-    return origin_repository(url) if url else None
-
-
-def target_checkout(files: list[Path], target_root: str | None, command: str = "publish") -> Path | None:
-    """The checkout of the run's target repository for the handoff check, or None when it is Agent Context.
-
-    An explicit `--target-root` wins. Otherwise, for a run of another
-    repository, the working directory's Git top level when its `origin` names
-    that repository; `validate_local_handoff.py` verifies the target root again.
-    """
-    if target_root:
-        return Path(target_root)
-    repository = None
-    for path in files:
-        if path.parent.name == "runs":
-            try:
-                target = json.loads(path.read_text(encoding="utf-8")).get("target")
-            except (OSError, ValueError, AttributeError):
-                return None
-            repository = target.get("repository") if isinstance(target, dict) else None
-            break
-    if not isinstance(repository, str) or same_repository(repository, AGENT_CONTEXT_REPOSITORY):
-        return None
-    top = _git_output(Path.cwd(), "rev-parse", "--path-format=absolute", "--show-toplevel")
-    origin = checkout_origin(Path(top)) if top else None
-    if origin is None or not same_repository(origin, repository):
-        raise ValueError(
-            f"the run targets {repository}, and its handoff check inspects a checkout of that repository: run {command} from"
-            " that checkout or pass --target-root <checkout>, with --base a commit of it"
-            + ("; --no-handoff publishes the record unchecked" if command == "publish" else "")
-        )
-    return Path(top)
-
-
 def check_handoff(
     files: list[Path],
     root: Path,
@@ -903,12 +858,10 @@ def check_handoff(
     allow_unrelated: bool = False,
     evidence_root: Path | None = None,
     timeout: float = HANDOFF_TIMEOUT_SECONDS,
-    target_root: Path | None = None,
 ) -> None:
     """Check the local handoff of the run records among `files`, which are in their target's snapshot.
 
     `evidence_root` is the checkout whose evidence store synchronized that snapshot, when it is not `root`.
-    `target_root` is the checkout of the run's target repository when it is not Agent Context.
     """
     script = Path(__file__).resolve().parent / "validate_local_handoff.py"
     records = [path for path in files if path.parent.name == "runs"]
@@ -917,8 +870,6 @@ def check_handoff(
         scope.append("--allow-unrelated")
     if evidence_root is not None:
         scope.extend(("--evidence-root", str(evidence_root)))
-    if target_root is not None:
-        scope.extend(("--target-root", str(target_root)))
     for path, result in zip(records, results):
         command = [sys.executable, str(script), str(path), "--repository-root", str(root), "--base", base, *scope]
         try:
@@ -942,8 +893,6 @@ def publish(args: argparse.Namespace) -> tuple[dict[str, object], int]:
         raise ValueError(f"files of more than one run: {sorted(run_ids)}")
     if args.base is not None and args.no_handoff:
         raise ValueError("--base and --no-handoff exclude each other")
-    if args.target_root and args.base is None:
-        raise ValueError("--target-root needs --base <commit>")
     if args.base is None and not args.no_handoff and any(path.parent.name == "runs" for path in logical):
         raise ValueError("a run record needs --base <commit> for its local handoff check; pass --no-handoff to publish it unchecked")
     root = Path(args.repository_root) if args.repository_root else CHECKOUT
@@ -981,7 +930,6 @@ def publish(args: argparse.Namespace) -> tuple[dict[str, object], int]:
         check_handoff(
             files, checkout, args.base, checks, args.include, args.allow_unrelated,
             store_root if checkout != store_root else None, timeout=args.handoff_timeout,
-            target_root=target_checkout(files, args.target_root),
         )
         if not all(check["valid"] for check in checks):
             report["publication"] = {"status": "not-attempted"}
@@ -1070,16 +1018,12 @@ def build_parser() -> argparse.ArgumentParser:
     pending.add_argument("--repository-root", default=str(CHECKOUT), help="Agent Context governance checkout")
     release = commands.add_parser("publish", help="Validate plans and run records of one run, then publish them")
     release.add_argument("files", nargs="+", help="Plan or run record files in an evidence snapshot")
-    release.add_argument(
-        "--base",
-        help="Commit the run started from, in the checkout of the run's target repository; also checks a run record's local handoff",
-    )
+    release.add_argument("--base", help="Commit the run started from; also checks a run record's local handoff")
     release.add_argument(
         "--no-handoff", action="store_true", help="Publish a run record without the local handoff check, which needs --base"
     )
     release.add_argument(
-        "--include", action="append", default=[],
-        help="With --base: another changed path the handoff persists, in the checked checkout: the target root for an application run (repeatable)",
+        "--include", action="append", default=[], help="With --base: another changed path the handoff persists (repeatable)"
     )
     release.add_argument(
         "--allow-unrelated", action="store_true", help="With --base: list unrelated changed paths without failing"
@@ -1096,15 +1040,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--repository-root",
         help=(
             "Agent Context checkout; defaults to this script's, and for the handoff check to the working directory's worktree."
-            " The evidence cache is always the one that holds the snapshot, whatever this option names."
-            " An application checkout goes to --target-root"
-        ),
-    )
-    release.add_argument(
-        "--target-root",
-        help=(
-            "With --base: checkout of the run's target repository when it is not Agent Context, such as an application"
-            " worktree; defaults to the working directory's checkout when its origin names that repository"
+            " The evidence cache is always the one that holds the snapshot, whatever this option names"
         ),
     )
     return parser

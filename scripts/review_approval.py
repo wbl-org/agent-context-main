@@ -129,6 +129,7 @@ FULL_REVIEW_PATHS = frozenset(
         "code-quality/authoring-rules.md",
         "code-quality/frontend-authoring-rules.md",
         "templates/development/implementation-plan.md",
+        "templates/development/compact-receipt.md",
         "README.md",
         "docs/review-workflows.md",
         "docs/author-pre-review-gate.md",

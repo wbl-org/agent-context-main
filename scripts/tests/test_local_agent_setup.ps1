@@ -217,6 +217,13 @@ finally {
 }
 
 $temporaryRoot = Join-Path ([System.IO.Path]::GetTempPath()) ('agent-context-setup-test-' + [Guid]::NewGuid().ToString('N'))
+$emptyInput = New-Object System.IO.FileStream([System.IO.Path]::GetTempFileName(), [System.IO.FileMode]::Open, [System.IO.FileAccess]::Read, ([System.IO.FileShare]'ReadWrite, Delete, Inheritable'), 1, [System.IO.FileOptions]::DeleteOnClose)
+$standardInput = Add-Type -Namespace AgentContextSuite -Name StandardInput -PassThru -MemberDefinition @'
+[DllImport("kernel32.dll")] public static extern IntPtr GetStdHandle(int handle);
+[DllImport("kernel32.dll")] public static extern bool SetStdHandle(int handle, IntPtr value);
+'@
+$originalInput = $standardInput::GetStdHandle(-10)
+Assert-True ($standardInput::SetStdHandle(-10, $emptyInput.SafeFileHandle.DangerousGetHandle())) 'the suite should give its child processes empty standard input'
 try {
     New-Item -ItemType Directory -Path $temporaryRoot -Force | Out-Null
     $extensionFixture = Join-Path $temporaryRoot 'manifest-extension-fixture'
@@ -457,6 +464,28 @@ skills:
     $freshCopilotInstructions = Get-Content -LiteralPath (Join-Path $freshCopilotHome 'instructions\COPILOT.md.instructions.md') -Raw
     Assert-True ($freshCopilotInstructions.StartsWith("---`r`napplyTo: '**'`r`n---")) 'fresh Copilot instructions should receive globally applicable activation frontmatter'
 
+    $defaultHomes = @{
+        RepositoryUrl = $remote
+        RepositoryPath = $checkout
+        AgentsPath = $freshCopilotAgents
+        CodexHome = (Join-Path $temporaryRoot 'fresh-copilot-user\.codex')
+        ClaudeHome = (Join-Path $temporaryRoot 'fresh-copilot-user\.claude')
+        CopilotHome = $freshCopilotHome
+        AntigravityHome = (Join-Path $temporaryRoot 'fresh-copilot-user\.gemini\config')
+        SkillInstallMode = 'Mirror'
+        ClaudeSettingsSync = 'Unchanged'
+        SkipRepositoryUpdate = $true
+    }
+    $recordedDefault = & (Join-Path $RepositoryRoot 'setup\setup-local-agents.ps1') @defaultHomes -NoPause -PassThru
+    Assert-True ((@($recordedDefault.clients) -join ',') -eq 'Codex,Claude,Copilot') 'a setup without clients should keep a recorded optional client selected'
+    foreach ($name in @('AgentsPath', 'CodexHome', 'ClaudeHome', 'CopilotHome', 'AntigravityHome')) {
+        $defaultHomes[$name] = $defaultHomes[$name].Replace('fresh-copilot-user', 'default-user')
+    }
+    $freshDefault = Invoke-AgentContextSetup @defaultHomes
+    Assert-True ((@($freshDefault.clients) -join ',') -eq 'Codex,Claude') 'a first setup without clients should select Codex and Claude'
+    Assert-True (-not (Test-Path -LiteralPath $defaultHomes.CopilotHome)) 'a first setup without clients should not create a Copilot home'
+    Assert-True (-not (Test-Path -LiteralPath $defaultHomes.AntigravityHome)) 'a first setup without clients should not create an Antigravity home'
+
     $antigravityAgents = Join-Path $temporaryRoot 'antigravity-user\.agents'
     $antigravityHome = Join-Path $temporaryRoot 'antigravity-user\.gemini\config'
     $antigravitySkills = Join-Path $antigravityHome 'skills.json'
@@ -495,6 +524,8 @@ skills:
     $drift = Test-AgentContextSetup -RepositoryPath $antigravitySetup.RepositoryPath -AgentsPath $antigravityAgents -ClaudeHome $antigravitySetup.ClaudeHome -AntigravityHome $antigravityHome
     Assert-True ($drift.status -eq 'failed') 'Antigravity validation should detect a missing shared entry'
     Assert-True (($drift.errors -join ' ') -match 'Missing unrestricted Antigravity skills entry') 'Antigravity validation should identify discovery drift'
+
+    $SetupModule = Get-Module AgentContext.Setup
 
     $cacheAgents = Join-Path $temporaryRoot 'bytecode-user\.agents'
     $cacheClaude = Join-Path $temporaryRoot 'bytecode-user\.claude'
@@ -2420,6 +2451,8 @@ function Invoke-AgentContextSkillSync {
     Write-Host 'Local-agent setup regression tests passed.' -ForegroundColor Green
 }
 finally {
+    $null = $standardInput::SetStdHandle(-10, $originalInput)
+    $emptyInput.Dispose()
     if (Test-Path -LiteralPath $temporaryRoot) {
         $reparsePoints = @(Get-ChildItem -LiteralPath $temporaryRoot -Recurse -Force -ErrorAction SilentlyContinue | Where-Object {
             ($_.Attributes -band [System.IO.FileAttributes]::ReparsePoint) -ne 0
