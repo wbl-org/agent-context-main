@@ -50,6 +50,7 @@ Do not generate a generic edge-case matrix without contract evidence.
 - Assert interactions only when the interaction is part of the contract.
 - Use snapshots or golden files only when the repository accepts them and the output is stable, reviewable, and semantically useful.
 - Keep scenario-relevant fixture values obvious and minimal.
+- Write a credential-shaped fixture value, such as the password of a URL, as a recognized placeholder like `%PASSWORD%`, or build it at run time. A literal one is refused by the sensitive-content scan, which reads every commit, so a later commit that replaces it does not clear it.
 
 ## Repair tests
 

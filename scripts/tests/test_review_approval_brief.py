@@ -31,6 +31,7 @@ class BriefTests(unittest.TestCase):
             "scripts/review_approval.py",
             "scripts/classify_changed_paths.py",
             "scripts/script_helpers.py",
+            "scripts/scan_sensitive_content.py",
             "scripts/resolve_instruction_scope.py",
             "scripts/repository_identity.py",
             ".agents/repository-aliases.json",
@@ -332,6 +333,49 @@ class BriefTests(unittest.TestCase):
         unnamed = self.brief()
         self.assertEqual(unnamed.returncode, 1)
         self.assertIn("pass --repository-name", unnamed.stderr)
+
+    def credential_url(self, password: str) -> str:
+        return "https://user:" + password + "@host/db\n"
+
+    def test_brief_refuses_a_credential_a_commit_adds_even_when_a_later_commit_removes_it(self):
+        value = "Zx9" + "Qm4Tp2"
+        self.write("docs/connect.md", self.credential_url(value))
+        flagged = self.commit("docs: add a connection")
+        self.write("docs/connect.md", self.credential_url("%PASSWORD%"))
+        fixed = self.commit("docs: use a placeholder")
+        refused = self.brief("--output", str(self.directory / "brief.md"))
+        self.assertEqual(refused.returncode, 1)
+        self.assertIn("1 line(s) that the range adds match a credential or secret rule", refused.stderr)
+        self.assertIn(f"{flagged[:12]} docs/connect.md:1 url-credentials", refused.stderr)
+        self.assertIn("%PASSWORD%", refused.stderr)
+        self.assertNotIn(value, refused.stderr)
+        self.assertFalse((self.directory / "brief.md").exists())
+        after = self.brief("--output", str(self.directory / "brief.md"), base=flagged)
+        self.assertEqual(after.returncode, 0, after.stderr)
+        self.assertEqual(json.loads(after.stdout)["commits"], [fixed])
+
+    def test_brief_accepts_a_placeholder_in_a_credential_url(self):
+        self.write("docs/connect.md", self.credential_url("%PASSWORD%"))
+        placeholder = self.commit("docs: add a connection")
+        completed = self.brief("--output", str(self.directory / "brief.md"))
+        self.assertEqual(completed.returncode, 0, completed.stderr)
+        self.assertIn(placeholder, json.loads(completed.stdout)["commits"])
+
+    def test_brief_lists_a_bounded_number_of_credential_findings(self):
+        self.write("docs/connect.md", "".join(self.credential_url(f"Zx9Qm4Tp{number}") for number in range(23)))
+        self.commit("docs: add connections")
+        refused = self.brief()
+        self.assertEqual(refused.returncode, 1)
+        self.assertIn("23 line(s) that the range adds", refused.stderr)
+        self.assertIn(" and 3 more.", refused.stderr)
+        self.assertEqual(refused.stderr.count("url-credentials"), 20)
+
+    def test_brief_does_not_scan_a_range_of_another_repository(self):
+        application, base, _ = self.application()
+        self.write("src/connect.txt", self.credential_url("Zx9" + "Qm4Tp2"), application)
+        self.commit("feat: add a connection", application)
+        completed = self.brief(base=base, cwd=application)
+        self.assertEqual(completed.returncode, 0, completed.stderr)
 
     def test_brief_compares_a_range_of_another_repository_with_the_agent_context_checkout(self):
         application, base, change = self.application()
