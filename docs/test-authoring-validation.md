@@ -4,7 +4,7 @@
 
 After saving test changes:
 
-1. Run the narrowest repository command for the exact changed file or case. Exception: an end-to-end test of the change runs only at its approved head ("E2E tests: publish, review, then run" in [`test-authoring.md`](test-authoring.md)); until then, validate it statically.
+1. Run the narrowest repository command for the exact changed file or case. Exception: an end-to-end test of the change runs only at its approved head ("E2E tests: publish, review, then run" in `test-authoring.md`); until then, validate it statically.
 2. Run the affected package, area, or suite only when repository rules, risk, or the user's request justify it.
 3. Run relevant type, lint, build, database, browser, or coverage checks only when they validate the changed tests or test support.
 4. Inspect exit status and complete relevant output; do not infer success from partial logs.

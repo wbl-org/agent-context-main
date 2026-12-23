@@ -2,7 +2,7 @@
 
 ## Mandatory registry preflight
 
-In every mode, before a development specialist acts, read [`.agents/manifest.yaml`](manifest.yaml) and the resolver's active-repository manifests, at the verified revision, and find its exact name in the full `skill_groups.development.members` set (never from `skills`, routing, catalogs, memory, or prior runs). Reread per fingerprint; recheck per new specialist. Unresolvable: fail closed (no such specialist, no comment mutation).
+In every mode, before a development specialist acts, read `.agents/manifest.yaml` and the resolver's active-repository manifests, at the verified revision, and find its exact name in the full `skill_groups.development.members` set (never from `skills`, routing, catalogs, memory, or prior runs). Reread per fingerprint; recheck per new specialist. Unresolvable: fail closed (no such specialist, no comment mutation).
 
 ## Strict prohibition
 

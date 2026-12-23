@@ -1,8 +1,8 @@
 # GitHub Copilot Agent Context setup
 
-This directory is the thin GitHub Copilot adapter for the shared setup contract in [`../README.md`](../README.md). It installs the shared `%USERPROFILE%\.agents\skills` surface and only the managed personal-instruction bootstrap Copilot still requires.
+This directory is the thin GitHub Copilot adapter for the shared setup contract in `../README.md`. It installs the shared `%USERPROFILE%\.agents\skills` surface and only the managed personal-instruction bootstrap Copilot still requires.
 
-GitHub Copilot is an [optional, best-effort client](../README.md#entry-points): a setup installs it only when `-Clients` names it or an earlier setup recorded it.
+GitHub Copilot is an optional, best-effort client: a setup installs it only when `-Clients` names it or an earlier setup recorded it.
 
 ## Install or update
 
@@ -23,7 +23,7 @@ Default managed resources:
 
 Setup changes only the client-qualified Agent Context block in the personal instruction file. A new file receives `applyTo: '**'` activation frontmatter; existing globally applicable frontmatter and unrelated instruction text are preserved. Restrictive or malformed existing `applyTo` metadata fails closed instead of being broadened. Native settings, extensions, caches, and every other `.copilot` file remain untouched; setup never synchronizes or replaces the complete `.copilot` directory.
 
-[`copilot-instructions.md`](copilot-instructions.md) is the checked-in install source for the Copilot bootstrap's client-specific text. Its marked shared block is generated from [`../shared/bootstrap-common.md`](../shared/bootstrap-common.md) with [`../../scripts/render_bootstrap_fragments.py`](../../scripts/render_bootstrap_fragments.py), as [the adapter procedure](../README.md#native-instruction-adapters) describes. The fragment points Copilot to `%USERPROFILE%\.agents\skills` where supported and to the canonical scoped-instruction resolver, and carries the code-index rule (see the [benchmarks](https://github.com/wbl-org/agent-context-logs/blob/main/logs/Benchmarks/code-index/README.md)). There is no Copilot-specific skill copy and no Copilot-only preference file.
+[`copilot-instructions.md`](copilot-instructions.md) is the checked-in install source for the Copilot bootstrap's client-specific text. Its marked shared block is generated from [`../shared/bootstrap-common.md`](../shared/bootstrap-common.md) with [`../../scripts/render_bootstrap_fragments.py`](../../scripts/render_bootstrap_fragments.py), as the adapter procedure describes. The fragment points Copilot to `%USERPROFILE%\.agents\skills` where supported and to the canonical scoped-instruction resolver, and carries the code-index rule (see the [benchmarks](https://github.com/wbl-org/agent-context-logs/blob/main/logs/Benchmarks/code-index/README.md)). There is no Copilot-specific skill copy and no Copilot-only preference file.
 
 ## Options
 
@@ -45,7 +45,7 @@ Setup changes only the client-qualified Agent Context block in the personal inst
   -SkipClientInstructions
 ```
 
-The shared installer requires an expected-origin, clean, selected-branch checkout and permits only fast-forward updates, under the non-destructive rule of [Repository safety](../README.md#repository-safety).
+The shared installer requires an expected-origin, clean, selected-branch checkout and permits only fast-forward updates, under the non-destructive rule of Repository safety.
 
 ## Verification
 

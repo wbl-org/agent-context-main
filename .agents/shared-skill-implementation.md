@@ -22,7 +22,7 @@ Shared mechanics are not shared role ownership:
 | Family | Shared contract / reason to keep separate |
 | --- | --- |
 | Builder / updater | The validator and packager are canonical builder scripts; creation and repair/synchronization remain distinct. |
-| Unit / E2E planners and writers | [Test authoring](../docs/test-authoring.md) already owns shared rules. Planning and writing remain separate, as do isolated/integration and browser coverage. |
+| Unit / E2E planners and writers | Test authoring already owns shared rules. Planning and writing remain separate, as do isolated/integration and browser coverage. |
 | Regression finder / review planner / PR reviewer | Usage-regression analysis, pre-verdict coverage planning, and advisory review have distinct evidence and decision boundaries. |
 | Task resolver / delivery controller | Implementation belongs to the resolver; the controller sequences and delegates owner phases rather than reimplementing them. |
 | Jira fix summary / test evidence publisher | Shared publication policy does not make fix summaries and test-evidence recording/deduplication the same operation. Preserve their distinct comment contracts and permissions. |

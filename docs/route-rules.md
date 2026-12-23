@@ -1,31 +1,31 @@
 # Route rules
 
-> Owner: stage 3 of the [mutation lifecycle](mutation-lifecycle.md)
+> Owner: stage 3 of the mutation lifecycle
 > Scope: the rules each route of [`routing.json`](../.agents/routing.json) adds to its owner skill; read the section of the selected route before its owner acts
 
 [Source priority](source-priority.md#source-priority) and [target defaults](source-priority.md#target-defaults) apply to every route. The selected skill owns its procedures; this file holds only route-level deltas that no skill or other document owns.
 
 ## Default actions
 
-A one-character non-letter message ([preferences](../.agents/preferences.md)) runs the default action of the conversation's current route:
+A one-character non-letter message (preferences) runs the default action of the conversation's current route:
 
 - `planning`: create or refresh an implementation plan for the exact development target resolved from the current authoritative context. An explicit target with no other requested operation is an implementation-plan request: invoke `implementation-planner`. Never substitute analysis, summary, implementation, review, testing or another operation for this default; an explicit user-requested action always wins.
 - `agent-context-maintenance` and the other Skills routes: `agent-context-maintainer` inspects the repository, finds pending useful differences, validates affected contexts, updates indexes only if needed, publishes requested ready changes. Never create artificial changes.
 
 ## Route selection
 
-- Default route `general-implementation`; use the narrower bug-fix, review-follow-up, CI-repair, fresh-review or repository-publication route when it matches, and task-delivery when the user wants the whole task carried to a ready pull request in one session. For test planning, writing, repair or review, select only the applicable unit or E2E planner/writer routes using the [test-authoring rules](test-authoring.md). Add domain skills for specialized product knowledge.
+- Default route `general-implementation`; use the narrower bug-fix, review-follow-up, CI-repair, fresh-review or repository-publication route when it matches, and task-delivery when the user wants the whole task carried to a ready pull request in one session. For test planning, writing, repair or review, select only the applicable unit or E2E planner/writer routes using the test-authoring rules. Add domain skills for specialized product knowledge.
 - Defect work defaults to `bug-fix`. Use another route only when review follow-up, CI repair, dedicated test work, general implementation, coding-agent prompting or publication owns the request more specifically. A terse continuation keeps the active target and route only when unambiguous.
-- Use GitHub and Atlassian Rovo only for current evidence the target needs; the Agent Context-only Jira exception stays in [stage 4](mutation-lifecycle.md#stage-4--complete-the-jira-checkpoint).
+- Use GitHub and Atlassian Rovo only for current evidence the target needs; the Agent Context-only Jira exception stays in stage 4.
 
 ## Repository task routes
 
 These rules apply to `general-implementation`, `bug-fix`, `ci-repair`, `task-delivery`, `regression-analysis`, the unit and E2E test routes, the Jira task routes and `repository-publication`.
 
 - Read the exact validated target revision's instructions before changing it.
-- Commit with the [commit identity](../.agents/preferences.md#development-orientation). Never rebase, reset, amend, squash, reword, force-push, drop commits or move a branch backward.
-- Never change labels, assignees, milestones, projects, reviewers, merge settings, official review, issue or PR state, comments, threads or other metadata unless the user requests that exact action and the skill permits it. Advisory comments and verdict labels follow [the active profile's review permissions](permission-profiles.md#commits-reviews-and-follow-ups).
-- The [trusted Agent Context merge grant](permission-profiles.md#automatic-agent-context-pull-request-merge) authorizes the PR merge as a delivery step once its conditions pass.
+- Commit with the commit identity. Never rebase, reset, amend, squash, reword, force-push, drop commits or move a branch backward.
+- Never change labels, assignees, milestones, projects, reviewers, merge settings, official review, issue or PR state, comments, threads or other metadata unless the user requests that exact action and the skill permits it. Advisory comments and verdict labels follow the active profile's review permissions.
+- The trusted Agent Context merge grant authorizes the PR merge as a delivery step once its conditions pass.
 - Prefer current repository instructions, authorized internal sources and official primary sources.
 - Report only directly observed validations and mutations, separating facts, deductions, assumptions and limits.
 
@@ -71,7 +71,7 @@ These rules apply to `implementation-testing`, `exploratory-qa` and `test-eviden
 - Default to the narrowest repository-native test commands that cover the current change and every required case in the handoff. Expand to affected dependants, packages or the full suite only when required coverage, repository rules, regression risk or an explicit request justifies it; record the reason. Run long commands in the background and await completion through the notification or Monitor, not sleep-and-poll loops, per the active runtime baseline.
 - `implementation-tester` consumes the exact planner handoff, assigns cases to verified executors by capability, runs or coordinates every remaining required case, records per-case evidence and cleanup state, and returns one verdict, keeping planner case IDs and coverage semantics.
 - The coordinating session owns live target, Jira, PR and CI evidence, coordination, case accounting, evidence sufficiency and the verdict; Codex/local execution owns local commands, builds, database/runtime checks, services, filesystem/process behavior and temporary test data, only when verified. Without a local executor, local-only cases stay blocked. No executor may infer another ran a test; a build, command or suite proves only the cases its evidence asserts.
-- Execution-only: never modify production code, test source, durable fixtures, dependencies, workflows or repository metadata. Route production defects to `bug-fixer`/`task-resolver`, test infrastructure to the writer chosen by [test specialty ownership](test-authoring.md), GitHub Actions to `gh-fix-ci` only on a CI repair request (CI never blocks: [preferences](../.agents/preferences.md#development-orientation)); after a material durable mutation, get a fresh `test-planner` handoff.
+- Execution-only: never modify production code, test source, durable fixtures, dependencies, workflows or repository metadata. Route production defects to `bug-fixer`/`task-resolver`, test infrastructure to the writer chosen by test specialty ownership, GitHub Actions to `gh-fix-ci` only on a CI repair request (CI never blocks: preferences); after a material durable mutation, get a fresh `test-planner` handoff.
 - Temporary runtime data only in an authorized test environment with known cleanup/reset; failed cleanup prevents a clean pass. Unavailable permissions, hardware, services or platforms stay explicit blockers.
 - `passed` requires planner status `ready`, current sufficient evidence for every required case, no blocked required coverage, complete known-failure and interaction coverage, successful cleanup, and a final tested identity matching the planner/test identity; otherwise `failed`, `partial` or `blocked`.
 - The `exploratory-qa` route belongs to `pr-page-explorer`: an exploration of the pages a task's pull request affects, with traces under `logs/QA/` of the evidence repository. Its observations are evidence for the identity they name, never an implementation-test verdict; a problem it finds goes to `bug-fixer` or `task-resolver` like any other defect.

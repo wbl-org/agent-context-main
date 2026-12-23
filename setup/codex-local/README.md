@@ -1,6 +1,6 @@
 # Codex Agent Context setup
 
-This directory is the thin Codex adapter for the shared setup contract in [`../README.md`](../README.md). The wrapper delegates repository preparation, manifest validation, migration, skill installation, reconciliation, and verification to the shared setup module.
+This directory is the thin Codex adapter for the shared setup contract in `../README.md`. The wrapper delegates repository preparation, manifest validation, migration, skill installation, reconciliation, and verification to the shared setup module.
 
 ## Install or update
 
@@ -21,7 +21,7 @@ Default managed resources:
 
 When `CODEX_HOME` is unset, `%USERPROFILE%\.codex` is used. Setup changes only the Agent Context managed block in `AGENTS.md`; it does not replace or relocate `.codex`, and it leaves `config.toml` alone unless you opt in to the portable keys described below. Sessions, caches, extensions, `AGENTS.override.md`, and unrelated instructions are never touched. An existing `AGENTS.override.md` is reported because Codex gives it precedence, but setup never edits it.
 
-[`AGENTS.fragment.md`](AGENTS.fragment.md) is the checked-in install source for the native Codex bootstrap's client-specific text. Its marked shared block is generated from [`../shared/bootstrap-common.md`](../shared/bootstrap-common.md) with [`../../scripts/render_bootstrap_fragments.py`](../../scripts/render_bootstrap_fragments.py), as [the adapter procedure](../README.md#native-instruction-adapters) describes. The fragment points Codex to `%USERPROFILE%\.agents\skills` plus the canonical scoped-instruction resolver, and carries the code-index rule (see the [benchmarks](https://github.com/wbl-org/agent-context-logs/blob/main/logs/Benchmarks/code-index/README.md)). [`preferences/README.md`](preferences/README.md) remains the sole client-specific publication override.
+[`AGENTS.fragment.md`](AGENTS.fragment.md) is the checked-in install source for the native Codex bootstrap's client-specific text. Its marked shared block is generated from [`../shared/bootstrap-common.md`](../shared/bootstrap-common.md) with [`../../scripts/render_bootstrap_fragments.py`](../../scripts/render_bootstrap_fragments.py), as the adapter procedure describes. The fragment points Codex to `%USERPROFILE%\.agents\skills` plus the canonical scoped-instruction resolver, and carries the code-index rule (see the [benchmarks](https://github.com/wbl-org/agent-context-logs/blob/main/logs/Benchmarks/code-index/README.md)). [`preferences/README.md`](preferences/README.md) remains the sole client-specific publication override.
 
 ## Skill catalog and tool discovery
 
@@ -87,9 +87,9 @@ The portable subagent default uses `medium` reasoning effort; select a higher ef
 
 - `Unchanged` is the default. It keeps an enabled fragment current on every run that selects Codex.
 - `Enable` merges the fragment.
-- `Disable` removes the managed key lines and markers, under the [Codex config rules](../README.md#portable-native-configuration) of the shared contract.
+- `Disable` removes the managed key lines and markers, under the Codex config rules of the shared contract.
 
-Add only portable, declarative settings to the fragment: no secrets, tokens, absolute user paths, `notify`, or `[projects.*]` entries. `{{repositoryPath}}`, `{{agentsPath}}`, and `{{codexHome}}` are resolved from the installer parameters. The Claude session sync does not write `config.toml`; until a Codex setup run applies a changed fragment, it warns to rerun setup for Codex, as the shared contract in [`../README.md`](../README.md#portable-native-configuration) describes. Validation reports `codexConfigSyncEnabled` and fails when a managed key drifted or no longer matches the fragment, unless it names its clients without Codex, which only warns.
+Add only portable, declarative settings to the fragment: no secrets, tokens, absolute user paths, `notify`, or `[projects.*]` entries. `{{repositoryPath}}`, `{{agentsPath}}`, and `{{codexHome}}` are resolved from the installer parameters. The Claude session sync does not write `config.toml`; until a Codex setup run applies a changed fragment, it warns to rerun setup for Codex, as the shared contract in `../README.md` describes. Validation reports `codexConfigSyncEnabled` and fails when a managed key drifted or no longer matches the fragment, unless it names its clients without Codex, which only warns.
 
 ## Compatibility options
 

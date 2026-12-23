@@ -1,21 +1,92 @@
 {
   "repository": "wbl-org/agent-context",
   "scripts": [
-    { "name": "required:env", "command": "powershell -NoProfile -ExecutionPolicy Bypass -File ./setup/required/set-user-environment.ps1 -NoPause", "kind": "required", "confirm": true, "description": "Asks for the user environment variables the skills need (Jira for test evidence) and stores them; values are never shown" },
-    { "name": "setup:all", "command": "powershell -NoProfile -ExecutionPolicy Bypass -File ./setup/setup-local-agents.ps1 -AllowUnrelatedLocalChanges -NoPause", "kind": "task", "description": "Updates the local Codex and Claude setups, any optional client already set up, and the installed skills" },
-    { "name": "setup:claude", "command": "powershell -NoProfile -ExecutionPolicy Bypass -File ./setup/claude-local/setup-claude-agent-context.ps1 -AllowUnrelatedLocalChanges -NoPause", "kind": "task", "description": "Updates the local Claude setup and the installed skills" },
-    { "name": "setup:codex", "command": "powershell -NoProfile -ExecutionPolicy Bypass -File ./setup/codex-local/setup-codex-agent-context.ps1 -NoPause", "kind": "task", "description": "Updates the local Codex setup; needs a clean main checkout" },
-    { "name": "setup:copilot", "command": "powershell -NoProfile -ExecutionPolicy Bypass -File ./setup/copilot-local/setup-copilot-agent-context.ps1 -NoPause", "kind": "task", "description": "Updates the local Copilot setup; needs a clean main checkout" },
-    { "name": "validate:claude", "command": "powershell -NoProfile -ExecutionPolicy Bypass -File ./setup/validate-local-agent-setup.ps1 -Clients Claude -AllowUnrelatedLocalChanges", "kind": "task", "description": "Validates the local Claude setup" },
-    { "name": "skills:export", "command": "python setup/claude-local/claude_skill_sync.py skills-upload --repository-root . --output-dir .agents/skills-upload --timeout 0 --fail-on-error", "kind": "task", "description": "Exports one up-to-date <skill>.zip per skill to .agents/skills-upload, for import in ChatGPT" },
-    { "name": "checks", "command": "python scripts/run_checks.py --base origin/main --tests scoped", "kind": "task", "description": "By hand only, never from an agent session: the repository checks of the commits since origin/main, with the unit tests that cover them; Check and Test Agent Context run them on every push" },
-    { "name": "checks:status", "command": "python scripts/local_checks.py status", "kind": "task", "description": "The result of the last full local checks, which run only by hand; Check and Test Agent Context run every check nightly" },
-    { "name": "git:state", "command": "python scripts/git_state.py --repository . --fetch", "kind": "task", "description": "Branch, commits ahead and behind, changes and missing push approvals" },
-    { "name": "health", "command": "python scripts/agent_context_health.py", "kind": "task", "description": "The health of the local Agent Context setup: skill sync, GitHub Actions, releases and other drift, read-only" },
-    { "name": "followups", "command": "python scripts/development_followups.py", "kind": "task", "description": "The follow-ups that development runs opened, and which later run closed each" },
-    { "name": "retention", "command": "python scripts/report_development_retention.py --github", "kind": "task", "description": "The development targets under logs/Development that may be compacted, with their pull request and branch states; deletes nothing" },
-    { "name": "scan:sensitive", "command": "python scripts/scan_sensitive_content.py scan --base origin/main", "kind": "task", "description": "Scans the lines added since origin/main for secrets and sensitive content, without showing their values" },
-    { "name": "mods:install", "command": "python .agents/skills/mod-publisher/scripts/claude_mods.py install", "kind": "task", "confirm": true, "description": "Registers the main checkout as the Agent Context mod marketplace and installs the missing mods; reports stale ones with their update command" }
+    {
+      "name": "required:env",
+      "command": "powershell -NoProfile -ExecutionPolicy Bypass -File ./setup/required/set-user-environment.ps1 -NoPause",
+      "kind": "required",
+      "confirm": true,
+      "description": "Asks for the user environment variables the skills need (Jira for test evidence) and stores them; values are never shown"
+    },
+    {
+      "name": "setup:all",
+      "command": "powershell -NoProfile -ExecutionPolicy Bypass -File ./setup/setup-local-agents.ps1 -AllowUnrelatedLocalChanges -NoPause",
+      "kind": "task",
+      "description": "Updates the local Codex and Claude setups, any optional client already set up, and the installed skills"
+    },
+    {
+      "name": "setup:claude",
+      "command": "powershell -NoProfile -ExecutionPolicy Bypass -File ./setup/claude-local/setup-claude-agent-context.ps1 -AllowUnrelatedLocalChanges -NoPause",
+      "kind": "task",
+      "description": "Updates the local Claude setup and the installed skills"
+    },
+    {
+      "name": "setup:codex",
+      "command": "powershell -NoProfile -ExecutionPolicy Bypass -File ./setup/codex-local/setup-codex-agent-context.ps1 -NoPause",
+      "kind": "task",
+      "description": "Updates the local Codex setup; needs a clean main checkout"
+    },
+    {
+      "name": "setup:copilot",
+      "command": "powershell -NoProfile -ExecutionPolicy Bypass -File ./setup/copilot-local/setup-copilot-agent-context.ps1 -NoPause",
+      "kind": "task",
+      "description": "Updates the local Copilot setup; needs a clean main checkout"
+    },
+    {
+      "name": "validate:claude",
+      "command": "powershell -NoProfile -ExecutionPolicy Bypass -File ./setup/validate-local-agent-setup.ps1 -Clients Claude -AllowUnrelatedLocalChanges",
+      "kind": "task",
+      "description": "Validates the local Claude setup"
+    },
+    {
+      "name": "skills:export",
+      "command": "python setup/claude-local/claude_skill_sync.py skills-upload --repository-root . --output-dir .agents/skills-upload --timeout 0 --fail-on-error",
+      "kind": "task",
+      "description": "Exports one up-to-date <skill>.zip per skill to .agents/skills-upload, for import in ChatGPT"
+    },
+    {
+      "name": "checks",
+      "command": "python scripts/run_checks.py --base origin/main --tests scoped",
+      "kind": "task",
+      "description": "By hand only, never from an agent session: the repository checks of the commits since origin/main, with the unit tests that cover them; Check and Test Agent Context run them on every push"
+    },
+    {
+      "name": "checks:status",
+      "command": "python scripts/local_checks.py status",
+      "kind": "task",
+      "description": "The result of the last full local checks, which run only by hand; Check and Test Agent Context run every check nightly"
+    },
+    {
+      "name": "health",
+      "command": "python scripts/agent_context_health.py",
+      "kind": "task",
+      "description": "The health of the local Agent Context setup: skill sync, GitHub Actions, releases and other drift, read-only"
+    },
+    {
+      "name": "followups",
+      "command": "python scripts/development_followups.py",
+      "kind": "task",
+      "description": "The follow-ups that development runs opened, and which later run closed each"
+    },
+    {
+      "name": "retention",
+      "command": "python scripts/report_development_retention.py --github",
+      "kind": "task",
+      "description": "The development targets under logs/Development that may be compacted, with their pull request and branch states; deletes nothing"
+    },
+    {
+      "name": "scan:sensitive",
+      "command": "python scripts/scan_sensitive_content.py scan --base origin/main",
+      "kind": "task",
+      "description": "Scans the lines added since origin/main for secrets and sensitive content, without showing their values"
+    },
+    {
+      "name": "mods:install",
+      "command": "python .agents/skills/mod-publisher/scripts/claude_mods.py install",
+      "kind": "task",
+      "confirm": true,
+      "description": "Registers the main checkout as the Agent Context mod marketplace and installs the missing mods; reports stale ones with their update command"
+    }
   ],
   "discovered": {
     "hide": [
@@ -23,6 +94,8 @@
       "scripts/refresh_knowledge_index.py",
       "scripts/review_approval.py"
     ],
-    "confirm": ["scripts/upstream_projection_contribution.py"]
+    "confirm": [
+      "scripts/upstream_projection_contribution.py"
+    ]
   }
 }

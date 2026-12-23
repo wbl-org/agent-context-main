@@ -1,6 +1,6 @@
 # Native cache reuse and task boundaries
 
-Apply the native-client and [delegation](delegation-context.md) contracts. This guidance introduces no transport and does not authorize automatic chat creation, clearing or compaction. Behavior depends on the client, model and gateway.
+Apply the native-client and delegation contracts. This guidance introduces no transport and does not authorize automatic chat creation, clearing or compaction. Behavior depends on the client, model and gateway.
 
 ## Keep useful content stable
 

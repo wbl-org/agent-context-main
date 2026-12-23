@@ -16,7 +16,7 @@ Root-manifest and protected-extension entries are the authoritative skill roots:
 
 ## Native skills and adapters
 
-An application repository's skill owns its procedures; the Agent Context skill paired with it is a thin adapter, allowed duplication and never a copy. [Policy and setup classes](../setup/README.md#native-skills-and-adapters).
+An application repository's skill owns its procedures; the Agent Context skill paired with it is a thin adapter, allowed duplication and never a copy. Policy and setup classes.
 
 ## Skill synchronization
 
@@ -25,5 +25,5 @@ Durable changes to an existing skill go through `skill-updater`. Synchronize eve
 ## Deterministic skill verification
 
 - `.agents/skill-sync-lock.json` holds `sha256-tree-v1` digests and file counts of manifest-declared mirrors and refuses an undeclared skill directory. After the task's last validated mirror change, run `python scripts/verify_skill_sync.py --repository-root . --write-lock` once; never after intermediate edits. A Claude model for a skill goes in the `skillModels` mapping of `.agents/routing.json`, never in `SKILL.md`: setup projects it into the Claude-native copy.
-- The `Check Agent Context` workflow runs `python scripts/run_checks.py` (`quick_validate.py`, the lock, `governance`) and `Test Agent Context` the skill-script and unit tests covering the change ([`../setup/README.md`](../setup/README.md#repository-checks)); their triggers and the rule that a local session runs neither are in the [local-agent baseline](../docs/runtime-profiles/local-agent-baseline.md).
-- `--compare-root` and `--compare-ref` exit codes and output: [maintenance](../docs/agent-context-maintenance.md#skill-sync-verification-output).
+- The `Check Agent Context` workflow runs `python scripts/run_checks.py` (`quick_validate.py`, the lock, `governance`) and `Test Agent Context` the skill-script and unit tests covering the change (`../setup/README.md`); their triggers and the rule that a local session runs neither are in the local-agent baseline.
+- `--compare-root` and `--compare-ref` exit codes and output: maintenance.

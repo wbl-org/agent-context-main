@@ -1,6 +1,6 @@
 # Native permission enforcement
 
-How setup enforces the [permission profiles](permission-profiles.md) natively, moved from that document and loaded when installing, changing, diagnosing or relying on native permission settings.
+How setup enforces the permission profiles natively, moved from that document and loaded when installing, changing, diagnosing or relying on native permission settings.
 
 ## Native enforcement
 

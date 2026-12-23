@@ -1,6 +1,6 @@
 # Claude app Agent Context adapter
 
-Thin adapter for the [`claude-app`](../../docs/runtime-profiles/claude-app.md) profile, which owns every rule. Nothing is installed. It is an [optional, best-effort client](../README.md#entry-points).
+Thin adapter for the [`claude-app`](../../docs/runtime-profiles/claude-app.md) profile, which owns every rule. Nothing is installed. It is an optional, best-effort client.
 
 Paste into the Claude app project instructions:
 

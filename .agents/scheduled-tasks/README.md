@@ -14,7 +14,7 @@ A directory without `task.json` is not a desktop task: the local setup never ins
 
 - `<id>` is the task id: lowercase kebab-case, unique across every declaring checkout, and equal to the `name` of `SKILL.md`. Claude desktop uses it as the folder name under `~/.claude/scheduled-tasks/`.
 - `SKILL.md` frontmatter holds only `name` and `description`, each on one line; the body is the prompt, a non-empty text. The prompt holds no machine path: `{{checkoutPath}}` names the declaring checkout and `{{agentContextPath}}` the Agent Context checkout, both resolved at install time. Any other `{{…}}` placeholder, a drive-letter path, `%USERPROFILE%`, `/Users/`, or `/home/` is refused.
-- **Closing step**, the single copy: every `SKILL.md` prompt here ends with a one-line pointer to this bullet (a hosted-only prompt of `.github/prompts/` needs none, since hosted runs archive nothing). In Claude desktop, the run archives its own session (`archive_session` `self`) as its last tool call once its report and publications are done, early stops included and whatever `Actions requises` holds, and keeps it, ending the report with one line saying why, only while a change of the run is uncommitted or unpushed, the session is pinned, or its worktree fails the [removal checks](../../docs/runtime-profiles/local-agent-worktrees.md#closure); the report stays readable in the task's Runs pane and the Archived list. Hosted runs follow the runner override and archive nothing.
+- **Closing step**, the single copy: every `SKILL.md` prompt here ends with a one-line pointer to this bullet (a hosted-only prompt of `.github/prompts/` needs none, since hosted runs archive nothing). In Claude desktop, the run archives its own session (`archive_session` `self`) as its last tool call once its report and publications are done, early stops included and whatever `Actions requises` holds, and keeps it, ending the report with one line saying why, only while a change of the run is uncommitted or unpushed, the session is pinned, or its worktree fails the removal checks; the report stays readable in the task's Runs pane and the Archived list. Hosted runs follow the runner override and archive nothing.
 - `task.json` holds exactly these keys:
 
 | Key | Value |
@@ -37,10 +37,10 @@ Desktop tasks, installed by the local setup:
 
 | ID | Cron | Enabled | Owner skill |
 | --- | --- | --- | --- |
-| [`cleanup-docker-stacks`](cleanup-docker-stacks/SKILL.md) | `20 */2 * * *` | yes | `cleanup` (its step 7d, `docker compose stop` only, [grant](../../docs/permission-profiles.md)); desktop-only, since it reads the workstation's sessions and containers |
-| [`compact-docker-disk`](compact-docker-disk/SKILL.md) | `30 12 * * 5` | yes | `cleanup` (its steps 7a and 7c: stale Docker images, volumes and logs older than five days, then compaction of Docker Desktop's data disk through the elevated `DockerVhdxCompact` task, [grant](../../docs/permission-profiles.md)); desktop-only |
+| [`cleanup-docker-stacks`](cleanup-docker-stacks/SKILL.md) | `20 */2 * * *` | yes | `cleanup` (its step 7d, `docker compose stop` only, grant); desktop-only, since it reads the workstation's sessions and containers |
+| [`compact-docker-disk`](compact-docker-disk/SKILL.md) | `30 12 * * 5` | yes | `cleanup` (its steps 7a and 7c: stale Docker images, volumes and logs older than five days, then compaction of Docker Desktop's data disk through the elevated `DockerVhdxCompact` task, grant); desktop-only |
 | [`correction-miner`](correction-miner/SKILL.md) | `30 7 * * 1` | yes | `agent-context-maintainer` for the change of each flagged cluster, `github-issue-reporter` when no safe change fits ([learning loop](../../docs/learning-loop.md)); then the local instruction-drift pass (`scripts/instruction_drift.py local`: `CLAUDE.md`, `settings.json`, memories, backups); desktop-only, since a hosted runner has no workstation transcripts or Claude configuration |
-| [`weekly-workstation-health`](weekly-workstation-health/SKILL.md) | `30 8 * * 1` | yes | Read-only workstation and runner health using existing preflight and connection probes; desktop-only |
+| `weekly-workstation-health` | `30 8 * * 1` | yes | Read-only workstation and runner health using existing preflight and connection probes; desktop-only |
 
 Prompts without `task.json`, never installed on a workstation:
 
@@ -53,7 +53,7 @@ Prompts without `task.json`, never installed on a workstation:
 | [`agent-context-agent-release-watch`](agent-context-agent-release-watch/SKILL.md) | hosted workflow | `agent-context-maintainer`; `github-issue-reporter` for an entry that needs a design choice |
 | [`agent-context-anthropic-docs-watch`](agent-context-anthropic-docs-watch/SKILL.md) | hosted workflow | `github-issue-reporter`; issues only, release notes stay with the release watch |
 | [`agent-context-instruction-drift`](agent-context-instruction-drift/SKILL.md) | hosted workflow, after its deterministic scan finds something | `agent-context-maintainer`; `github-issue-reporter` for a contradiction that needs a decision |
-| [`agent-context-dependabot-merge`](agent-context-dependabot-merge/SKILL.md) | hosted workflow, which only reports; a local session run on request lands the update | none; the "Dependabot merge" authorization of [`claude-local.md`](../../docs/runtime-profiles/claude-local.md) |
+| [`agent-context-dependabot-merge`](agent-context-dependabot-merge/SKILL.md) | hosted workflow, which only reports; a local session run on request lands the update | none; the "Dependabot merge" authorization of `claude-local.md` |
 | `agent-context-pr-review-merge` (prompt [`.github/prompts/pr-review-merge.md`](../../.github/prompts/pr-review-merge.md), no directory here) | hosted workflow | `pr-reviewer`, then `review-follow-up`; the "Agent pull-request review and merge" authorization of [`claude-app.md`](../../docs/runtime-profiles/claude-app.md) |
 
 The pull requests that the issue, CI, improvement, release-watch, and instruction-drift tasks open are reviewed and merged by `agent-context-pr-review-merge`, whose one runner is its [hosted workflow](#github-actions-execution); the local setup never installs it.
@@ -61,22 +61,22 @@ The pull requests that the issue, CI, improvement, release-watch, and instructio
 ## GitHub Actions execution
 
 The following workflows, on the `trusted` runners, run the hosted prompts with Claude Code
-through the [reusable runner](../../.github/workflows/run-agent-task.yml), which normalizes the
+through the reusable runner, which normalizes the
 OAuth token, isolates the job home and runs the model `claude-opus-5-5` by default.
 Each supports manual dispatch on `main`. Schedules use `America/Toronto`, including
 daylight saving time, and run Monday through Friday, except the three weekly tasks:
 
 | Workflow | Local time | Task |
 | --- | --- | --- |
-| [Daily improvement PR](../../.github/workflows/daily-improvement-pr.yml) | 14:30 | `agent-context-daily-improvement-pr` |
-| [CI red fixer](../../.github/workflows/ci-red-fixer.yml) | Every hour at :15, 08:15–17:15 | `agent-context-ci-red-fixer` |
-| [Daily issue fixer](../../.github/workflows/daily-issue-fixer.yml) | 12:00 | `daily-agent-context-issue-fixer` |
-| [New issue fixer](../../.github/workflows/new-issue-fixer.yml) | No schedule: each issue opened or reopened | `agent-context-new-issue-fixer` |
-| [Dependabot merge](../../.github/workflows/dependabot-merge.yml) | 10:00 | `agent-context-dependabot-merge` |
-| [Weekly agent release watch](../../.github/workflows/weekly-agent-release-watch.yml) | Monday 11:00 | `agent-context-agent-release-watch` |
-| [Weekly Anthropic docs watch](../../.github/workflows/weekly-anthropic-docs-watch.yml) | Tuesday 11:00 | `agent-context-anthropic-docs-watch` |
-| [Weekly instruction drift](../../.github/workflows/weekly-instruction-drift.yml) | Wednesday 11:00 | `agent-context-instruction-drift`, only when `scripts/instruction_drift.py repo` reports a finding |
-| [Agent PR review and merge](../../.github/workflows/pr-review-merge.yml) | 16:30 | `agent-context-pr-review-merge` |
+| Daily improvement PR | 14:30 | `agent-context-daily-improvement-pr` |
+| CI red fixer | Every hour at :15, 08:15–17:15 | `agent-context-ci-red-fixer` |
+| Daily issue fixer | 12:00 | `daily-agent-context-issue-fixer` |
+| New issue fixer | No schedule: each issue opened or reopened | `agent-context-new-issue-fixer` |
+| Dependabot merge | 10:00 | `agent-context-dependabot-merge` |
+| Weekly agent release watch | Monday 11:00 | `agent-context-agent-release-watch` |
+| Weekly Anthropic docs watch | Tuesday 11:00 | `agent-context-anthropic-docs-watch` |
+| Weekly instruction drift | Wednesday 11:00 | `agent-context-instruction-drift`, only when `scripts/instruction_drift.py repo` reports a finding |
+| Agent PR review and merge | 16:30 | `agent-context-pr-review-merge` |
 
 Except for the three weekly tasks, a read-only [gate](../../.github/workflows/automation-gate.yml)
 runs before the agent and starts it only when [`automation_gate.py`](../../scripts/automation_gate.py)
@@ -104,9 +104,9 @@ issue to a local session, named in their report: the Claude GitHub App token the
 eligible. The Daily issue fixer of `wbl-org/agent-context-ui` still starts on that repository's
 own `issues` event.
 
-The [reusable runner](../../.github/workflows/run-agent-task.yml) consumes the eight native
+The reusable runner consumes the eight native
 task bodies unchanged and the existing cloud review/merge authorization. Its
-[runtime override](../../.github/prompts/agent-task-runtime.md) replaces desktop setup
+runtime override replaces desktop setup
 with Linux setup and prepares unique `worktree-*` branches for the tasks that open
 PRs. It retains canonical evidence publication, independent approval of each exact
 commit and the pre-push hook. Each task has its own concurrency group, and each issue of the
@@ -119,7 +119,7 @@ The repository variable `AGENT_TASK_ENV_SCRUB=1` is set, since the runner hosts 
 and socat: the agent's subprocesses no longer inherit the Claude and OIDC credentials (the
 skill eval bench reads the same variable for its replayed agents). Claude Code then runs each
 Bash command in a bubblewrap sandbox that needs both tools and a writable `/proc/sys/user`
-([runner drop-in](../../docs/self-hosted-runner.md)), so the job fails at `Check the subprocess
+(runner drop-in), so the job fails at `Check the subprocess
 sandbox tools` when one is missing or bubblewrap cannot start, instead of ending green with an
 agent that ran no command.
 The runner explicitly resolves the registry profile of the standing task owner, the

@@ -1,11 +1,11 @@
 # Development mutation protocol
 
-Companion to [`development-workflows.md`](development-workflows.md) and [`mutation-lifecycle.md`](mutation-lifecycle.md).
+Companion to [`development-workflows.md`](development-workflows.md) and `mutation-lifecycle.md`.
 
 ## 3. Implementation plans
 
 - Through [shared evidence storage](evidence-store.md), synchronize and publish the completed plan on evidence `main` before source edits. The governance checkout stays the template and instruction source.
-- One plan per mutation execution: `<target-directory>/plans/<run-id>/implementation-plan.md` (run ID and persistence per runtime: stage 6 of [`mutation-lifecycle.md`](mutation-lifecycle.md)). Two executions for one PR, branch, or Jira target never write the same plan file. A target-level `implementation-plan.md` is legacy (runs before protocol version 1.20); never create or replace it.
+- One plan per mutation execution: `<target-directory>/plans/<run-id>/implementation-plan.md` (run ID and persistence per runtime: stage 6 of `mutation-lifecycle.md`). Two executions for one PR, branch, or Jira target never write the same plan file. A target-level `implementation-plan.md` is legacy (runs before protocol version 1.20); never create or replace it.
 - Keep the plan stable, in the structure of [`templates/development/implementation-plan.md`](../templates/development/implementation-plan.md), which also lists the volatile identities it must never hold (they belong to the execution context and the run record). Never invent paths, symbols, commands, or tests absent from current evidence.
 - `python scripts/validate_plan.py <plan>` checks sections, identity fields, status, design checkpoint, and no full commit SHAs; a plan created at or after 2026-11-02 must also replace the template's text in its title and in every section to fill in; `--check-anchors --source-root <target checkout>` also checks affected files, line ranges, and backticked anchors. `scripts/evidence_store.py` runs the same checks, without the anchor check, before it publishes an implementation, review, or delivery plan.
 - Every mutation workflow must read and revalidate its own run-scoped plan before editing repository, skill-source, or Agent Context files.

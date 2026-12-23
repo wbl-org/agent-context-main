@@ -14,7 +14,7 @@ Read and run locally; record status. Apply repository validation files only when
 
 ## 6. Local-agent mutability
 
-Edit and validate locally. Never commit, push, publish, or write through GitHub unless a verified client override or the active [permission profile](../permission-profiles.md) authorizes that exact action. Remote Agent Context persistence follows the profile's Agent Context publication rule ([`local-agent-baseline.md`](local-agent-baseline.md); for `claude-app`, the commit and publication permission of [`claude-app.md`](claude-app.md)).
+Edit and validate locally. Never commit, push, publish, or write through GitHub unless a verified client override or the active permission profile authorizes that exact action. Remote Agent Context persistence follows the profile's Agent Context publication rule (`local-agent-baseline.md`; for `claude-app`, the commit and publication permission of [`claude-app.md`](claude-app.md)).
 
 ## 8. Local-agent persistence
 

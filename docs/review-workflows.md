@@ -29,7 +29,7 @@ Check existing behavior the change can affect, consumers outside the diff includ
 3. Same across delegated skills: after `review-follow-up` or an implementation skill edits, that context never runs `pr-reviewer` on the edits.
 4. Read-only triage may precede mutation in one context, but allows no post-mutation verdict.
 5. A review turning mutating: its verdict covers only the earlier snapshot.
-6. Local-agent profile: a fresh subagent is separate; its prompt holds only target, head, plan path, bundle path and fingerprint, exact review base/range and head, prior reviewed head when applicable, changed-file inventory and size, affected contracts/consumers, risk and focused/full coverage classification, applicable bundle section references (see [independent review and test workers](delegation-context.md#independent-review-and-test-workers)), and the latest `implementation-tester` e2e results (verdict, tested head, each case's outcome and evidence source, or none if not applicable), judged against its head, never the conversation or implementer conclusions. It runs `pr-reviewer`; relay its verdict and items unchanged. When Claude lists `bounded-roles:reviewer`, that bounded role uses the split below instead of executing the entire skill; otherwise, or for a range that cannot be split into parts that each fit one bounded run, Claude uses this item-6 subagent.
+6. Local-agent profile: a fresh subagent is separate; its prompt holds only target, head, plan path, bundle path and fingerprint, exact review base/range and head, prior reviewed head when applicable, changed-file inventory and size, affected contracts/consumers, risk and focused/full coverage classification, applicable bundle section references (see independent review and test workers), and the latest `implementation-tester` e2e results (verdict, tested head, each case's outcome and evidence source, or none if not applicable), judged against its head, never the conversation or implementer conclusions. It runs `pr-reviewer`; relay its verdict and items unchanged. When Claude lists `bounded-roles:reviewer`, that bounded role uses the split below instead of executing the entire skill; otherwise, or for a range that cannot be split into parts that each fit one bounded run, Claude uses this item-6 subagent.
 
 #### Bounded Claude review handoff
 
@@ -37,12 +37,12 @@ Applies only when `bounded-roles:reviewer` is listed; otherwise Claude uses the 
 
 ### Repeat-until-clean review loop
 
-Local-agent profile, per the [profile rule](permission-profiles.md#commits-reviews-and-follow-ups): `trusted` runs it automatically after a published change, except for Agent Context (see the end of this section); any other profile runs a review, a follow-up, or rounds until no item remains only when the user asks:
+Local-agent profile, per the profile rule: `trusted` runs it automatically after a published change, except for Agent Context (see the end of this section); any other profile runs a review, a follow-up, or rounds until no item remains only when the user asks:
 
 1. Publish under the profile's permission (pushed head required; if delegated, ask before the first push, except under `trusted`).
 2. `review-planner`: a new plan and run ID, except for a [bounded re-review](#advisory-review-plans), which reuses the latest plan.
 3. `pr-reviewer` in a fresh item-6 subagent on the head (Claude: through the bounded handoff when `bounded-roles:reviewer` is listed) (direct push: the pushed range; bounded re-review: the commits since the last reviewed head), also classifying the bot comments present when the round starts.
-4. Nothing unresolved: stop. `Approved` with only Minor/Nit notes left: apply them in one `review-follow-up` commit, publish, stop. Else fix via `review-follow-up`, publish, go to 2; do not wait for CI. At an `Approved` stop, `yeet` marks an open draft pull request ready ([publication routing](mutation-lifecycle.md#publication-routing)).
+4. Nothing unresolved: stop. `Approved` with only Minor/Nit notes left: apply them in one `review-follow-up` commit, publish, stop. Else fix via `review-follow-up`, publish, go to 2; do not wait for CI. At an `Approved` stop, `yeet` marks an open draft pull request ready (publication routing).
 5. Items left after round 3: ask to continue, accept or rescope; `trusted`: continue until `Approved`; stop and report only when the same item survives three consecutive rounds.
 
 No item-2 finalization between rounds; stage 8 runs once at the end. Refresh the implementation plan only if a fix changes scope, sequence or acceptance coverage. Not for `task-delivery-controller` (own loop), nor automatic for Agent Context.

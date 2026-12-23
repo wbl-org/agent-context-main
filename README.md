@@ -38,7 +38,7 @@ Agent Context is the single source of truth for how development agents work for 
 - **One skill library, every client.** [`.agents/skills`](.agents/skills/) is installed once for Claude Code, Codex, and GitHub Copilot through `%USERPROFILE%\.agents\skills`; ChatGPT with local access reads the same checkout.
 - **Request routing.** [`.agents/routing.json`](.agents/routing.json) sends each kind of request (bug fix, review, CI repair, test planning, publication…) to the skill that owns it.
 - **Scoped instructions.** [`scripts/resolve_instruction_scope.py`](scripts/resolve_instruction_scope.py) gives each agent only the instructions for its repository, mode, project, and runtime, with a fingerprint of the exact bytes it read.
-- **Governed publication.** A pre-push gate requires an independent review approval before any push to `main`, and CI runs the repository checks and a secret scan on every push to main and on demand for a pull request ([trigger](docs/runtime-profiles/local-agent-baseline.md)); each push to `main` publishes a versioned GitHub Release.
+- **Governed publication.** A pre-push gate requires an independent review approval before any push to `main`, and CI runs the repository checks and a secret scan on every push to main and on demand for a pull request (trigger); each push to `main` publishes a versioned GitHub Release.
 - **Separate evidence.** Plans and run records go to the private evidence repository [`wbl-org/agent-context-logs`](https://github.com/wbl-org/agent-context-logs), never to application repositories.
 - **Claude Code mods.** Panes, hooks, and commands for Claude Code, published from [`claude-mods/`](claude-mods/README.md).
 
@@ -98,7 +98,7 @@ cd "$HOME\agent-context"
 A passing result reports the installed commit and the same number of installed and manifest skills. Restart your clients so they load the new skills and environment variables.
 
 > [!TIP]
-> Re-run step 3 at any time to update: setup fast-forwards a clean checkout and reconciles the installed skills. It never resets, stashes, or discards local changes. All options are in [`setup/README.md`](setup/README.md#common-options).
+> Re-run step 3 at any time to update: setup fast-forwards a clean checkout and reconciles the installed skills. It never resets, stashes, or discards local changes. All options are in `setup/README.md`.
 
 **Optional: install the Claude Code mods** (once per machine):
 
@@ -121,7 +121,7 @@ Once installed, ask your agent in plain language. The bootstrap that setup write
 | "Deliver this Jira task to a ready PR" | `task-delivery-controller` |
 | "Commit and open a pull request" | `yeet` |
 
-You can also call a skill directly by name, for example `/pr-reviewer` in Claude Code. The full list is in [`.agents/routing.json`](.agents/routing.json) and [`.agents/manifest.yaml`](.agents/manifest.yaml).
+You can also call a skill directly by name, for example `/pr-reviewer` in Claude Code. The full list is in [`.agents/routing.json`](.agents/routing.json) and `.agents/manifest.yaml`.
 
 ## Repository layout
 
@@ -153,32 +153,32 @@ python -m pip install --user -r requirements-dev.txt
 python scripts/git_state.py --repository . --fetch --push-preflight
 ```
 
-Check Agent Context and Test Agent Context run the repository checks and tests on every push to `main` and on demand for a pull request ([trigger](docs/runtime-profiles/local-agent-baseline.md)); agent sessions run only the [checks that local setup requires](docs/runtime-profiles/local-agent-baseline.md).
+Check Agent Context and Test Agent Context run the repository checks and tests on every push to `main` and on demand for a pull request (trigger); agent sessions run only the checks that local setup requires.
 
-The checks, the gate, releases, and projections are described in the [repository reference](docs/repository-reference.md), and every script and workflow in the [catalogue](docs/scripts-and-workflows.md). The privacy and retention rules for everything stored here are in [section 12 of the development workflows](docs/development-workflows.md#12-privacy-and-retention).
+The checks, the gate, releases, and projections are described in the [repository reference](docs/repository-reference.md), and every script and workflow in the catalogue. The privacy and retention rules for everything stored here are in [section 12 of the development workflows](docs/development-workflows.md#12-privacy-and-retention).
 
 ## Documentation
 
 | Topic | Document |
 |---|---|
-| Installation and setup options | [`setup/README.md`](setup/README.md) |
+| Installation and setup options | `setup/README.md` |
 | Repository rules: checks, releases, projections, layout | [`docs/repository-reference.md`](docs/repository-reference.md) |
 | Development run-state protocol, privacy and retention | [`docs/development-workflows.md`](docs/development-workflows.md) |
-| Mutation lifecycle | [`docs/mutation-lifecycle.md`](docs/mutation-lifecycle.md) |
+| Mutation lifecycle | `docs/mutation-lifecycle.md` |
 | Reviews and review plans | [`docs/review-workflows.md`](docs/review-workflows.md) |
 | Runtime profiles | [`docs/runtime-profiles.md`](docs/runtime-profiles.md) |
-| Permission profiles | [`docs/permission-profiles.md`](docs/permission-profiles.md) |
+| Permission profiles | `docs/permission-profiles.md` |
 | Plans and logs storage | [`docs/evidence-store.md`](docs/evidence-store.md) |
 | Releases and the release archive | [`docs/releases.md`](docs/releases.md) |
 | Derived repository projections | [`docs/repository-projections.md`](docs/repository-projections.md) |
-| Scripts and workflows catalogue | [`docs/scripts-and-workflows.md`](docs/scripts-and-workflows.md) |
-| Agent Context maintenance | [`docs/agent-context-maintenance.md`](docs/agent-context-maintenance.md) |
-| Test authoring | [`docs/test-authoring.md`](docs/test-authoring.md) |
-| Delegation context for subagents | [`docs/delegation-context.md`](docs/delegation-context.md) |
+| Scripts and workflows catalogue | `docs/scripts-and-workflows.md` |
+| Agent Context maintenance | `docs/agent-context-maintenance.md` |
+| Test authoring | `docs/test-authoring.md` |
+| Delegation context for subagents | `docs/delegation-context.md` |
 | Runtime context reuse | [`docs/runtime-context-reuse.md`](docs/runtime-context-reuse.md) |
 | Learning loop and end-of-task retro | [`docs/learning-loop.md`](docs/learning-loop.md) |
 | Local setup review | [`docs/setup-review.md`](docs/setup-review.md) |
-| Self-hosted runner | [`docs/self-hosted-runner.md`](docs/self-hosted-runner.md) |
+| Self-hosted runner | `docs/self-hosted-runner.md` |
 | Source priority, target defaults and route rules | [`docs/source-priority.md`](docs/source-priority.md), [`docs/route-rules.md`](docs/route-rules.md) |
 | Claude Code mods | [`claude-mods/README.md`](claude-mods/README.md) |
 | Known technical problems | [`common-problems/README.md`](common-problems/README.md) |

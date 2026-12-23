@@ -8,7 +8,7 @@ Mandatory for agent-authored changes in every repository, unlike [`README.md`](R
 
 - Every comment or documentation requirement of the validated target-repository instructions is mandatory, whatever its label (`Warning`, `SHOULD`, `MUST`, `Prefer`, `Avoid`...).
 - Non-trivial new or changed production code gets concise comments or API docs for intent, business rules, constraints, edge cases, compatibility, non-obvious decisions, sentinels and public contracts unless self-explanatory; never restate syntax. Keep correct comments; no unrelated sweeps.
-- Never put a Jira key in a source comment ([`../.agents/preferences.md`](../.agents/preferences.md)).
+- Never put a Jira key in a source comment (`../.agents/preferences.md`).
 - **Tests are a strict no-comment zone.** No comments, TSDoc/JSDoc, markers or commented-out code or tests; use names and structure. If a tool demands a suppression comment, restructure or report the blocker.
 - **JSX is a strict no-comment zone.** No `{/* ... */}` or other comment in rendered JSX; explain in surrounding logic or extract components.
 - **Nested functions are a strict no-comment zone.** No comment of any kind on a function declared inside a function, method or callback; document the enclosing callable or extract it.
@@ -54,4 +54,4 @@ A durable test decides its outcome from events it controls, never from elapsed t
 
 ## Frontend
 
-User-visible text and production TS, TSX or JS: [frontend authoring rules](frontend-authoring-rules.md).
+User-visible text and production TS, TSX or JS: frontend authoring rules.

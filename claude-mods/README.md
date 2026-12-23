@@ -1,8 +1,8 @@
 # Claude Code mods
 
-Each folder here is one Claude Code mod: a plugin with a hooks module, written with Claude Code's built-in `plugin-authoring` skill. [`../.claude-plugin/marketplace.json`](../.claude-plugin/marketplace.json) lists every mod and makes this repository the `agent-context` marketplace. Each entry's `source` is the mod's folder, `./claude-mods/<mod>`, except for a mod that moved to its own GitHub repository: its entry names that repository instead.
+Each folder here is one Claude Code mod: a plugin with a hooks module, written with Claude Code's built-in `plugin-authoring` skill. `../.claude-plugin/marketplace.json` lists every mod and makes this repository the `agent-context` marketplace. Each entry's `source` is the mod's folder, `./claude-mods/<mod>`, except for a mod that moved to its own GitHub repository: its entry names that repository instead.
 
-Where an organization seats a managed plugin that continues an event past the `user` tier (`next.to`), every mod hook on that event is skipped; the managed `cc-plugin-sec-default` does so for `classic.SessionStart`, `classic.Stop` and `skill.prompt`. Behavior that must run on a classic event therefore belongs in a Claude settings hook that setup manages, which runs beneath that plugin: the `Stop` hook of [`../setup/claude-local/settings.fragment.json`](../setup/claude-local/settings.fragment.json) runs [`finisher_check.py`](../scripts/finisher_check.py) (formerly the `finisher` mod), the `PreCompact` hook runs [`compaction_brief.py`](../scripts/compaction_brief.py) `save` and the SessionStart sync hook gives that brief back after a compaction, and prints shell-guard's lesson. `skill.prompt` has no settings-hook equivalent, so a mod reads the skill from the Skill `tool.call` or a typed command's `prompt.submit` instead.
+Where an organization seats a managed plugin that continues an event past the `user` tier (`next.to`), every mod hook on that event is skipped; the managed `cc-plugin-sec-default` does so for `classic.SessionStart`, `classic.Stop` and `skill.prompt`. Behavior that must run on a classic event therefore belongs in a Claude settings hook that setup manages, which runs beneath that plugin: the `Stop` hook of [`../setup/claude-local/settings.fragment.json`](../setup/claude-local/settings.fragment.json) runs `finisher_check.py` (formerly the `finisher` mod), the `PreCompact` hook runs [`compaction_brief.py`](../scripts/compaction_brief.py) `save` and the SessionStart sync hook gives that brief back after a compaction, and prints shell-guard's lesson. `skill.prompt` has no settings-hook equivalent, so a mod reads the skill from the Skill `tool.call` or a typed command's `prompt.submit` instead.
 
 | Mod | What it does |
 | --- | --- |
@@ -11,7 +11,7 @@ Where an organization seats a managed plugin that continues an event past the `u
 | [`bounded-roles`](bounded-roles/) | Provides the bounded review and test agents, `bounded-roles:reviewer` and `bounded-roles:tester`, with a fixed tool list and turn limit, refuses any substitute definition, and marks the report of an unfinished run `INCOMPLETE`. |
 | [`script-launcher`](script-launcher/) | Lists the important scripts of the session's project (dev servers, tasks, deploys) as buttons in a pane and as `/run <name>`. Each script runs in its own Terminal tab, in the session's folder, and a script that is not curated in the catalog asks for a confirmation first. |
 | [`shell-guard`](shell-guard/) | Guards Bash and PowerShell commands against the shell pitfalls documented in [`common-problems/`](../common-problems/): runs the corrected command when the fix keeps its meaning, otherwise refuses it with the entry and the fix, and writes the most frequent pitfalls to `~/.agents/shell-guard.lesson.txt`, which the Agent Context SessionStart settings hook gives each new session and the mod appends to each new subagent's prompt, and its counts per pitfall to `~/.agents/shell-guard.counts.json` for `ac-health`. A `# shell-guard: allow` comment lets one command through. |
-| [`target-router`](target-router/) | Routes a prompt that is only a pull request, GitHub issue or Jira URL: [`route_target.py`](../scripts/route_target.py) reads the target's state once and adds the ordered owner skills to the prompt, or the prompt is refused when another live session holds that pull request. Any other prompt passes with no process started. |
+| `target-router` | Routes a prompt that is only a pull request, GitHub issue or Jira URL: [`route_target.py`](../scripts/route_target.py) reads the target's state once and adds the ordered owner skills to the prompt, or the prompt is refused when another live session holds that pull request. Any other prompt passes with no process started. |
 
 ## ac-health
 
@@ -142,7 +142,7 @@ A machine without the checkout can install a frozen copy from GitHub in a termin
 
 ## Plugin-only install
 
-The marketplace also lists `agent-context`, a plugin whose source is the repository root: its [`../.claude-plugin/plugin.json`](../.claude-plugin/plugin.json) exposes every skill of [`../.agents/skills/`](../.agents/skills/) and of each `repositories/<owner>__<repository>/` folder as `agent-context:<skill>`. Installing it adds only those skills, without the local setup. The repository is private, so each user must be a collaborator of `wbl-org/agent-context` with Git credentials for GitHub (`gh auth login`, or a credential helper) before adding it:
+The marketplace also lists `agent-context`, a plugin whose source is the repository root: its `../.claude-plugin/plugin.json` exposes every skill of [`../.agents/skills/`](../.agents/skills/) and of each `repositories/<owner>__<repository>/` folder as `agent-context:<skill>`. Installing it adds only those skills, without the local setup. The repository is private, so each user must be a collaborator of `wbl-org/agent-context` with Git credentials for GitHub (`gh auth login`, or a credential helper) before adding it:
 
 ```text
 /plugin marketplace add wbl-org/agent-context
@@ -162,7 +162,7 @@ A project's `.claude/settings.json` can preconfigure the marketplace, so Claude 
 }
 ```
 
-The plugin contains the skills only. The governed development workflows still read the Agent Context checkout through the bootstrap that the [local setup](../setup/README.md) writes (routing, instruction resolver, evidence store, permission profiles), so without that checkout only the self-contained skills work, such as the design, research, and test-planning ones, but not the mutation lifecycle. Never combine the plugin with that setup on one machine. Each new `repositories/<owner>__<repository>/` folder must be added to the `skills` list of `plugin.json`: `claude_mods.py check` fails until it is.
+The plugin contains the skills only. The governed development workflows still read the Agent Context checkout through the bootstrap that the local setup writes (routing, instruction resolver, evidence store, permission profiles), so without that checkout only the self-contained skills work, such as the design, research, and test-planning ones, but not the mutation lifecycle. Never combine the plugin with that setup on one machine. Each new `repositories/<owner>__<repository>/` folder must be added to the `skills` list of `plugin.json`: `claude_mods.py check` fails until it is.
 
 ## Publish or change a mod
 

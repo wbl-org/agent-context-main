@@ -2,14 +2,14 @@
 
 The weekly [`correction-miner`](../.agents/scheduled-tasks/correction-miner/SKILL.md) scheduled task turns what the user had to repeat to agents, and the tool errors that recur, into pushed changes, and measures whether each change worked. [`scripts/correction_miner.py`](../scripts/correction_miner.py) counts; [`scripts/learning_loop.py`](../scripts/learning_loop.py) picks the clusters to change, records each pushed change, measures its effect and writes the weekly report.
 
-The same task then reconciles the workstation with Agent Context (its step 8): [`scripts/instruction_drift.py`](../scripts/instruction_drift.py) `local` compares `~/.claude/CLAUDE.md` and `settings.json` with the fragments and lists the memories that repeat, contradict or should become rules, and the run promotes, retires or allowlists each one and prunes the backups. The repository side of the same check runs weekly in [`weekly-instruction-drift.yml`](../.github/workflows/weekly-instruction-drift.yml).
+The same task then reconciles the workstation with Agent Context (its step 8): [`scripts/instruction_drift.py`](../scripts/instruction_drift.py) `local` compares `~/.claude/CLAUDE.md` and `settings.json` with the fragments and lists the memories that repeat, contradict or should become rules, and the run promotes, retires or allowlists each one and prunes the backups. The repository side of the same check runs weekly in `weekly-instruction-drift.yml`.
 
 ## Weekly run
 
 1. The miner reads the last seven days of local Claude transcripts and writes a report of counts and redacted excerpts. A cluster (an error class, a shell-guard entry, or a repeated short message) is flagged when it reaches `correction_miner.py --threshold` (default 10) while new or growing.
 2. `learning_loop.py measure` measures every earlier change against the new report.
 3. `learning_loop.py candidates` lists the flagged clusters that need a change. A cluster is skipped when the ledger holds a change for it whose effect is not `worse`, when a commit of `origin/main` carries its `Learning-Loop-Cluster:` trailer without a ledger entry (listed under `unrecorded`, which the run then records), or when an open issue of `wbl-org/agent-context` names its id. A `worse` change makes its cluster a candidate again. There is no weekly cap and no automatic retirement of a change.
-4. For each candidate, the run makes the change its routing asks for, in one commit whose message ends with the trailer `Learning-Loop-Cluster: <cluster id>`, and pushes it to `main` through the independent-review pre-push gate of [`local-agent-baseline.md`](runtime-profiles/local-agent-baseline.md):
+4. For each candidate, the run makes the change its routing asks for, in one commit whose message ends with the trailer `Learning-Loop-Cluster: <cluster id>`, and pushes it to `main` through the independent-review pre-push gate of `local-agent-baseline.md`:
    - `hook-or-check`: a shell-guard rule (`claude-mods/shell-guard/hooks/rules.ts`, with its `common-problems/` entry), a hook, or a script check; for an error the client already refuses by itself, such as Claude Code's foreground-sleep block, a shell-guard session-start lesson line (`NOTICES` in `claude-mods/shell-guard/hooks/teach.ts`, with its `common-problems/` entry) instead of a second refusal;
    - `eval-case`: a case in `.agents/skill-evals/<skill>/evals.json` for the skill the repeated correction concerns;
    - `rule-line`: one scoped instruction line, or a `common-problems/` entry;
@@ -21,7 +21,7 @@ The same task then reconciles the workstation with Agent Context (its step 8): [
 
 ## End-of-task retro
 
-At the close of a delivery, after `dev_run.py metrics` (see the controller's [final run record](../.agents/skills/task-delivery-controller/references/final-run-record.md)), `learning_loop.py retro` lists what cost the delivery time or rework and places each lesson the delivery drew from it. It writes nothing: it prints JSON, and the delivery applies each placement through its owner.
+At the close of a delivery, after `dev_run.py metrics` (see the controller's final run record), `learning_loop.py retro` lists what cost the delivery time or rework and places each lesson the delivery drew from it. It writes nothing: it prints JSON, and the delivery applies each placement through its owner.
 
 ```text
 python scripts/learning_loop.py retro --run-record <run.json> --delivery-plan <delivery-plan.md> \

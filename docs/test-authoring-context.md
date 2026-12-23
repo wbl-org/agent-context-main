@@ -2,7 +2,7 @@
 
 ## Resolve the exact target
 
-Use the inherited verified context under [test specialty ownership](test-authoring.md). Specialty planning is distinct from the existing implementation plan required for mutations.
+Use the inherited verified context under test specialty ownership. Specialty planning is distinct from the existing implementation plan required for mutations.
 
 Confirm the repository and the user's most specific target: branch, tag, commit, pull request, path, test file, failure, or working-tree change. Do not replace an explicit target with a newer-looking one.
 

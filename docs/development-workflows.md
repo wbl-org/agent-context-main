@@ -30,7 +30,7 @@ Before using a skill whose installed and mirrored sources are inspectable: `pyth
 
 ### Mutation lifecycle
 
-Any other write, plan-only included, runs stages 1–8 in order, ending with `agent-context-maintainer`. Read [mutation-lifecycle.md](mutation-lifecycle.md) before stage 1, [mutation-finalization.md](mutation-finalization.md) before stage 8, [review-workflows.md](review-workflows.md) before any review, follow-up, review plan, or review of this run's changes.
+Any other write, plan-only included, runs stages 1–8 in order, ending with `agent-context-maintainer`. Read mutation-lifecycle.md before stage 1, [mutation-finalization.md](mutation-finalization.md) before stage 8, [review-workflows.md](review-workflows.md) before any review, follow-up, review plan, or review of this run's changes.
 
 ### Post-implementation regression gate
 
@@ -52,7 +52,7 @@ When every target is `wbl-org/agent-context`, skip the gate (checks and review v
 4. Unusable index or resolver: record it, read root `README.md`, every `.agents/*.md`, `.agents/manifest.yaml`, applicable `.agents/repository/**`, all `docs/*.md`, all `docs/runtime-profiles/*.md`, `code-quality/authoring-rules.md`, all `templates/development/*`.
 5. A fingerprint (LF-normalized SHA-256) proves bytes, not applicability: reread on change, reopen nothing unrelated otherwise.
 6. `--bundle-dir <dir>` (untracked) writes one `<fingerprint>.md` bundle; reading it satisfies item 3. Read each `Load on demand` file at its SHA-256 when its trigger applies or its owner skill runs. Read bundle sections as its header says; save the resolver JSON (`--brief` saves it beside the bundle and prints only its path, the fingerprint, and the counts), and every later resolution in the session passes `--known <latest saved JSON>` and reads only its delta bundle (new or changed files and on-demand rows).
-7. Governed subagents get the bundle path and fingerprint, never rerun the resolver; brief pre-push reviewers with `scripts/review_approval.py brief` ([brief](../templates/development/independent-review-brief.md)); fact-finders get only question and paths. See [delegation](delegation-context.md).
+7. Governed subagents get the bundle path and fingerprint, never rerun the resolver; brief pre-push reviewers with `scripts/review_approval.py brief` ([brief](../templates/development/independent-review-brief.md)); fact-finders get only question and paths. See delegation.
 
 #### Stage 3, item 2
 
@@ -67,5 +67,5 @@ When every target is `wbl-org/agent-context`, skip the gate (checks and review v
 This section owns both rules for every file Agent Context stores or publishes: instructions, skills, plans, run records, reports, handoffs, memory, and evidence. Other documents and skills link here instead of restating them.
 
 - **Privacy:** never store credentials, tokens, secrets, customer data, private screenshots, proprietary source copies, complete patches, raw or private logs, unrestricted connector payloads, or long transcripts. Prefer identifiers, paths, hashes, timestamps, check results, and short conclusions. `python scripts/scan_sensitive_content.py scan --base origin/main` finds credential shapes in added lines (CI's `sensitive-content` check runs it); a clean scan does not replace reading what you store.
-- **Retention:** keep active plans and optional ledgers while follow-up is possible; keep immutable run records and their run-scoped plans without a count limit, never pruned because a target gains runs; commit no raw data and remove temporary raw data once no longer needed; compact a closed target only when no follow-up is expected ([report](agent-context-maintenance.md#development-log-retention-report)).
+- **Retention:** keep active plans and optional ledgers while follow-up is possible; keep immutable run records and their run-scoped plans without a count limit, never pruned because a target gains runs; commit no raw data and remove temporary raw data once no longer needed; compact a closed target only when no follow-up is expected (report).
 - If persistence is unavailable, continue and report it.

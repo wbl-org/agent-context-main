@@ -14,7 +14,7 @@ Newest, most specific applicable source first:
 6. Minimal durable memory.
 7. Prior conversations, plans, reports, logs, historical summaries.
 
-The active [permission profile](permission-profiles.md) independently governs authorized effects. Never merge unresolved conflicts: follow the higher source; report material unresolvable ones. Revalidate live evidence for the exact target; stored approvals, classifications, versions, branch mappings, test results, and conclusions are not current.
+The active permission profile independently governs authorized effects. Never merge unresolved conflicts: follow the higher source; report material unresolvable ones. Revalidate live evidence for the exact target; stored approvals, classifications, versions, branch mappings, test results, and conclusions are not current.
 
 ## Target defaults
 
@@ -27,8 +27,8 @@ Every route applies these; [route rules](route-rules.md) list only their deltas.
 
 ## Ownership boundaries
 
-[Route rules](route-rules.md): only route-specific principles, thresholds, exceptions, mutation boundaries no other document or skill owns. Skills own workflows (name, never copy); repository conventions stay in its docs or its repository scope under [`.agents/repository/`](../.agents/repository/); plans, ledgers, validation, CI, run records under `logs/Development/`.
+[Route rules](route-rules.md): only route-specific principles, thresholds, exceptions, mutation boundaries no other document or skill owns. Skills own workflows (name, never copy); repository conventions stay in its docs or its repository scope under `.agents/repository/`; plans, ledgers, validation, CI, run records under `logs/Development/`.
 
 ## Memory boundaries
 
-Durable memory is delta-only: cross-project preferences in [preferences.md](../.agents/preferences.md), repository defaults in [scopes](../.agents/repository/), mirror and skill discovery in [manifest.yaml](../.agents/manifest.yaml). Never store PR numbers, Jira keys, branches, SHAs, completed work, old review outcomes, superseded test rules, CI state, temporary paths, raw comments, screenshots, connector payloads, proprietary source, or long summaries. Replace or remove obsolete facts.
+Durable memory is delta-only: cross-project preferences in preferences.md, repository defaults in scopes, mirror and skill discovery in manifest.yaml. Never store PR numbers, Jira keys, branches, SHAs, completed work, old review outcomes, superseded test rules, CI state, temporary paths, raw comments, screenshots, connector payloads, proprietary source, or long summaries. Replace or remove obsolete facts.
