@@ -1032,7 +1032,7 @@ class NetworkGitTests(unittest.TestCase):
         self.askpass.chmod(0o755)
         askpass = self.askpass.as_posix()
         subprocess.run(["git", "-C", str(self.root), "config", "core.askPass", askpass], check=True)
-        environment = {"GIT_ASKPASS": askpass, "SSH_ASKPASS": askpass}
+        environment = {"GIT_ASKPASS": askpass, "SSH_ASKPASS": askpass, "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}
         patcher = mock.patch.dict(os.environ, environment)
         patcher.start()
         self.addCleanup(patcher.stop)

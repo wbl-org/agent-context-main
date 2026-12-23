@@ -80,8 +80,9 @@ OUTPUT_TAIL_LINES = 40
 # The ``userinfo@`` of a ``scheme://`` URL, up to the last ``@`` before the path: a
 # Git source can carry a user name and a token or password there. The scheme is
 # bounded, so a long dotted run is scanned in linear time, and it needs no word
-# boundary, so a URL glued to a word, as in ``x_https://``, is redacted too.
-URL_USERINFO_RE = re.compile(r"(?i)([a-z][a-z0-9+.-]{0,31}://)([^/?#\s]*)@")
+# boundary, so a URL glued to a word, as in ``x_https://``, is redacted too; a
+# ``://`` whose scheme the bound does not reach still loses the userinfo after it.
+URL_USERINFO_RE = re.compile(r"(?i)((?:[a-z][a-z0-9+.-]{0,31})?://)([^/?#\s]*)@")
 RELEASE_TEMPLATE = Path(__file__).resolve().parent.parent / "assets" / "release-workflow.yml"
 RELEASE_WORKFLOW = Path(".github") / "workflows" / "release.yml"
 RELEASE_CLI_VERSION = "2.1.319"

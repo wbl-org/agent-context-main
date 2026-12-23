@@ -964,9 +964,11 @@ def network_git_environment(root: Path) -> dict[str, str]:
 
     `GIT_TERMINAL_PROMPT=0` stops only the terminal prompt and `GCM_INTERACTIVE=never` the credential
     manager's window. An empty `GIT_ASKPASS` also keeps Git from running `core.askPass` or `SSH_ASKPASS`
-    (an editor terminal sets one), and `SSH_ASKPASS_REQUIRE=never` keeps ssh from running one. When no SSH
-    program is configured (`GIT_SSH_COMMAND`, `GIT_SSH` or `core.sshCommand`), ssh runs in batch mode, so a
-    passphrase or host-key question fails too; a configured one is kept as it is, as setup does.
+    (an editor terminal sets one), even one that would answer without asking: credentials come from a
+    credential helper. `SSH_ASKPASS_REQUIRE=never` keeps ssh from running one. When no SSH program is
+    configured (`GIT_SSH_COMMAND`, `GIT_SSH` or `core.sshCommand`), ssh runs in batch mode, so a passphrase
+    or host-key question fails too; a configured one is kept as it is, as setup does, and only the timeout
+    bounds a question it asks.
     """
     environment = {
         **os.environ,

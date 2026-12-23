@@ -21,6 +21,7 @@ CLI = "claude-test"
 CANARY = "canary-4e1d"
 PLAIN_SOURCE = "https://example.test/acme/marketplace.git"
 GIT_SOURCE = f"https://someone:{CANARY}@example.test/acme/marketplace.git"
+REAL_TIME_REDACTION_DEADLINE = 2
 
 
 def make_mod(folder: Path, name: str = "steps-band", description: str = "A band.") -> Path:
@@ -911,12 +912,19 @@ class RedactionTests(unittest.TestCase):
         self.assertNotIn(CANARY, redacted)
         self.assertNotIn("someone", redacted)
 
+    def test_a_scheme_the_bound_does_not_reach_still_loses_its_credentials(self) -> None:
+        redacted = cm.redact_credentials(f"a{'1' * 32}://someone:{CANARY}@example.test/acme/marketplace.git")
+
+        self.assertNotIn(CANARY, redacted)
+        self.assertNotIn("someone", redacted)
+        self.assertIn("example.test/acme/marketplace.git", redacted)
+
     def test_a_long_dotted_run_is_redacted_in_linear_time(self) -> None:
         text = "a." * 50_000
         started = time.perf_counter()
 
         self.assertEqual(cm.redact_credentials(text), text)
-        self.assertLess(time.perf_counter() - started, 2)
+        self.assertLess(time.perf_counter() - started, REAL_TIME_REDACTION_DEADLINE)
 
 
 class MainTests(unittest.TestCase):
