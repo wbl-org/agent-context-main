@@ -157,14 +157,14 @@ python scripts/git_state.py --repository . --fetch --push-preflight
 
 Check Agent Context and Test Agent Context run the repository checks and tests on every push to `main` and on demand for a pull request (trigger); agent sessions run only the checks that local setup requires.
 
-The checks, the gate, releases, and projections are described in the [repository reference](docs/repository-reference.md), and every script and workflow in the catalogue. The privacy and retention rules for everything stored here are in [section 12 of the development workflows](docs/development-workflows.md#12-privacy-and-retention).
+The checks, the gate, releases, and projections are described in the repository reference, and every script and workflow in the catalogue. The privacy and retention rules for everything stored here are in [section 12 of the development workflows](docs/development-workflows.md#12-privacy-and-retention).
 
 ## Documentation
 
 | Topic | Document |
 |---|---|
 | Installation and setup options | `setup/README.md` |
-| Repository rules: checks, releases, projections, layout | [`docs/repository-reference.md`](docs/repository-reference.md) |
+| Repository rules: checks, releases, projections, layout | `docs/repository-reference.md` |
 | Development run-state protocol, privacy and retention | [`docs/development-workflows.md`](docs/development-workflows.md) |
 | Mutation lifecycle | `docs/mutation-lifecycle.md` |
 | Reviews and review plans | [`docs/review-workflows.md`](docs/review-workflows.md) |
