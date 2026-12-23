@@ -1528,6 +1528,8 @@ def run_coverage(root: Path, ledger: Ledger, config: dict, migration: bool, cach
         if len(commit["parents"]) > 1:
             resolve_merged_rewrites(ledger, commit, rewrites, masks, protected, resolved)
             continue
+        if not commit["parents"]:
+            continue  # a root commit of an unrelated history holds no change to replay, as before merge-aware replay
         parent = commit["parents"][0]
         if commit["migration"]:
             migrations += 1
