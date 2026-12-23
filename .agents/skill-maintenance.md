@@ -4,7 +4,7 @@ Companion to [`README.md`](README.md). A mutation changing installed or mirrored
 
 ## External synchronization profiles
 
-Profiles, boundaries and `sync_repository_content.py`: [`repository-projections.md`](../docs/repository-projections.md#external-synchronization-profiles); update the affected profile list in the same mutation that moves a synchronization boundary.
+Profiles, boundaries and `sync_repository_content.py`: `repository-projections.md`; update the affected profile list in the same mutation that moves a synchronization boundary.
 
 ## Development-skill registry
 

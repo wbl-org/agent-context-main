@@ -64,16 +64,12 @@ PROFILE_PRUNED_REGISTRIES = {
     ),
 }
 SKILLS_ROOT = ".agents/skills/"
-# The seams of two source string literals (`"a" + "b"`, `"a" "b"`, `"a" + f"b"`): quote,
-# optional separator (whitespace, `+` or line continuation) and string prefix, quote.
-# Removing them reads a term that a file assembles from parts as the one term it spells.
-# The first reading takes a prefix only after a separator, so a whole literal such as
-# `"B"` stays a piece; the second also takes one with no separator (`"a"f"b"`). Each
-# reading only adds denials.
-JOINED_STRING_LITERALS = (
-    re.compile(r"[\"'`](?:(?=[\s+\\])\s*(?:[+\\]\s*)*[rbfuRBFU]{0,2})?[\"'`]"),
-    re.compile(r"[\"'`]\s*(?:[+\\]\s*)*[rbfuRBFU]{0,2}[\"'`]"),
-)
+# Quote, then optionally a separator (whitespace, `+` or line continuation) and a string
+# prefix, then quote: the seam of two source string literals (`"a" + "b"`, `"a" "b"`,
+# `"a" + f"b"`). A prefix needs a separator before it, so a literal such as `"B"` is not
+# taken for a seam. Removing the seam reads a term that a file assembles from parts as
+# the one term it spells.
+JOINED_STRING_LITERALS = re.compile(r"[\"'`](?:(?=[\s+\\])\s*(?:[+\\]\s*)*[rbfuRBFU]{0,2})?[\"'`]")
 # A denylist profile replaces each source author e-mail listed here (`<source>
 # <public>` per line) with its public address, read from the requested source commit.
 # An unlisted e-mail is kept only when it is a GitHub noreply address that matches no
@@ -432,7 +428,7 @@ def _blob_matches_any(blob: bytes, patterns: tuple[re.Pattern[str], ...]) -> boo
     readings = (blob.decode("utf-8", errors="replace"), *decode_views(blob))
     return any(
         _matches_any(text, patterns)
-        or any(_matches_any(seam.sub("", text), patterns) for seam in JOINED_STRING_LITERALS)
+        or _matches_any(JOINED_STRING_LITERALS.sub("", text), patterns)
         for text in readings
     )
 

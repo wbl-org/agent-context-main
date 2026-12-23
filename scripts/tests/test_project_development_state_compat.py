@@ -27,7 +27,7 @@ class ProjectDevelopmentStateCompatibilityTests(unittest.TestCase):
                 runs = self.load_run(
                     {
                         "schemaVersion": 3,
-                        "runId": "20260909T141603Z-pr101-sample-regression",
+                        "runId": "20260909T141603Z-pr2779-live-regressions-still-present",
                         "completedAt": "2026-09-09T14:23:10Z",
                         "runtimeProfile": profile,
                         "result": "blocked-live-regressions",
@@ -57,7 +57,7 @@ class ProjectDevelopmentStateCompatibilityTests(unittest.TestCase):
         for run_id in (
             "20260929T194328Z-phase3-development-record-scripts",
             "019714e0-d587-4678-aae1-6fc65ac9e7b2",
-            "2026-07-30T20-27-00Z-proj101-sample-feature",
+            "2026-07-30T20-27-00Z-proj4385-operator-dimensions",
             "run.v2_final",
             "a" * 128,
         ):

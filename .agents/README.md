@@ -3,7 +3,7 @@
 Overview and setup: README; checks, releases, layout: repository reference.
 
 - Resolve scope with `python scripts/resolve_instruction_scope.py --repository-root . --mode <mode> --runtime-profile <profile> --source-repository <owner/repository>` and read every returned path, or, with `--bundle-dir` and `--brief` as the local bootstraps do, the bundle's header and the sections each step needs ([details](../docs/development-workflows.md#instruction-scope-resolution)). An explicit repository wins and never falls back to company context; without one, only a protected scope's single declared default applies, never the last-used repository.
-- Maintenance: instructions, [skills](skill-maintenance.md), [projections](../docs/repository-projections.md), test ownership. Routing: `.agents/routing.json`.
+- Maintenance: instructions, [skills](skill-maintenance.md), projections, test ownership. Routing: `.agents/routing.json`.
 - Shared skill scripts and role boundaries: [ownership](shared-skill-implementation.md).
 - Live evidence is authoritative; context and memory files are orientation. Revalidate a `repository/*/context.md` that `python scripts/check_repository_context.py` reports stale before relying on it.
 - Templates: [plan](../templates/development/implementation-plan.md), [compact receipt](../templates/development/compact-receipt.md), [run](../templates/development/run.json), [state](../templates/development/state.json); never hand-edit a derived state projection.
