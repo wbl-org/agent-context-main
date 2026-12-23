@@ -1,13 +1,23 @@
+import ast
 import fnmatch
 import json
-import re
 import shlex
 import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 CATALOG = ROOT / "claude-mods" / "script-launcher" / "catalog" / "wbl-org__agent-context.json"
-REQUIRED_SUBCOMMAND = re.compile(r"add_subparsers\([^)]*required\s*=\s*True")
+
+
+def needs_subcommand(source: str) -> bool:
+    for node in ast.walk(ast.parse(source)):
+        if isinstance(node, ast.Call) and getattr(node.func, "attr", None) == "add_subparsers":
+            if any(k.arg == "required" and getattr(k.value, "value", None) is True for k in node.keywords):
+                return True
+        if isinstance(node, ast.Assign) and getattr(node.value, "value", None) is True:
+            if any(getattr(target, "attr", None) == "required" for target in node.targets):
+                return True
+    return False
 
 
 class ScriptLauncherCatalogTests(unittest.TestCase):
@@ -18,7 +28,7 @@ class ScriptLauncherCatalogTests(unittest.TestCase):
         shown = []
         for script in sorted((ROOT / "scripts").glob("*.py")):
             relative = script.relative_to(ROOT).as_posix()
-            if not REQUIRED_SUBCOMMAND.search(script.read_text(encoding="utf-8")):
+            if not needs_subcommand(script.read_text(encoding="utf-8")):
                 continue
             if relative in run or any(fnmatch.fnmatchcase(relative, pattern) for pattern in hidden):
                 continue
