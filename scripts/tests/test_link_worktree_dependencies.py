@@ -499,6 +499,22 @@ class LinkWorktreeDependenciesTests(unittest.TestCase):
         self.assertTrue(guard.exists())
         self.assertEqual(read.call_count, links.GUARD_DELETE_ATTEMPTS)
 
+    def test_stale_guard_held_through_its_first_deletion_is_taken_over(self):
+        store_entry = self.lock_entry(lock_age=links.STALE_LOCK_SECONDS + 60, guard_age=links.STALE_TAKEOVER_SECONDS + 60)
+        real_unlink = Path.unlink
+        refusals = [PermissionError(32, "in use")] * links.GUARD_DELETE_ATTEMPTS
+
+        def held_once(path, *args, **kwargs):
+            if path.name == links.TAKEOVER and refusals:
+                raise refusals.pop()
+            return real_unlink(path, *args, **kwargs)
+
+        with mock.patch.object(Path, "unlink", held_once), mock.patch.object(links.time, "sleep"):
+            links.take_lock(store_entry)
+
+        self.assertLess(links.lock_age(store_entry), 60)
+        self.assertFalse((store_entry / links.TAKEOVER).exists())
+
     def test_unreadable_stale_guard_is_not_taken_over(self):
         store_entry = self.lock_entry(lock_age=links.STALE_LOCK_SECONDS + 60, guard_age=links.STALE_TAKEOVER_SECONDS + 60)
 

@@ -739,7 +739,7 @@ def replace_stale_lock(store_entry: Path) -> bool:
 def take_lock(store_entry: Path) -> None:
     """Create the entry's lock; a lock older than three hours is left by a dead run and replaced."""
     # A stale guard and a stale lock take one attempt each before the lock can be created, and a
-    # guard another process replaced meanwhile one more.
+    # stale guard whose deletion another process held off one more.
     for _attempt in range(4):
         try:
             descriptor = os.open(store_entry / LOCK, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
