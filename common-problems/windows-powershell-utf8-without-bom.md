@@ -1,7 +1,7 @@
 # Windows PowerShell 5.1 misreads UTF-8 files without a BOM
 
 - Last verified: 2026-12-23
-- Context: Windows PowerShell 5.1 (`powershell.exe`), the shell of Codex on Windows and of scripts started with `powershell -File`, reading repository text files saved as UTF-8 without a byte order mark
+- Context: Windows PowerShell 5.1 (`powershell.exe`), a shell Codex on Windows may use and the shell of scripts started with `powershell -File`, reading repository text files saved as UTF-8 without a byte order mark
 - Occurrences: 1
 - Last occurred: 2026-12-23
 

@@ -1755,7 +1755,7 @@ function Get-ShellToolWarnings {
         return @()
     }
     $install = if ($WindowsHost) { 'winget install --id BurntSushi.ripgrep.MSVC --exact' } else { "your package manager's ripgrep package" }
-    return @("rg (ripgrep) is not on PATH, so the bootstrap's rg searches fail in shell commands; install it with $install and restart the clients, or search with git grep -n meanwhile.")
+    return @("rg (ripgrep) is not on PATH, so the bootstrap's rg searches fail in shell commands; install it with $install and restart the clients, or search with git grep --untracked -n meanwhile.")
 }
 
 function Get-ClaudeHiddenSkillWarnings {

@@ -218,7 +218,7 @@ finally {
 
 $toolWarnings = { param($Ripgrep, $OnWindows) @(Get-ShellToolWarnings -RipgrepPath $Ripgrep -WindowsHost $OnWindows) }
 $missingRipgrep = @(& $SetupModule $toolWarnings '' $true)
-Assert-True (($missingRipgrep.Count -eq 1) -and ($missingRipgrep[0] -like 'rg (ripgrep) is not on PATH*winget install --id BurntSushi.ripgrep.MSVC*git grep -n*')) 'a missing rg should be one warning naming winget and git grep'
+Assert-True (($missingRipgrep.Count -eq 1) -and ($missingRipgrep[0] -like 'rg (ripgrep) is not on PATH*winget install --id BurntSushi.ripgrep.MSVC*git grep --untracked -n*')) 'a missing rg should be one warning naming winget and git grep'
 Assert-True ((@(& $SetupModule $toolWarnings '' $false))[0] -like "*your package manager's ripgrep package*") 'a missing rg outside Windows should name the package manager'
 Assert-True ((@(& $SetupModule $toolWarnings 'C:\tools\rg.exe' $true)).Count -eq 0) 'an rg on PATH should not be warned about'
 
