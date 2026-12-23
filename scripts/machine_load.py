@@ -7,8 +7,8 @@ state) and the running agent sessions: Claude Code and Codex processes whose
 parent is not a process of the same program, whether or not they hold a session
 lease. A session's own helper processes (a Claude Code `rg` search server runs
 from its own executable) and the Claude desktop app are not counted. The Codex
-threads of one app server count as one session, and a Codex desktop app's own
-`codex` process counts as one, so the count is an estimate.
+threads of one app server count as one session, and a Codex desktop app adds
+its own `codex` process, so the count is an estimate.
 
 `check` passes when the available memory and the free disk of every path are at
 least the floors of `--kind` and, for `--kind session`, the running sessions are
