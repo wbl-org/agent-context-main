@@ -68,8 +68,9 @@ Subcommands:
   that descends from that merge, committed or in the working tree, and drops
   a survivor that reached every combination the dropped unit needs, ends the
   need for it, as for a recorded disposition. A recorded disposition of the
-  unit wins, and a later commit that holds the dropped unit again, in its file
-  or in a Markdown file the commit changes, ends the record. Like a recorded
+  unit wins, and a later commit that holds the dropped unit again in its file,
+  or a later non-merge commit that newly holds it in another Markdown file it
+  changes, ends the record. Like a recorded
   disposition, the record names a unit by its text, so it also covers a copy
   of that text that another file already held. A unit that a
   merge drops without such a concurrent rewrite (a rule a side added, put in
@@ -1240,13 +1241,16 @@ def resolve_merged_rewrites(ledger: Ledger, merge: dict, rewrites: dict[str, lis
 
 
 def unresolve(ledger: Ledger, commit: dict, masks: dict[str, int], resolved: dict) -> None:
-    """Drop each resolution whose unit a commit that descends from its merge holds again, in its file or in a Markdown file it changes."""
+    """Drop each resolution whose unit a commit that descends from its merge holds again in its file, or newly holds in another Markdown file it changes."""
     sha = commit["sha"]
-    changed = [path for path in commit["paths"] if path.endswith(".md")]
+    parent = commit["parents"][0] if len(commit["parents"]) == 1 else None
+    changed = [path for path in commit["paths"] if path.endswith(".md")] if parent else []
     for unit, record in list(resolved.items()):
         if sha != record["merge"] and masks[sha] & own_bit(masks, record["merge"]):
             home = record["chain"].split("\0", 1)[0]
-            if any(holds(ledger, sha, path, unit) for path in dict.fromkeys([home, *changed])):
+            if holds(ledger, sha, home, unit) or any(
+                holds(ledger, sha, path, unit) and not holds(ledger, parent, path, unit) for path in changed if path != home
+            ):
                 del resolved[unit]
 
 

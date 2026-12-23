@@ -877,6 +877,24 @@ class LedgerTests(unittest.TestCase):
         self.assertEqual(1, len(errors))
         self.assertIn(unit("docs/review.md", dropped), errors[0])
 
+    def test_merge_bases_tell_unrelated_histories_from_a_failure(self):
+        git(self.root, "checkout", "--quiet", "--orphan", "unrelated-bases")
+        self.commit("docs: copy the tree into an unrelated history")
+        repository = ledger.Git(self.root)
+        self.assertEqual([], repository.merge_bases(self.head(), self.baseline_commit))
+        self.assertEqual([self.baseline_commit], repository.merge_bases(self.baseline_commit, self.baseline_commit))
+        with self.assertRaises(ledger.LedgerError):
+            repository.merge_bases(self.baseline_commit, "0" * 40)
+
+    def test_edit_of_a_file_that_already_held_a_copy_of_the_dropped_rewrite_keeps_the_resolution(self):
+        self.write("docs/notes.md", "# Notes\n\n- Never push without a recorded review.\n- Keep notes short.\n")
+        self.commit("docs: add notes")
+        self.rewrite_push_rule_on_both_sides()
+        git(self.root, "merge", "--quiet", "--no-ff", "-s", "ours", "-m", "merge side", "side")
+        self.edit("docs/notes.md", "Keep notes short.", "Keep notes brief.")
+        self.commit("docs: edit the notes")
+        self.assertEqual([], self.check(migration=False)["errors"])
+
     def test_later_edit_of_the_kept_concurrent_rewrite_needs_no_disposition(self):
         self.rewrite_push_rule_on_both_sides()
         git(self.root, "merge", "--quiet", "--no-ff", "-s", "ours", "-m", "merge side", "side")
