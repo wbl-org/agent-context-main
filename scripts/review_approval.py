@@ -80,6 +80,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from collections.abc import Callable
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -969,6 +970,21 @@ def linux_tests_cover(candidate: str, remote_sha: str) -> bool:
     return False
 
 
+MAIN_PUSH_CHECKS = (
+    ("signed-main check", "check_main_head_signature"),
+    ("Linux-run check", "check_main_linux_tests"),
+)
+
+
+def main_push_checks() -> list[tuple[str, Callable[[str, list[str]], None]]]:
+    """Every check the pre-push hook runs on an update of Agent Context ``main``, in order, with its report name.
+
+    The hook and ``git_state.py --push-preflight`` both run exactly these, so a check added to ``MAIN_PUSH_CHECKS``
+    is replayed by the preflight without another edit. Functions are resolved when called, as the hook always did.
+    """
+    return [(name, globals()[function]) for name, function in MAIN_PUSH_CHECKS]
+
+
 def check_push_leases(url: str, lines: list[str]) -> None:
     """Check leases for actual GitHub destination branches at either push-gate boundary."""
     repository = push_github_repository(url)
@@ -1382,8 +1398,8 @@ def main(argv: list[str] | None = None) -> int:
         updates = sys.stdin.read().splitlines()
         check_ref_updates(updates)
         check_push_leases(args.url, updates)
-        check_main_head_signature(args.url, updates)
-        check_main_linux_tests(args.url, updates)
+        for _name, check in main_push_checks():
+            check(args.url, updates)
         decisions = evaluate_push(args.remote, updates)
         result = report_push(decisions)
         if result == 0:

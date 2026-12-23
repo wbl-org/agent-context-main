@@ -154,6 +154,18 @@ class MainLinuxTestsGateTests(unittest.TestCase):
         self.assertIn("no passing Linux test run covers", errors.getvalue())
 
 
+class MainPushChecksTests(unittest.TestCase):
+    def test_the_registry_names_every_check_of_a_main_push_in_hook_order(self):
+        self.assertEqual(
+            [(name, check.__name__) for name, check in review_approval.main_push_checks()],
+            [("signed-main check", "check_main_head_signature"), ("Linux-run check", "check_main_linux_tests")],
+        )
+
+    def test_a_registered_check_is_resolved_when_called(self):
+        with mock.patch.object(review_approval, "check_main_linux_tests") as replaced:
+            self.assertIs(dict(review_approval.main_push_checks())["Linux-run check"], replaced)
+
+
 class LinuxTestRunsTests(unittest.TestCase):
     def test_the_runs_are_read_for_the_exact_head(self):
         output = json.dumps({"workflow_runs": [dispatched(HEAD), "noise"]})

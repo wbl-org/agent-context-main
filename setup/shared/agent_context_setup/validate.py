@@ -13,6 +13,7 @@ repository has a Claude settings fragment.
 from __future__ import annotations
 
 import os
+import re
 
 from . import claude_agents, repository_skills, scheduled_tasks
 from .adapters import (
@@ -274,7 +275,10 @@ def validate_setup(
     if required_warning is not None:
         warnings.append(required_warning)
 
-    if identity in MAIN_SIGNING_IDENTITIES:
+    if identity in MAIN_SIGNING_IDENTITIES and (
+        not identity.startswith("ssh.github.com/")
+        or re.match(r"ssh://(?:git@)?ssh\.github\.com:443/", origin[0].strip(), re.IGNORECASE | re.ASCII)
+    ):
         signing_warning = main_signing_warning(repository_path)
         if signing_warning is not None:
             warnings.append(signing_warning)
