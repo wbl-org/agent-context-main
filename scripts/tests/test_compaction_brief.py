@@ -109,6 +109,19 @@ class CollectTests(TranscriptCase):
         )
         self.assertEqual(facts["background"], {"bg-2": "python build.py"})
 
+    def test_a_command_the_client_moved_to_the_background_is_listed(self):
+        facts = self.collected(
+            tool_use("a", "Bash", {"command": "python -m pytest", "timeout": 400000}),
+            tool_result("a", "Command did not complete within its 400s timeout and was moved to the background (ID: bg-1). "
+                             "Output is being written to: C:\\tasks\\bg-1.output"),
+            tool_use("b", "PowerShell", {"command": "npm run build"}),
+            tool_result("b", "Command was manually backgrounded by user with ID: bg-2. Output is being written to: x"),
+            tool_use("c", "Bash", {"command": "cat notes.txt"}),
+            tool_result("c", "notes: Command running in background with ID: bg-3."),
+            user("<task-notification><task-id>bg-2</task-id><status>timed_out</status></task-notification>"),
+        )
+        self.assertEqual(facts["background"], {"bg-1": "python -m pytest"})
+
     def test_the_users_words_skip_reminders_notifications_and_tool_results(self):
         facts = self.collected(
             user("Livrer le hook"),

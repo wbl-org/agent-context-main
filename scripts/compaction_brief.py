@@ -48,8 +48,15 @@ STATUS_LINES = 30
 BACKGROUND_TASKS = 10
 
 PR_URL = re.compile(r"https://github\.com/[\w.-]+/[\w.-]+/pull/\d+")
-BACKGROUND_ID = re.compile(r"running in background with ID:\s*([\w-]+)")
-NOTIFICATION = re.compile(r"<task-id>([\w-]+)</task-id>.*?<status>(completed|failed|killed|stopped)</status>", re.DOTALL)
+# A shell command started in the background, or moved there after its foreground timeout or by the user.
+BACKGROUND_ID = re.compile(
+    r"Command (?:running in background with ID:\s*|did not complete within its \S+ timeout and was moved to the background \(ID:\s*"
+    r"|was manually backgrounded by user with ID:\s*)([\w-]+)"
+)
+SHELL_TOOLS = {"Bash", "PowerShell"}
+NOTIFICATION = re.compile(
+    r"<task-id>([\w-]+)</task-id>.*?<status>(completed|failed|killed|stopped|cancell?ed|timed_out)</status>", re.DOTALL,
+)
 TEST_COMMAND = re.compile(r"\b(pytest|unittest|bun test|npm (?:run )?test|vitest|jest|plugin test|run_checks|tsc)\b")
 FAILURE_LINE = re.compile(r"^\s*(?:(?:FAILED|FAIL|ERROR)[: ]|\(fail\) )")
 REMINDER = re.compile(r"<system-reminder>.*?</system-reminder>", re.DOTALL)
@@ -133,8 +140,8 @@ def collect(transcript: Path) -> dict[str, Any]:
                 arguments = block.get("input") if isinstance(block.get("input"), dict) else {}
                 if block.get("name") == "TodoWrite" and isinstance(arguments.get("todos"), list):
                     plan = [todo for todo in arguments["todos"] if isinstance(todo, dict)]
-                if block.get("name") == "Bash":
-                    commands[str(block.get("id"))] = (str(arguments.get("command", "")), bool(arguments.get("run_in_background")))
+                if block.get("name") in SHELL_TOOLS:
+                    commands[str(block.get("id"))] = str(arguments.get("command", ""))
                 continue
             found = PR_URL.findall(text)
             pull_request = found[-1] if found else pull_request
@@ -142,9 +149,10 @@ def collect(transcript: Path) -> dict[str, Any]:
                 ended.add(task)
             if kind != "tool_result":
                 continue
-            command, in_background = commands.get(str(block.get("tool_use_id")), ("", False))
-            started = BACKGROUND_ID.search(text)
-            if in_background and started:
+            command = commands.get(str(block.get("tool_use_id")), "")
+            # The client's own result, not text a command printed: it starts with the background notice.
+            started = BACKGROUND_ID.match(text.strip())
+            if command and started:
                 background[started.group(1)] = command
             if command and TEST_COMMAND.search(command):
                 lines = [line.strip() for line in text.splitlines() if FAILURE_LINE.match(line)]
