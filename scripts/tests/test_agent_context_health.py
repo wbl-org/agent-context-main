@@ -494,6 +494,7 @@ class ReportTests(unittest.TestCase):
         follow_ups = report["sections"]["followUps"]
         self.assertEqual((follow_ups["status"], follow_ups["counts"]["open"]), ("warn", 1))
         self.assertEqual(follow_ups["open"][0]["ref"], "20261001T100000Z-x#note")
+        self.assertIn("; 1 open for 14 days or more wait for triage (docs/follow-up-triage.md)", follow_ups["summary"])
         self.assertEqual(report["status"], "warn")
 
     def test_follow_ups_report_unreadable_records_and_a_logs_root_without_records(self):

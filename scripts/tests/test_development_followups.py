@@ -7,6 +7,7 @@ import os
 import sys
 import tempfile
 import unittest
+from datetime import datetime, timezone
 from pathlib import Path
 from unittest import mock
 
@@ -294,6 +295,29 @@ class FollowUpReportTests(unittest.TestCase):
         payload = json.loads(text)
         self.assertEqual(set(payload), {"logsRoot", "summary"})
         self.assertEqual((payload["summary"]["open"], payload["summary"]["closed"]), (1, 0))
+
+    def test_older_than_keeps_the_follow_ups_opened_before_the_cutoff(self):
+        self.seed_filters()
+        report = development_followups.collect(self.development)
+        now = datetime(2026, 10, 4, 10, tzinfo=timezone.utc)
+        kept = development_followups.older_than(report, 2, now)
+        self.assertEqual([entry["id"] for entry in kept["followUps"]], ["retry-note", "docs", "work-note"])
+        self.assertEqual((kept["summary"]["open"], kept["summary"]["closed"]), (2, 1))
+        self.assertEqual((kept["unmatchedCloses"], kept["legacy"], kept["summary"]["unmatchedCloses"]), ([], [], 0))
+        self.assertEqual([entry["id"] for entry in development_followups.older_than(report, 3, now)["followUps"]], ["retry-note", "docs"])
+        self.assertIs(development_followups.older_than(report, None), report)
+
+    def test_older_than_on_the_command_line(self):
+        self.seed_filters()
+        self.assertEqual(self.refs("--older-than", "0"), ["retry-note", "docs", "work-note", "pr-note"])
+        self.assertEqual(self.refs("--older-than", "100000"), [])
+        status, text = self.run_main("--count", "--older-than", "0", "--branch", "main")
+        self.assertEqual(status, 0)
+        self.assertIn("1 open, 1 closed, 0 unmatched closes", text)
+        errors = io.StringIO()
+        with contextlib.redirect_stderr(errors), self.assertRaises(SystemExit) as raised:
+            development_followups.main(["--logs-root", str(self.root), "--older-than", "-1"])
+        self.assertEqual(raised.exception.code, 2)
 
     def test_a_missing_log_root_stays_blocked_with_the_new_options(self):
         errors = io.StringIO()

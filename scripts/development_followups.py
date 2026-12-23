@@ -21,13 +21,15 @@ no snapshot on disk, and an unconfigured checkout reads its own `logs/`.
 
 To read less, `--branch <name>` or `--target <dir>` keeps one target directory,
 `--grep <text>` keeps the follow-ups whose id or summary contains the text, `--brief`
-prints one line per follow-up and `--count` only the summary. Filters combine; with a
-target or text filter the counts of the summary are those of the matches. Without
-these options the output is unchanged.
+prints one line per follow-up and `--count` only the summary. `--older-than <days>`
+keeps the follow-ups opened at least that many days ago, the list that
+docs/follow-up-triage.md triages. Filters combine; with a target, text or age filter
+the counts of the summary are those of the matches. Without these options the output
+is unchanged.
 
 Usage:
   python scripts/development_followups.py [--logs-root <root>] [--repository owner/repo ...] [--status open|closed|all] [--legacy] [--json]
-      [--branch <name> | --target <dir>] [--grep <text>] [--brief | --count]
+      [--branch <name> | --target <dir>] [--grep <text>] [--older-than <days>] [--brief | --count]
 
 A closing entry applies to a follow-up that an earlier run opened, whatever the
 target of either run; runs are ordered by the time their run ID starts with, then
@@ -45,7 +47,7 @@ import json
 import os
 import sys
 from collections.abc import Callable, Iterator
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path, PurePosixPath
 from urllib.parse import quote
 
@@ -277,6 +279,26 @@ def narrow(report: dict, target: str | None, text: str | None) -> dict:
     return {**report, "summary": summary, "followUps": follow_ups, "unmatchedCloses": unmatched, "legacy": legacy}
 
 
+def older_than(report: dict, days: int | None, now: datetime | None = None) -> dict:
+    """Keep the follow-ups opened at least `days` days before `now`; recount them.
+
+    A follow-up without an opening time is kept, since its age is unknown. Unmatched
+    closes and legacy items have no opening time of their own and are dropped.
+    """
+    if days is None:
+        return report
+    cutoff = (now or datetime.now(timezone.utc)) - timedelta(days=days)
+    follow_ups = [entry for entry in report["followUps"] if entry["openedAt"] is None or datetime.fromisoformat(entry["openedAt"]) <= cutoff]
+    summary = {
+        **report["summary"],
+        "open": sum(1 for entry in follow_ups if entry["status"] == "open"),
+        "closed": sum(1 for entry in follow_ups if entry["status"] == "closed"),
+        "unmatchedCloses": 0,
+        "legacyRemainingItems": 0,
+    }
+    return {**report, "summary": summary, "followUps": follow_ups, "unmatchedCloses": [], "legacy": []}
+
+
 def render_summary(summary: dict) -> str:
     text = (
         f"Follow-ups: {summary['open']} open, {summary['closed']} closed, {summary['unmatchedCloses']} unmatched closes "
@@ -320,13 +342,16 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--grep", metavar="TEXT", help="Only follow-ups whose id or summary contains TEXT (case-insensitive)")
     parser.add_argument("--brief", action="store_true", help="One line per follow-up: no target line; JSON entries keep ref, status and summary")
     parser.add_argument("--count", action="store_true", help="Print only the summary (the counts of the matches when a filter is given)")
+    parser.add_argument("--older-than", type=int, metavar="DAYS", help="Only follow-ups opened at least DAYS days ago, for triage (docs/follow-up-triage.md)")
     args = parser.parse_args(argv)
     if args.target is not None and args.branch is not None:
         parser.error("--target and --branch are mutually exclusive")
+    if args.older_than is not None and args.older_than < 0:
+        parser.error("--older-than takes a number of days, 0 or more")
     target = f"branches/{quote(args.branch, safe='')}" if args.branch is not None else args.target
     try:
         logs_root, source = record_source(args.repository_root, args.logs_root)
-        report = select(narrow(collect(source, args.repository), target, args.grep), args.status, args.legacy)
+        report = select(older_than(narrow(collect(source, args.repository), target, args.grep), args.older_than), args.status, args.legacy)
     except (EvidenceError, OSError, ValueError) as error:
         print(json.dumps({"status": "blocked", "error": str(error)}), file=sys.stderr)
         return 2

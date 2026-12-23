@@ -96,6 +96,7 @@ FULL_CHECK_MAX_COMMITS = 50
 FULL_CHECK_MAX_AGE = timedelta(days=3)
 SCORECARD_WINDOW = timedelta(days=30)
 FOLLOW_UP_WARNINGS_SHOWN = 20
+FOLLOW_UP_TRIAGE_DAYS = 14
 
 Runner = Callable[[list[str], int], "subprocess.CompletedProcess[str]"]
 
@@ -416,7 +417,10 @@ def check_follow_ups(repository_root: Path, logs_root: Path | None, offline: boo
     summary = report["summary"]
     open_items = [{"ref": item["ref"], "summary": item["summary"], "target": item["target"]} for item in report["followUps"] if item["status"] == "open"]
     status = "warn" if summary["open"] or summary["unmatchedCloses"] or report["warnings"] else "ok"
+    stale = development_followups.older_than(report, FOLLOW_UP_TRIAGE_DAYS)["summary"]["open"]
     text = f"{summary['open']} open follow-ups, {summary['closed']} closed, {summary['legacyRemainingItems']} legacy remaining items"
+    if stale:
+        text += f"; {stale} open for {FOLLOW_UP_TRIAGE_DAYS} days or more wait for triage (docs/follow-up-triage.md)"
     problems = []
     if not summary["complete"]:
         status = "error"
