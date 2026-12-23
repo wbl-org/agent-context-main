@@ -2043,7 +2043,7 @@ function Invoke-AgentContextSkillSync {
     $nativeStopHooks = @((Get-Content -LiteralPath $nativeHooks -Raw | ConvertFrom-Json).hooks.Stop | ForEach-Object { $_.hooks })
     Assert-True ((@($nativeStopHooks | Where-Object { $_.command -eq 'user-stop' })).Count -eq 1) 'the hooks merge should keep the user Stop hook'
     Assert-True ((@($nativeStopHooks | Where-Object { $_.PSObject.Properties['statusMessage'] -and $_.statusMessage -eq 'Agent Context finisher check' -and $_.commandWindows -like '*finisher_check.py*' })).Count -eq 1) 'the hooks merge should add the managed Codex Stop hook'
-    Assert-True ((@($nativeFirst.warnings) | Where-Object { $_ -like 'Codex Stop hook*trust it through /hooks*' }).Count -eq 1) 'setup should tell the user to trust the new Codex Stop hook'
+    Assert-True (@($nativeFirst.warnings | Where-Object { $_ -like 'Codex Stop hook*trust it through /hooks*' }).Count -eq 1) 'setup should tell the user to trust the new Codex Stop hook'
     $nativeState = Get-Content -LiteralPath $nativeStatePath -Raw | ConvertFrom-Json
     Assert-True ([bool]$nativeState.claudeSettingsSync.enabled -and ($nativeState.claudeSettingsSync.targetPath -eq $nativeSettings)) 'setup state should record the settings fragment target'
     $nativeOwnedPointers = @($nativeState.claudeSettingsSync.owned.PSObject.Properties | ForEach-Object { $_.Name } | Sort-Object)
@@ -2057,7 +2057,7 @@ function Invoke-AgentContextSkillSync {
     Assert-True ([bool]$nativeRerun.claudeSettingsSyncEnabled -and [bool]$nativeRerun.codexConfigSyncEnabled) 'an unchanged rerun should keep both fragments enabled in validation'
     Assert-True (((Get-FileHash -LiteralPath $nativeSettings -Algorithm SHA256).Hash) -eq $nativeSettingsHash) 'an unchanged rerun should not rewrite Claude settings'
     Assert-True (((Get-FileHash -LiteralPath $nativeConfig -Algorithm SHA256).Hash) -eq $nativeConfigHash) 'an unchanged rerun should not rewrite the Codex config'
-    Assert-True ((@($nativeRerun.warnings) | Where-Object { $_ -like 'Codex Stop hook*' }).Count -eq 0) 'an unchanged rerun should not ask to trust the Codex Stop hook again'
+    Assert-True (@($nativeRerun.warnings | Where-Object { $_ -like 'Codex Stop hook*' }).Count -eq 0) 'an unchanged rerun should not ask to trust the Codex Stop hook again'
     Assert-True ((@(Get-BackupItems $nativeSettings).Count -eq 1) -and (@(Get-BackupItems $nativeConfig).Count -eq 1)) 'an unchanged rerun should not add backups'
 
     $nativeRequirementFailures = 0
