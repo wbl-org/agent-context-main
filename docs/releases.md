@@ -52,7 +52,7 @@ The release notes follow common release-note practice (breaking changes first wi
 5. **Upgrade**: the breaking-change reminder, whether local agents must rerun their setup (when skills, Claude mods, setup, or registries change), and the attached archive.
 6. The source commit and the comparison with the previous release.
 
-No version file, changelog, or bot commit is written to `main`; tags and GitHub Releases are the only version record. The derived repository `wbl-org/agent-context-main` carries no version of its own: it mirrors each source release under the same tag ("Derived repository releases" in `repository-projections.md`).
+No version file, changelog, or bot commit is written to `main`; tags and GitHub Releases are the only version record. The derived repository `wbl-org/agent-context-main` carries no version of its own: it mirrors each source release under the same tag ("Derived repository releases" in [`repository-projections.md`](repository-projections.md#derived-repository-releases)).
 
 ## Release archive
 
