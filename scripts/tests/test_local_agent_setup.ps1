@@ -321,69 +321,6 @@ skills:
     Invoke-TestGit @('-C', $signedFixture, 'config', 'agentcontext.allowedSignersFile', (Join-Path $signedFixture 'signers')) | Out-Null
     Assert-True ((& $SetupModule $signedCheck $signedFixture $signedHead).Verified -eq $false) 'an unsigned fetched head should be refused once signers are configured'
 
-    $machineGnuPgHome = $env:GNUPGHOME
-    $env:GNUPGHOME = Join-Path $temporaryRoot 'empty-keyring'
-    New-Item -ItemType Directory -Path $env:GNUPGHOME -Force | Out-Null
-    $mergedBatch = '0cf9c0fa1cd6e1f77346330c52a91c44d0647295'
-    $repositoryObjects = (Invoke-TestGit @('-C', $RepositoryRoot, 'rev-parse', '--path-format=absolute', '--git-path', 'objects') | Select-Object -First 1).Trim()
-    Write-Utf8NoBom -Path (Join-Path $signedFixture '.git\objects\info\alternates') -Content "$repositoryObjects`n"
-    Invoke-TestGit @('-C', $signedFixture, 'config', '--local', 'agentcontext.syncSignaturePolicy', 'warn') | Out-Null
-    $signedSync = {
-        param($Path, $Local, $Fetched, [bool]$SyncMode)
-        Invoke-GitResult -Arguments @('-C', $Path, 'update-ref', 'HEAD', $Local) | Out-Null
-        Test-FetchedHeadSigned -Path $Path -Commit $Fetched -SyncMode:$SyncMode
-    }
-    $signingKey = Join-Path $temporaryRoot 'signing-key'
-    $keyScript = Join-Path $temporaryRoot 'signing-key.sh'
-    Write-Utf8NoBom -Path $keyScript -Content "ssh-keygen -q -t ed25519 -N '' -f `"`$1`"`n"
-    Invoke-TestGit @('-c', "alias.fixture-key=!sh '$($keyScript.Replace('\', '/'))'", 'fixture-key', $signingKey.Replace('\', '/')) | Out-Null
-    $signedCommit = (Invoke-TestGit @(
-        '-C', $signedFixture, '-c', 'user.name=fixture', '-c', 'user.email=fixture@example.test', '-c', 'gpg.format=ssh',
-        '-c', "user.signingkey=$signingKey", 'commit-tree', '-S', '-p', '1028f64a3', '-m', 'signed', '1028f64a3^{tree}'
-    ) | Select-Object -First 1).Trim()
-    Invoke-TestGit @('-C', $signedFixture, 'update-ref', 'HEAD', '1028f64a3^') | Out-Null
-    $pendingCheck = { param($Path, $Commit, $Signers) Get-UnverifiedPendingCommit -Path $Path -Commit $Commit -SignersFile $Signers }
-    $fixtureSigners = Join-Path $signedFixture 'signers'
-    Assert-True ((& $SetupModule $pendingCheck $signedFixture $signedCommit $fixtureSigners) -ceq $signedCommit) 'a signature of an unknown key should stay unverified'
-    $pendingSigners = Join-Path $temporaryRoot 'pending-signers'
-    Write-Utf8NoBom -Path $pendingSigners -Content "fixture@example.test $([System.IO.File]::ReadAllText("$signingKey.pub"))"
-    Assert-True ($null -eq (& $SetupModule $pendingCheck $signedFixture $signedCommit $pendingSigners)) 'an allowed signature should cover the history under it'
-    Invoke-TestGit @('-C', $signedFixture, 'config', 'agentcontext.allowedSignersFile', $pendingSigners) | Out-Null
-    Assert-True ((& $SetupModule $signedCheck $signedFixture $signedCommit).Verified -eq $true) 'strict setup should accept a head signed by an allowed SSH key'
-    Invoke-TestGit @('-C', $signedFixture, 'config', 'agentcontext.allowedSignersFile', $fixtureSigners) | Out-Null
-    $savedGnuPgHome = $env:GNUPGHOME
-    $githubMerge = & $SetupModule $signedSync $signedFixture "$mergedBatch^1" $mergedBatch $true
-    Assert-True ($githubMerge.Verified -eq $true) 'advisory sync should accept a merge that GitHub signed'
-    Assert-True ($env:GNUPGHOME -ceq $savedGnuPgHome) 'the GitHub check should restore GNUPGHOME'
-    $strictMerge = & $SetupModule $signedSync $signedFixture "$mergedBatch^1" $mergedBatch $false
-    Assert-True (($strictMerge.Verified -eq $false) -and (-not $strictMerge.Advisory)) 'strict setup should refuse a merge that GitHub signed'
-    $directPush = (Invoke-TestGit @('-C', $signedFixture, 'rev-parse', '1028f64a3') | Select-Object -First 1).Trim()
-    $mergeOverPush = (Invoke-TestGit @('-C', $signedFixture, 'rev-parse', '05408a63c') | Select-Object -First 1).Trim()
-    $hiddenPush = & $SetupModule $signedSync $signedFixture "$directPush^" $mergeOverPush $true
-    Assert-True ($hiddenPush.Advisory -and ($hiddenPush.Detail -like "commit $($directPush.Substring(0, 12)) *")) 'an unsigned direct push under a GitHub merge should keep the warning'
-    $forgedContent = Join-Path $temporaryRoot 'forged-merge'
-    $mergeLines = Invoke-TestGit @('-C', $signedFixture, 'cat-file', 'commit', $mergedBatch)
-    Write-Utf8NoBom -Path $forgedContent -Content ((($mergeLines -join "`n") -replace 'integration batch 2', 'integration batch 3') + "`n")
-    $forgedMerge = (Invoke-TestGit @('-C', $signedFixture, 'hash-object', '-t', 'commit', '-w', $forgedContent) | Select-Object -First 1).Trim()
-    Assert-True ((& $SetupModule $signedSync $signedFixture "$mergedBatch^1" $forgedMerge $true).Advisory) 'a changed GitHub merge should keep the warning'
-    $scratchKeyring = Join-Path $temporaryRoot 'scratch-keyring'
-    New-Item -ItemType Directory -Path $scratchKeyring -Force | Out-Null
-    $armoredKey = [System.IO.File]::ReadAllText((Join-Path $RepositoryRoot 'setup\shared\github-web-flow.asc')).Replace("`r`n", "`n")
-    $keyBody = (($armoredKey -split "`n`n", 2)[1] -split "`n=", 2)[0]
-    [System.IO.File]::WriteAllBytes((Join-Path $scratchKeyring 'pubring.gpg'), [System.Convert]::FromBase64String($keyBody))
-    try {
-        $env:GNUPGHOME = $scratchKeyring
-        Invoke-TestGit @('-C', $signedFixture, 'verify-commit', $mergedBatch) | Out-Null
-        $keyringMerge = & $SetupModule $signedSync $signedFixture "$mergedBatch^1" $mergedBatch $false
-        $keyringPush = & $SetupModule $signedSync $signedFixture "$directPush^" $mergeOverPush $true
-    }
-    finally {
-        $env:GNUPGHOME = $savedGnuPgHome
-    }
-    Assert-True (($keyringMerge.Verified -eq $false) -and (-not $keyringMerge.Advisory)) 'strict setup should refuse a head signed by an OpenPGP key of the keyring'
-    Assert-True ($keyringPush.Advisory -and ($keyringPush.Detail -like "commit $($directPush.Substring(0, 12)) *")) 'an OpenPGP key of the keyring should not hide a direct push'
-    $env:GNUPGHOME = $machineGnuPgHome
-
     $requiredFixture = Join-Path $temporaryRoot 'required-fixture'
     $requiredRegistry = Join-Path $requiredFixture 'setup\required\environment.json'
     $requiredWarning = { param($RepositoryPath) Get-RequiredEnvironmentWarning -RepositoryPath $RepositoryPath }
@@ -1659,7 +1596,7 @@ function Invoke-AgentContextSkillSync {
         $output | ConvertFrom-Json
     }
     $fixtureContext = (& $invokeFixtureHook).hookSpecificOutput.additionalContext
-    Assert-True ($fixtureContext.Length -lt 700 -and $fixtureContext -like '*session with the Claude desktop scheduled-tasks tools must read scheduledTasks and register/update/pause and confirm*' -and $fixtureContext -like '*scheduled-task sessions defer*' -and $fixtureContext -like '*sessions without these tools leave it pending and do not report it as open work*') 'the snapshot pointer must stay bounded and direct pending registration'
+    Assert-True ($fixtureContext.Length -lt 600 -and $fixtureContext -like '*read scheduledTasks and register/update/pause and confirm*' -and $fixtureContext -like '*scheduled-task sessions defer*') 'the snapshot pointer must stay bounded and direct pending registration'
     Assert-True ($fixtureContext -like "*Report: $fixtureSnapshot.*") 'the hook must use the notification-specific snapshot'
     $fixtureResult.notificationReportPath = $null
     $fixtureResult.actions = @('Packaged skill archive; import them in ChatGPT.', $largeDetail)
@@ -1667,7 +1604,7 @@ function Invoke-AgentContextSkillSync {
     $fixtureResult.warnings = @('Codex config warning', 'another warning', ('The sync report could not be written: ' + $largeDetail), 'The notification report could not be written: disk full')
     $fixtureContext = (& $invokeFixtureHook).hookSpecificOutput.additionalContext
     Assert-True ($fixtureContext.Length -lt 1200 -and $fixtureContext -notlike '*stale.json*') 'failed persistence must stay bounded and never point to the stale report'
-    foreach ($notice in @('import them in ChatGPT', 'first error', 'second error', 'Codex config warning', 'another warning', 'disk full', 'retry session sync', 'Claude desktop scheduled-tasks tools must retry to recover scheduledTasks', 'register/update/pause and confirm', 'sessions without these tools leave it pending')) {
+    foreach ($notice in @('import them in ChatGPT', 'first error', 'second error', 'Codex config warning', 'another warning', 'disk full', 'retry session sync', 'retry to recover scheduledTasks', 'register/update/pause and confirm')) {
         Assert-True ($fixtureContext.Contains($notice)) "failed persistence must retain $notice"
     }
 

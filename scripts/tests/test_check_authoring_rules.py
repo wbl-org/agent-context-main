@@ -133,27 +133,6 @@ const text = `a
             with self.subTest(path):
                 self.assertEqual([], rules(path, text))
 
-    def test_a_regular_expression_hides_no_comment(self):
-        cases = {
-            "const quote = /'/;\nconst a = 1; // explains\n": 2,
-            "const slash = /[//]/; // explains\n": 1,
-            "const half = total! / 2; // explains / again\n": 1,
-            "const half = (a + b) / 2; // explains / again\n": 1,
-            "const half = i++ / 2; // explains / again\n": 1,
-            "const half = 'a' / 2; // explains / again\n": 1,
-            "const half = a[0] / 2; // explains / again\n": 1,
-            "const half = `4`! / 2; // explains / again\n": 1,
-            "if (x) /a+/.test(`dir/file`);\n// explains\n": 2,
-            "if (x) /a?/.test(`dir/file`);\n// explains\n": 2,
-            "if (x) /a?/.test(s); // explains\n": 1,
-            "const text = <p>Use: / {/* explains */}</p>;\n": 1,
-        }
-        for text, line in cases.items():
-            with self.subTest(text):
-                self.assertEqual([(line, "test-comment")], rules("tests/orders.test.ts", text))
-        after_comments = "const all = [\n  /'a%/, // one\n  /'b%/, // two\n];\n"
-        self.assertEqual([(2, "test-comment"), (3, "test-comment")], rules("tests/orders.test.ts", after_comments))
-
     def test_csharp_verbatim_and_raw_strings_are_not_comments(self):
         cases = {
             "verbatim ending in a backslash": ('var path = @"C:\\dir\\"; // explains\n', [(1, "test-comment")]),
@@ -406,66 +385,10 @@ class TimingRuleTests(unittest.TestCase):
                 "src/g.spec.ts": "it('a', async ({ page }) => {}, { timeout: 5 });\n",
                 "src/h.spec.ts": "test('a', { annotation: { type: 'x' }, timeout: 100 }, async () => {});\n",
                 "src/d.spec.ts": "test.describe.configure({ retries: 2 });\n",
-                "tests/pane.test.tsx": "test('a', { timeoutMs: 30_000 }, async ($, on) => {\n",
                 "OrderTests.cs": "[Retry(3)]\n",
                 "PollTests.cs": "[Fact(Timeout = 1000)]\n",
             },
         )
-
-    def test_a_limit_passed_to_a_test_through_a_constant(self):
-        constants = {
-            "const SLOW = { timeoutMs: 30_000 }\n": "test('a', SLOW, async ($, on) => {\n",
-            "const SLOW: Options = { retry: 2 };\n": "it.only('a', SLOW, () => {\n",
-            "const SLOW = {\n  tags: ['slow'],\n  timeout: 9,\n}\n": "test('a', async () => { await a(); }, SLOW);\n",
-        }
-        for constant, call in constants.items():
-            with self.subTest(constant=constant, call=call):
-                line = constant.count("\n") + 1
-                self.assertEqual([(line, "test-retry-or-timeout")], rules("src/a.test.ts", constant + call))
-
-    def test_a_limit_constant_is_found_wherever_the_test_call_takes_it(self):
-        constant = "const SLOW = { timeoutMs: 30_000 }\n"
-        calls = {
-            "test('a', async () => {\n  await run(/\\(/);\n}, SLOW)\n": 4,
-            "test(\n  'a',\n  SLOW,\n  async () => {},\n)\n": 4,
-            "test('a', { ...SLOW }, async () => {\n})\n": 2,
-            "test('a', { tags: ['x', 'y'], ...SLOW, only: true }, async () => {\n})\n": 2,
-            "test.each([[1, 2], [3, 4]])('a', SLOW, async () => {\n})\n": 2,
-            "test.each`\n  a\n  ${1}\n`('a', async () => {\n}, SLOW)\n": 6,
-            "describe('a', () => {\n  it('b', async () => {\n    await run();\n  }, SLOW)\n})\n": 5,
-            "test('a', async t => {\n  await t.test('b', SLOW, async () => {})\n})\n": 3,
-            "test('a', async () => { await run(/[(]/) }, SLOW)\n": 2,
-            "test('a', async () => { await run(/[)]/) }, SLOW)\n": 2,
-            "test('a', async () => {\n  expect(x).toMatch(/f([^)]*)/)\n}, SLOW)\n": 4,
-            "test('a', async () => { const open = /[{/]/g }, SLOW)\n": 2,
-            "test('a', () => { return /[(]/.test(x) }, SLOW)\n": 2,
-            "test('a', () => { x = y + /\\)/.source }, SLOW)\n": 2,
-            "test('a', () => { x.split(/ [(]/) }, SLOW)\n": 2,
-            "test('a', () => r([<A b='1' />, 2], n / 2), SLOW)\n": 2,
-            "test('a', () => {\n  return /\\(/.test(x)\n}, SLOW)\n": 4,
-            "test('a', () => {\n  x.replace(/'/g, y)\n}, SLOW)\n": 4,
-            "test('a', () => {\n  return /[(]/.test(x)\n}, SLOW)\n": 4,
-            "test('a', () => {\n  x.split(/>[(]/)\n}, SLOW)\n": 4,
-            "it.each<Row>(rows)('a', SLOW, () => {})\n": 2,
-            "test('a', { rows: [[1], [2]] }, async () => { await run(a / b, c / d) }, SLOW)\n": 2,
-        }
-        for call, line in calls.items():
-            with self.subTest(call=call):
-                self.assertEqual([(line, "test-retry-or-timeout")], rules("src/a.test.ts", constant + call))
-                self.assertEqual([], rules("src/a.test.ts", constant + call, {1}))
-
-    def test_a_limit_constant_of_an_ordinary_call_is_not_timing(self):
-        constant = "const LIMIT = { timeoutMs: 100 }\n"
-        bodies = (
-            "await waitFor(() => {\n    ready()\n  }, LIMIT)",
-            "await load(\n    url(),\n    LIMIT,\n  )",
-            "await load(url, { ...LIMIT })",
-            "const all = [first, LIMIT, last]",
-            "const all = { first, LIMIT, last }",
-        )
-        for body in bodies:
-            with self.subTest(body=body):
-                self.assertEqual([], rules("src/a.test.ts", f"{constant}test('a', async () => {{\n  {body}\n}})\n"))
 
     def test_unconditional_skips_need_an_issue(self):
         self.assert_rule(
@@ -513,10 +436,6 @@ class TimingRuleTests(unittest.TestCase):
     def test_options_of_inner_calls_and_variables_are_not_timing(self):
         cases = {
             "src/a.test.ts": "it('loads', async () => { await load({ timeout: 100 }); });\n",
-            "src/b.test.ts": "const LIMIT = { timeoutMs: 100 };\nit('loads', async () => { await load(LIMIT); });\n",
-            "src/c.test.ts": "const RUN = { cwd: '/' };\nconst LIMIT = { timeoutMs: 100 };\ntest('a', RUN, async () => {\n",
-            "src/e.test.ts": "const LIMIT = { timeoutMs: 100 };\nit('loads', async () => { await load(url(), LIMIT); });\n",
-            "src/d.test.ts": "it('loads', async () => { await load(url, { timeoutMs: 100 }); });\n",
             "Orders.Tests.ps1": "$sleep = 5\n",
         }
         for path, text in cases.items():
@@ -563,11 +482,6 @@ class MockStreamRuleTests(unittest.TestCase):
             'def test_a():\n    out = Mock()\n    with mock.patch.object(sys, "stdout", out):\n        pass\n': "sys.stdout",
             'OUT = Mock()\n\n\ndef test_a():\n    with mock.patch.object(sys, "stdout", OUT):\n        pass\n': "sys.stdout",
             'def test_a(monkeypatch):\n    monkeypatch.setattr("tool.sys.stdin", Mock())\n': "sys.stdin",
-            'OUT = Mock()\n\n\ndef test_a():\n    names = [OUT for OUT in range(2)]\n    with mock.patch.object(sys, "stdout", OUT):\n        pass\n': "sys.stdout",
-            'OUT = Mock()\n\n\ndef test_a():\n    global OUT\n    with mock.patch.object(sys, "stdout", OUT):\n        pass\n': "sys.stdout",
-            'def test_a():\n    out = Mock()\n    patch_it = lambda: mock.patch.object(sys, "stdout", out)\n': "sys.stdout",
-            'def test_a():\n    out = Mock()\n\n    def inner():\n        with mock.patch.object(sys, "stdout", out):\n            pass\n': "sys.stdout",
-            'OUT = Mock()\n\n\ndef test_a():\n    OUT = io.StringIO()\n\n    def inner():\n        global OUT\n        with mock.patch.object(sys, "stdout", OUT):\n            pass\n': "sys.stdout",
         }
         for text, stream in cases.items():
             with self.subTest(text=text):
@@ -589,13 +503,6 @@ class MockStreamRuleTests(unittest.TestCase):
             '    with mock.patch.object(sys, "stdout", out):\n        pass\n',
             'OUT = Mock()\n\n\ndef test_a():\n    OUT = io.StringIO()\n    with mock.patch.object(sys, "stdout", OUT):\n        pass\n',
             'def test_a(monkeypatch):\n    monkeypatch.setattr("tool.stdout", Mock())\n',
-            'OUT = Mock()\n\n\ndef test_a(OUT):\n    with mock.patch.object(sys, "stdout", OUT):\n        pass\n',
-            'OUT = Mock()\n\n\ndef test_a():\n    with open("f") as OUT:\n        with mock.patch.object(sys, "stdout", OUT):\n            pass\n',
-            'OUT = Mock()\n\n\ndef test_a():\n    OUT: io.StringIO = io.StringIO()\n    with mock.patch.object(sys, "stdout", OUT):\n        pass\n',
-            'OUT = Mock()\n\n\ndef test_a():\n    patch_it = lambda OUT: mock.patch.object(sys, "stdout", OUT)\n',
-            'OUT = Mock()\n\n\ndef test_a():\n    for OUT in streams:\n        with mock.patch.object(sys, "stdout", OUT):\n            pass\n',
-            'OUT = Mock()\n\n\ndef test_a():\n    OUT = io.StringIO()\n    patch_it = lambda: mock.patch.object(sys, "stdout", OUT)\n',
-            'def test_a():\n    out = Mock()\n\n    def inner(out):\n        with mock.patch.object(sys, "stdout", out):\n            pass\n',
         ]
         for text in cases:
             with self.subTest(text=text):

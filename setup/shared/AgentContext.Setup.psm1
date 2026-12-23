@@ -634,64 +634,6 @@ function Assert-NoIgnoredManagedSourceFiles {
     }
 }
 
-function Get-UnverifiedPendingCommit {
-    param(
-        [Parameter(Mandatory = $true)][string]$Path,
-        [Parameter(Mandatory = $true)][string]$Commit,
-        [Parameter(Mandatory = $true)][string]$SignersFile,
-        [string]$KeyFile = (Join-Path $PSScriptRoot 'github-web-flow.asc')
-    )
-
-    # Same rule as _unverified_pending_commit in agent_context_setup/repository.py, which explains it: the newest
-    # commit to fast-forward to that neither an allowed signer nor a merge signed by GitHub accounts for, $null when
-    # there is none, and $Commit when the check cannot run.
-    $githubFingerprint = '968479A1AFF927E37D1A566BB5690EEEBB952194'
-    $keyring = Join-Path ([System.IO.Path]::GetTempPath()) ('agent-context-keyring-' + [guid]::NewGuid().ToString('N'))
-    $savedGnuPgHome = $env:GNUPGHOME
-    try {
-        $armored = [System.IO.File]::ReadAllText($KeyFile).Replace("`r`n", "`n")
-        $body = ($armored -split "`n`n", 2)[1]
-        $key = [System.Convert]::FromBase64String(($body -split "`n=", 2)[0])
-        New-Item -ItemType Directory -Path $keyring | Out-Null
-        [System.IO.File]::WriteAllBytes((Join-Path $keyring 'pubring.gpg'), $key)
-        $env:GNUPGHOME = $keyring
-        $log = Invoke-GitResult -Arguments @(
-            '-C', $Path, '-c', "gpg.ssh.allowedSignersFile=$SignersFile", 'log', '--first-parent',
-            '--max-count=100', '--no-show-signature', '--no-color', '--format=%H|%G?|%GP|%GF|%P', "HEAD..$Commit"
-        )
-    }
-    catch {
-        return $Commit
-    }
-    finally {
-        $env:GNUPGHOME = $savedGnuPgHome
-        Remove-Item -LiteralPath $keyring -Recurse -Force -ErrorAction SilentlyContinue
-    }
-    $pending = @($log.Output | Where-Object { $_ -cmatch '^[0-9a-f]{40,64}\|\w\|[^|]*\|[^|]*\|[0-9a-f ]*$' })
-    if (($log.ExitCode -ne 0) -or ($pending.Count -eq 0)) {
-        return $Commit
-    }
-    $expected = $Commit
-    foreach ($line in $pending) {
-        $pendingCommit, $status, $primaryFingerprint, $fingerprint, $parents = $line.Split('|')
-        if ($pendingCommit -cne $expected) {
-            return $Commit
-        }
-        if (($status -ceq 'G') -and $fingerprint.StartsWith('SHA256:')) {
-            return $null
-        }
-        if (($status -cnotin @('G', 'U')) -or ($primaryFingerprint -cne $githubFingerprint) -or ($parents.Trim() -notmatch ' ')) {
-            return $pendingCommit
-        }
-        $expected = $parents.Split(' ')[0]
-    }
-    $reached = Invoke-GitResult -Arguments @('-C', $Path, 'merge-base', '--is-ancestor', $expected, 'HEAD')
-    if ($reached.ExitCode -ne 0) {
-        return $Commit
-    }
-    return $null
-}
-
 function Test-FetchedHeadSigned {
     param(
         [Parameter(Mandatory = $true)][string]$Path,
@@ -702,8 +644,7 @@ function Test-FetchedHeadSigned {
     # Optional trust anchor for the fast-forward: the git setting agentcontext.allowedSignersFile of the checkout
     # names an SSH allowed-signers file kept outside the checkout. Once it is set, the fetched head must carry a
     # valid signature of one of those keys: the signature covers the whole history under it, so one check covers
-    # the range. An OpenPGP or X.509 signature never counts. Sync mode can explicitly opt into advisory verification through local Git config, which also
-    # accepts the merges that GitHub signed itself.
+    # the range. Sync mode can explicitly opt into advisory verification through local Git config.
     # Without an allowed-signers setting nothing is verified (Verified = $null).
     $configured = Invoke-GitResult -Arguments @('-C', $Path, 'config', '--get', 'agentcontext.allowedSignersFile')
     $file = (@($configured.Output | Where-Object { -not [string]::IsNullOrWhiteSpace($_) } | Select-Object -First 1) -join '').Trim()
@@ -713,26 +654,12 @@ function Test-FetchedHeadSigned {
     if (-not (Test-Path -LiteralPath $file -PathType Leaf)) {
         return [PSCustomObject]@{ Verified = $false; Detail = "the allowed signers file '$file' does not exist"; Advisory = $false }
     }
-    $sshTrust = @('-C', $Path, '-c', 'gpg.format=ssh', '-c', "gpg.ssh.allowedSignersFile=$file")
-    $verify = Invoke-GitResult -Arguments ($sshTrust + @('verify-commit', $Commit))
-    $signature = @()
-    if ($verify.ExitCode -eq 0) {
-        # Git picks the verifier from the signature itself, so verify-commit also accepts any key of the user's
-        # GnuPG keyring; only an SSH signature has a SHA256: fingerprint.
-        $signature = @((Invoke-GitResult -Arguments ($sshTrust + @('log', '-1', '--no-show-signature', '--no-color', '--format=%G?|%GF', $Commit))).Output)
-    }
-    if (@($signature | Where-Object { ([string]$_).StartsWith('G|SHA256:') }).Count -eq 0) {
+    $verify = Invoke-GitResult -Arguments @('-C', $Path, '-c', 'gpg.format=ssh', '-c', "gpg.ssh.allowedSignersFile=$file", 'verify-commit', $Commit)
+    if ($verify.ExitCode -ne 0) {
         $advisory = $false
         if ($SyncMode) {
             $policy = Invoke-GitResult -Arguments @('-C', $Path, 'config', '--local', '--get-all', 'agentcontext.syncSignaturePolicy')
             $advisory = ($policy.ExitCode -eq 0) -and (@($policy.Output).Count -eq 1) -and ($policy.Output[0] -ceq 'warn')
-        }
-        if ($advisory) {
-            $unverified = Get-UnverifiedPendingCommit -Path $Path -Commit $Commit -SignersFile $file
-            if ($null -eq $unverified) {
-                return [PSCustomObject]@{ Verified = $true; Detail = ''; Advisory = $false }
-            }
-            $Commit = $unverified
         }
         return [PSCustomObject]@{ Verified = $false; Detail = "commit $($Commit.Substring(0, 12)) has no valid signature of an allowed signer"; Advisory = $advisory }
     }

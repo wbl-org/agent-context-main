@@ -98,7 +98,7 @@
       "path": "docs/runtime-profiles/local-agent-setup.md",
       "stage": 1,
       "runtimeProfiles": ["chatgpt-local", "codex-local", "claude-local", "copilot-local", "antigravity-local"],
-      "when": "Install, change, diagnose or repair local-agent setup, settings, effort, session sync or managed skills; use Claude repo mirrors; edit it"
+      "when": "Install, change, diagnose or repair local-agent setup, settings or managed skills; use Claude repo mirrors; edit it"
     },
     {
       "path": "docs/claude-local-session-budget-examples.md",

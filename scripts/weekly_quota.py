@@ -51,12 +51,9 @@ standard input and only in PowerShell 7.4 or later: PowerShell takes no
 re-encode text piped between native commands (a byte-order mark, non-ASCII
 characters, line ends), so the next command does not get the input
 unchanged. A value
-is recorded only by sessions that run a status line. Claude Code 2.1.355 ran
-none with `stream-json` input and output, as T3 Code starts it, with or without
-`--print` (tested 2026-12-23, while a hook of the same settings file ran); the
-desktop app was not tested. Without a terminal session, `slots`
-keeps reporting that nothing was recorded: pass `--weekly-used` or set
-`AGENT_CONTEXT_WEEKLY_USED`.
+is recorded only by sessions that run a status line; whether a session hosted
+outside the terminal (desktop app, Agent SDK clients) runs one is not
+documented, and `slots` then keeps reporting that nothing was recorded.
 
 Usage:
   python scripts/weekly_quota.py record [--pass-through] [--state-root DIR]
