@@ -858,6 +858,25 @@ class LedgerTests(unittest.TestCase):
         self.assertEqual(1, len(errors))
         self.assertIn(unit("docs/core.md", "Never push without a recorded review."), errors[0])
 
+    def test_dropped_rewrite_held_again_in_another_file_and_lost_by_a_later_merge_is_a_loss(self):
+        dropped = "Never push without a recorded review."
+        self.rewrite_push_rule_on_both_sides()
+        git(self.root, "merge", "--quiet", "--no-ff", "-s", "ours", "-m", "merge side", "side")
+        self.write("docs/review.md", f"# Review\n\n- {dropped}\n")
+        self.commit("docs: restore the recorded-review rule")
+        git(self.root, "checkout", "--quiet", "-B", "later")
+        self.write("docs/later.md", "# Later\n")
+        self.commit("docs: add a later page")
+        git(self.root, "checkout", "--quiet", "main")
+        self.write("docs/main.md", "# Main\n")
+        self.commit("docs: add a main page")
+        git(self.root, "merge", "--quiet", "--no-ff", "--no-commit", "later")
+        self.edit("docs/review.md", f"- {dropped}\n", "")
+        self.commit("merge later")
+        errors = self.check(migration=False)["errors"]
+        self.assertEqual(1, len(errors))
+        self.assertIn(unit("docs/review.md", dropped), errors[0])
+
     def test_later_edit_of_the_kept_concurrent_rewrite_needs_no_disposition(self):
         self.rewrite_push_rule_on_both_sides()
         git(self.root, "merge", "--quiet", "--no-ff", "-s", "ours", "-m", "merge side", "side")

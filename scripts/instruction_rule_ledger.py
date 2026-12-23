@@ -68,9 +68,10 @@ Subcommands:
   that descends from that merge, committed or in the working tree, and drops
   a survivor that reached every combination the dropped unit needs, ends the
   need for it, as for a recorded disposition. A recorded disposition of the
-  unit wins, and a later commit whose file holds the dropped unit again ends
-  the record. Like a recorded disposition, the record names a unit by its
-  text, so it also covers a copy of that text in another file. A unit that a
+  unit wins, and a later commit that holds the dropped unit again, in its file
+  or in a Markdown file the commit changes, ends the record. Like a recorded
+  disposition, the record names a unit by its text, so it also covers a copy
+  of that text that another file already held. A unit that a
   merge drops without such a concurrent rewrite (a rule a side added, put in
   place of an unrelated one, or rewrote beside another in the same hunk, or a
   revert to text a rewrite replaced), a unit dropped before that merge or
@@ -328,6 +329,18 @@ class Git:
         if completed.returncode != 0:
             raise LedgerError(f"git {' '.join(arguments)} failed: {completed.stderr.strip()}")
         return completed.stdout
+
+    def merge_bases(self, first: str, second: str) -> list[str]:
+        """The best common ancestors of two commits; none when their histories are unrelated."""
+        try:
+            completed = run_bounded(["git", "-C", str(self.root), "merge-base", "--all", first, second])
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            raise LedgerError(f"git merge-base --all {first} {second} failed: {exc}") from exc
+        if completed.returncode == 1 and not completed.stderr.strip():
+            return []
+        if completed.returncode != 0:
+            raise LedgerError(f"git merge-base --all {first} {second} failed: {completed.stderr.strip()}")
+        return completed.stdout.split()
 
     def read_object(self, name: str, kind: str, missing_ok: bool = False) -> bytes | None:
         """Read an object of type `kind` by SHA or object name; None when it is missing and `missing_ok`."""
@@ -1217,9 +1230,8 @@ def resolve_merged_rewrites(ledger: Ledger, merge: dict, rewrites: dict[str, lis
                     continue
                 if holds(ledger, merge["sha"], path, unit) or not holds(ledger, merge["sha"], path, kept):
                     continue
-                try:
-                    bases = ledger.git.run("merge-base", "--all", sha, other).split()
-                except LedgerError:
+                bases = ledger.git.merge_bases(sha, other)
+                if not bases:
                     continue  # the sides share no ancestor, so nothing shows the rewrites were concurrent: report the loss
                 if any(holds(ledger, base, path, kept) for base in bases):
                     continue
@@ -1227,11 +1239,14 @@ def resolve_merged_rewrites(ledger: Ledger, merge: dict, rewrites: dict[str, lis
                 break
 
 
-def unresolve(ledger: Ledger, commit: str, masks: dict[str, int], resolved: dict) -> None:
-    """Drop each resolution whose unit a commit that descends from its merge holds again in its file."""
+def unresolve(ledger: Ledger, commit: dict, masks: dict[str, int], resolved: dict) -> None:
+    """Drop each resolution whose unit a commit that descends from its merge holds again, in its file or in a Markdown file it changes."""
+    sha = commit["sha"]
+    changed = [path for path in commit["paths"] if path.endswith(".md")]
     for unit, record in list(resolved.items()):
-        if commit != record["merge"] and masks[commit] & own_bit(masks, record["merge"]):
-            if holds(ledger, commit, record["chain"].split("\0", 1)[0], unit):
+        if sha != record["merge"] and masks[sha] & own_bit(masks, record["merge"]):
+            home = record["chain"].split("\0", 1)[0]
+            if any(holds(ledger, sha, path, unit) for path in dict.fromkeys([home, *changed])):
                 del resolved[unit]
 
 
@@ -1527,7 +1542,7 @@ def run_coverage(root: Path, ledger: Ledger, config: dict, migration: bool, cach
     masks = ancestry(commits)
     for commit in commits[restored:]:
         if resolved:
-            unresolve(ledger, commit["sha"], masks, resolved)
+            unresolve(ledger, commit, masks, resolved)
         if len(commit["parents"]) > 1:
             resolve_merged_rewrites(ledger, commit, rewrites, masks, protected, resolved)
             continue
