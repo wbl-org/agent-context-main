@@ -16,7 +16,7 @@ import os
 import re
 import shutil
 
-from . import claude_agents, next_playwright, repository_skills, scheduled_tasks
+from . import claude_agents, repository_skills, scheduled_tasks
 from .adapters import (
     CLIENT_ORDER,
     adapter_map,
@@ -424,7 +424,6 @@ def validate_setup(
             }
         except (SetupError, OSError) as exc:
             errors.append(str(exc))
-        warnings += next_playwright.check(repository_path, agents_path)["warnings"]
 
     unique_errors = _unique_sorted(errors)
     status = "passed" if not unique_errors and entries and installed_count == len(shared_entries) else "failed"

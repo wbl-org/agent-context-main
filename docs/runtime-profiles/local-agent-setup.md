@@ -8,7 +8,7 @@ Read the applicable sections before installing, changing, diagnosing or repairin
 ## Shared setup
 
 - The shared local setup keeps `.agents/skills` authoritative and exposes each manifest skill through `%USERPROFILE%\.agents\skills` as an exact junction or installer-managed mirror. It never replaces a complete `.agents`, `.codex`, `.claude`, `.copilot`, or `.gemini\config` directory.
-- [`../../setup/setup-local-agents.ps1`](../../setup/setup-local-agents.ps1) can install any subset of Codex, Claude, Copilot, and Antigravity; the last two are opt-in. Repository preparation, manifest validation, migration and backup, managed reconciliation, adapter blocks, and verification are implemented once in `../../setup/shared/AgentContext.Setup.psm1`; per-client scripts only select defaults.
+- [`../../setup/setup-local-agents.ps1`](../../setup/setup-local-agents.ps1) can install any subset of Codex, Claude, Copilot, and Antigravity; the last two are opt-in. Repository preparation, manifest validation, migration and backup, managed reconciliation, adapter blocks, and verification are implemented once in [`../../setup/shared/AgentContext.Setup.psm1`](../../setup/shared/AgentContext.Setup.psm1); per-client scripts only select defaults.
 - [`../../setup/validate-local-agent-setup.ps1`](../../setup/validate-local-agent-setup.ps1) verifies every manifest-declared `SKILL.md` against the current checkout and reports the exact full repository commit plus dynamic installed-skill count.
 
 ## Codex
