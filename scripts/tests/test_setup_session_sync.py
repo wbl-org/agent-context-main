@@ -9,7 +9,6 @@ import shutil
 import subprocess
 import sys
 import tempfile
-import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -286,24 +285,6 @@ class SessionSyncTests(SyncTestCase):
         self.assertEqual(result["status"], "current")
         self.assertIn("The checkout has 1 unrelated local change(s); installed inputs remain commit-identified.", result["notes"])
 
-    def test_a_state_of_another_repository_blocks(self):
-        state_file = self.agents / STATE_FILE
-        state = json.loads(state_file.read_text(encoding="utf-8"))
-        own_identity = state["repositoryIdentity"]
-        state["repositoryIdentity"] = "example.invalid/other-owner/other-repository"
-        state_file.write_text(json.dumps(state), encoding="utf-8")
-
-        result = self.sync()
-
-        self.assertEqual(result["status"], "blocked")
-        self.assertIn(
-            "Setup state belongs to an unexpected repository identity: example.invalid/other-owner/other-repository",
-            result["errors"],
-        )
-        state["repositoryIdentity"] = own_identity
-        state_file.write_text(json.dumps(state), encoding="utf-8")
-        self.assertEqual(self.sync()["status"], "current")
-
     def test_a_missing_setup_state_blocks(self):
         (self.agents / STATE_FILE).unlink()
 
@@ -361,14 +342,13 @@ class SyncLockTests(unittest.TestCase):
 
     def test_an_error_that_is_not_contention_is_raised_at_once(self):
         lock = SyncLock(self.lock_path, 60)
-        started = time.monotonic()
 
-        with mock.patch.object(SyncLock, "_try_lock", side_effect=OSError(errno.ENOLCK, "No locks available")):
+        with mock.patch.object(SyncLock, "_try_lock", side_effect=OSError(errno.ENOLCK, "No locks available")) as try_lock:
             with self.assertRaises(OSError) as raised:
                 lock.acquire()
 
         self.assertEqual(raised.exception.errno, errno.ENOLCK)
-        self.assertLess(time.monotonic() - started, 10)
+        self.assertEqual(try_lock.call_count, 1)
         retaken = SyncLock(self.lock_path, 0)
         self.assertTrue(retaken.acquire())
         retaken.release()

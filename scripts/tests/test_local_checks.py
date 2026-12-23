@@ -520,11 +520,9 @@ class FullCheckTests(LocalChecksTestCase):
         lock = local_checks.state_root(self.repository) / local_checks.FULL_LOCK
         lock.mkdir(parents=True)
         stderr = io.StringIO()
-        started = time.monotonic()
         with mock.patch.object(local_checks, "LOCK_RELEASE_SECONDS", 30), mock.patch.object(local_checks.time, "sleep") as sleep, redirect_stderr(stderr):
             local_checks._release(lock, "token")
         sleep.assert_not_called()
-        self.assertLess(time.monotonic() - started, 5)
         self.assertIn(f"{lock} could not be removed and is left to the next run", stderr.getvalue())
 
     def test_a_lock_that_cannot_be_decoded_is_left_to_the_next_run_without_failing(self):
