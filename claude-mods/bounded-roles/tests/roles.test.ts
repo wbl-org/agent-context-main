@@ -7,7 +7,7 @@ const reviewer = ROLES[0]!
 
 test('each role is limited in tools and turns, and only the tester has a shell', () => {
   expect(ROLES.map(role => [role.name, role.tools.join(' '), role.maxTurns])).toEqual([
-    ['reviewer', 'Read Glob Grep', 20],
+    ['reviewer', 'Read Glob Grep', 50],
     ['tester', 'Read Glob Grep Bash', 30],
   ])
 })
@@ -60,7 +60,7 @@ test('a finished run has no cause to report', () => {
 
 test('a run that stopped early names its cause, even when it wrote a verdict', () => {
   const text = 'VERDICT: APPROVE'
-  expect(unfinished(reviewer, 'completed', { steps: 20, calling: true }, text)).toBe('stopped at its 20-turn limit')
+  expect(unfinished(reviewer, 'completed', { steps: 50, calling: true }, text)).toBe('stopped at its 50-turn limit')
   expect(unfinished(reviewer, 'completed', { steps: 4, calling: true }, text)).toContain('still calling tools')
   expect(unfinished(reviewer, 'failed', { steps: 4, calling: false }, text)).toBe('run failed')
   expect(unfinished(reviewer, 'completed', undefined, text)).toContain('no step')
@@ -68,8 +68,8 @@ test('a run that stopped early names its cause, even when it wrote a verdict', (
 })
 
 test('an incomplete report never starts with a verdict line and keeps the partial output', () => {
-  const report = incomplete(reviewer, 'stopped at its 20-turn limit', 'VERDICT: APPROVE\nfine')
-  expect(report.split('\n')[0]).toMatch(/^INCOMPLETE: the reviewer stopped at its 20-turn limit\./)
+  const report = incomplete(reviewer, 'stopped at its 50-turn limit', 'VERDICT: APPROVE\nfine')
+  expect(report.split('\n')[0]).toMatch(/^INCOMPLETE: the reviewer stopped at its 50-turn limit\./)
   expect(report).toContain('Partial output:\nVERDICT: APPROVE\nfine')
   expect(incomplete(reviewer, 'run failed', '')).not.toContain('Partial output')
 })

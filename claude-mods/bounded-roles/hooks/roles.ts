@@ -30,7 +30,7 @@ export const ROLES: readonly Role[] = [
     tools: ['Read', 'Glob', 'Grep'],
     model: 'sonnet',
     effort: 'medium',
-    maxTurns: 20,
+    maxTurns: 50,
   },
   {
     name: 'tester',

@@ -365,7 +365,7 @@ class ClaudeAgentTests(unittest.TestCase):
     def test_versioned_definitions_have_bounded_tools(self):
         root = Path(__file__).resolve().parents[2] / "setup" / "claude-local" / "agents"
         for name, tools, turns, permission in (
-            ("ac-reviewer", "Read, Glob, Grep", 20, None),
+            ("ac-reviewer", "Read, Glob, Grep", 50, None),
             ("ac-tester", "Read, Glob, Grep, Bash", 30, "default"),
         ):
             header = (root / f"{name}.md").read_text(encoding="utf-8").split("---", 2)[1]

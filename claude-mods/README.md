@@ -23,17 +23,16 @@ Claude Code tells a session neither which file defined an agent nor its turn lim
 
 | Type | Tools | Turns |
 | --- | --- | --- |
-| `bounded-roles:reviewer` | Read, Glob, Grep | 20 |
+| `bounded-roles:reviewer` | Read, Glob, Grep | 50 |
 | `bounded-roles:tester` | Read, Glob, Grep, Bash | 30 |
 
 - **Provenance**: the engine names the plugin that provides each spawned type. A same-named definition from `--agents`, a file or another plugin is refused.
 - **Limits**: a resume, which would start a new turn count, a teammate, which has none, and a workflow or remote run, whose report the engine never shows the mod, are refused.
 - **Incomplete runs**: a report cut at the turn limit, failed, stopped or empty starts with `INCOMPLETE:`, so it is never a review verdict.
 - `ac-reviewer` and `ac-tester` are refused with the bound type to use.
+- **Reviewer limit**: the limit was set from measured reviews, so that one reviewer fits most full-tier ranges. A range that still hits it is split as the [large-range rule](../setup/claude-local/README.md#bounded-review-handoff) says.
 
 Both default to Sonnet at medium effort, so [`agent-model-guard`](#agent-model-guard) asks for neither; the parent's `model` argument overrides the model. The tester's Bash can modify files, so it is not a filesystem sandbox: permission rules still apply. Without the mod, the two types do not exist and reviews use the item-6 subagent of [`docs/review-workflows.md`](../docs/review-workflows.md). The mod's hooks run in the user tier: a managed plugin that skips them also leaves the types unregistered.
-
-**Install alone:** `claude plugin install bounded-roles@agent-context --scope user`, once the `agent-context` marketplace points at the checkout (`claude_mods.py install --dry-run` of [`mod-publisher`](../.agents/skills/mod-publisher/SKILL.md) reports it `current`); `install` itself would add every other planned mod too. The Claude sessions that T3 Code runs load user-scope plugins, so this install covers them. The types register when a session starts: a session already open at the install was observed to list them after it resumed, and a new session lists them at start. A new T3 Code Claude session on 2026-12-23 listed both types with the tools above; the reviewer had no shell or write tool, the tester stopped after 30 tool calls with an `INCOMPLETE:` report, and a remote run was refused (#304).
 
 ## agent-model-guard
 

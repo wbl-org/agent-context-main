@@ -83,8 +83,8 @@ test('a finished review passes through unchanged, handed back by text or by tool
 
 test('a review cut at its turn limit is marked incomplete', async () => {
   const { step, report } = mod()
-  for (let index = 0; index < 20; index++) await step('a1', index, ['Read'])
-  expect(await report(REVIEWER, 'VERDICT: APPROVE')).toMatch(/^INCOMPLETE: the reviewer stopped at its 20-turn limit/)
+  for (let index = 0; index < 50; index++) await step('a1', index, ['Read'])
+  expect(await report(REVIEWER, 'VERDICT: APPROVE')).toMatch(/^INCOMPLETE: the reviewer stopped at its 50-turn limit/)
 })
 
 test('a run with no recorded step is incomplete and progress is not shared between runs', async () => {
