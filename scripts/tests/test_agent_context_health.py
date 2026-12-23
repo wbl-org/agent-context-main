@@ -494,8 +494,20 @@ class ReportTests(unittest.TestCase):
         follow_ups = report["sections"]["followUps"]
         self.assertEqual((follow_ups["status"], follow_ups["counts"]["open"]), ("warn", 1))
         self.assertEqual(follow_ups["open"][0]["ref"], "20261001T100000Z-x#note")
-        self.assertIn("; 1 open for 14 days or more wait for triage (docs/follow-up-triage.md)", follow_ups["summary"])
+        self.assertNotIn("triage", follow_ups["summary"])
         self.assertEqual(report["status"], "warn")
+
+    def test_follow_ups_of_agent_context_open_14_days_point_to_triage(self):
+        runs = self.root / "logs" / "Development" / "wbl-org__agent-context" / "branches" / "main" / "runs"
+        runs.mkdir(parents=True)
+        record = {"runId": "20261002T100000Z-y", "followUps": [{"id": "old", "summary": "Old note"}]}
+        (runs / "20261002T100000Z-y.json").write_text(json.dumps(record), encoding="utf-8")
+        result = health.check_follow_ups(ROOT, self.root, True)
+        self.assertIn("; 1 of wbl-org/agent-context open for 14 days or more wait for triage (docs/follow-up-triage.md)", result["summary"])
+        (runs / "broken.json").write_text("{", encoding="utf-8")
+        incomplete = health.check_follow_ups(ROOT, self.root, True)
+        self.assertEqual(incomplete["status"], "error")
+        self.assertIn("wait for triage (docs/follow-up-triage.md)", incomplete["summary"])
 
     def test_follow_ups_report_unreadable_records_and_a_logs_root_without_records(self):
         runs = self.root / "logs" / "Development" / "owner__repo" / "pr-1" / "runs"

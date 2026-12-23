@@ -97,6 +97,7 @@ FULL_CHECK_MAX_AGE = timedelta(days=3)
 SCORECARD_WINDOW = timedelta(days=30)
 FOLLOW_UP_WARNINGS_SHOWN = 20
 FOLLOW_UP_TRIAGE_DAYS = 14
+FOLLOW_UP_TRIAGE_REPOSITORY = "wbl-org/agent-context"
 
 Runner = Callable[[list[str], int], "subprocess.CompletedProcess[str]"]
 
@@ -417,10 +418,9 @@ def check_follow_ups(repository_root: Path, logs_root: Path | None, offline: boo
     summary = report["summary"]
     open_items = [{"ref": item["ref"], "summary": item["summary"], "target": item["target"]} for item in report["followUps"] if item["status"] == "open"]
     status = "warn" if summary["open"] or summary["unmatchedCloses"] or report["warnings"] else "ok"
-    stale = development_followups.older_than(report, FOLLOW_UP_TRIAGE_DAYS)["summary"]["open"]
+    triaged = {**report, "followUps": [item for item in report["followUps"] if item["repository"] == FOLLOW_UP_TRIAGE_REPOSITORY]}
+    stale = development_followups.older_than(triaged, FOLLOW_UP_TRIAGE_DAYS)["summary"]["open"]
     text = f"{summary['open']} open follow-ups, {summary['closed']} closed, {summary['legacyRemainingItems']} legacy remaining items"
-    if stale:
-        text += f"; {stale} open for {FOLLOW_UP_TRIAGE_DAYS} days or more wait for triage (docs/follow-up-triage.md)"
     problems = []
     if not summary["complete"]:
         status = "error"
@@ -433,6 +433,8 @@ def check_follow_ups(repository_root: Path, logs_root: Path | None, offline: boo
             problems.append(f"no run record under {development}")
     elif report["warnings"]:
         text += f"; {len(report['warnings'])} record warnings"
+    if stale:
+        text += f"; {stale} of {FOLLOW_UP_TRIAGE_REPOSITORY} open for {FOLLOW_UP_TRIAGE_DAYS} days or more wait for triage (docs/follow-up-triage.md)"
     return section(status, text, counts=summary, open=open_items, warnings=report["warnings"][:FOLLOW_UP_WARNINGS_SHOWN], problems=problems)
 
 

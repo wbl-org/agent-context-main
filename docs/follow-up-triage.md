@@ -2,7 +2,7 @@
 
 A run records the work it leaves for later as `followUps` in its run record ([mutation finalization](mutation-finalization.md)), and a later run closes one through `closesFollowUps`. Intake closes the follow-ups of its own target, but nothing else does: an old follow-up stays open in the evidence repository and never shows among the issues. Triage closes each follow-up that is old enough, or moves it into a GitHub issue, so the open issues hold all the known work.
 
-The weekly [`follow-up-triage`](../.agents/scheduled-tasks/follow-up-triage/SKILL.md) scheduled task runs this procedure. A session may run it on request too. `agent_context_health.py` names this page when its follow-up section counts any open follow-up 14 days old or more.
+The weekly [`follow-up-triage`](../.agents/scheduled-tasks/follow-up-triage/SKILL.md) scheduled task runs this procedure. A session may run it on request too. `agent_context_health.py` names this page when an open follow-up of `wbl-org/agent-context` is 14 days old or more. The follow-ups of other repositories are left to the deliveries of those repositories.
 
 ## Procedure
 
@@ -20,5 +20,6 @@ The weekly [`follow-up-triage`](../.agents/scheduled-tasks/follow-up-triage/SKIL
 ## Bounds
 
 - File at most 8 issues in one run. When more groups remain, keep the rest open for the next run and report the count.
+- Check at most 20 follow-ups in one run, oldest first, when the machine is loaded (`scripts/machine_load.py check` exits 1) or its load is unknown.
 - Never comment on, edit or close an existing issue during triage; a `covered` follow-up only cites it.
 - A follow-up of the run doing the triage, or of a run still in progress (its pull request open, its branch unmerged), stays open: its own delivery closes it.
