@@ -34,8 +34,8 @@ malformed, future-dated or stale (older than MAX_AGE) value stays unknown.
 
 It is off by default, and stays off: on 2026-12-23 the user decided not to
 enable it (#625), and no setup script does. Before enabling it later, check
-that the client in use runs a status line (see below). Without a status
-line, set the `statusLine` object of `~/.claude/settings.json` to
+that the client in use runs a status line (see below). With no status
+line configured, set the `statusLine` object of `~/.claude/settings.json` to
 `{"type": "command", "command": "<command>"}`; with one, change only its
 `command` and keep its other keys (`padding`, `refreshInterval` and so on).
 Escape each double quote of the command as `\\"` in the JSON, with the
