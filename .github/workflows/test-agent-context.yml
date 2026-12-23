@@ -90,8 +90,9 @@ jobs:
           fi
           echo "BASE=$BASE" >> "$GITHUB_ENV"
 
-      # The Windows setup suite needs a separate trusted dispatch. Never grant
-      # an Actions write token to a job executing pull-request code.
+      # The Windows setup suites run locally (check-setup-platforms.yml stays
+      # disabled). Never grant an Actions write token to a job executing
+      # pull-request code.
       - name: Run the tests that cover the changes
         shell: bash
         env:
