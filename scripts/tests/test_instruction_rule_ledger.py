@@ -834,12 +834,12 @@ class LedgerTests(unittest.TestCase):
                 self.assertIn(unit("docs/core.md", kept), report["warnings"][0])
 
     def test_unrelated_history_merged_into_the_range_does_not_crash_the_replay(self):
-        git(self.root, "checkout", "--quiet", "--orphan", "other")
+        git(self.root, "checkout", "--quiet", "--orphan", "unrelated")
         git(self.root, "rm", "--quiet", "-rf", ".")
         self.write("notes.md", "# Notes\n")
         self.commit("docs: start an unrelated history")
         git(self.root, "checkout", "--quiet", "main")
-        git(self.root, "merge", "--quiet", "--no-ff", "--allow-unrelated-histories", "-m", "merge other", "other")
+        git(self.root, "merge", "--quiet", "--no-ff", "--allow-unrelated-histories", "-m", "merge unrelated", "unrelated")
         self.assertEqual([], self.check(migration=False)["errors"])
 
     def test_later_edit_of_the_kept_concurrent_rewrite_needs_no_disposition(self):
