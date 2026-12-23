@@ -489,6 +489,25 @@ class LinkWorktreeDependenciesTests(unittest.TestCase):
 
         self.assertFalse(guard.exists())
 
+    def test_guard_that_stays_unreadable_is_left_in_place(self):
+        guard = self.base / links.TAKEOVER
+        guard.write_text("mine", encoding="utf-8")
+
+        with mock.patch.object(links, "guard_token", return_value=None) as read, mock.patch.object(links.time, "sleep"):
+            links.delete_guard(guard, "mine")
+
+        self.assertTrue(guard.exists())
+        self.assertEqual(read.call_count, links.GUARD_DELETE_ATTEMPTS)
+
+    def test_unreadable_stale_guard_is_not_taken_over(self):
+        store_entry = self.lock_entry(lock_age=links.STALE_LOCK_SECONDS + 60, guard_age=links.STALE_TAKEOVER_SECONDS + 60)
+
+        with mock.patch.object(links, "guard_token", return_value=None):
+            self.assertFalse(links.replace_stale_lock(store_entry))
+
+        self.assertTrue((store_entry / links.TAKEOVER).exists())
+        self.assertTrue((store_entry / links.LOCK).exists())
+
     def test_guard_held_by_another_process_never_fails_the_takeover(self):
         store_entry = self.lock_entry(lock_age=links.STALE_LOCK_SECONDS + 60)
         real_unlink = Path.unlink
