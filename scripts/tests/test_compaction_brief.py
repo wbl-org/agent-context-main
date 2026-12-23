@@ -118,9 +118,14 @@ class CollectTests(TranscriptCase):
             tool_result("b", "Command was manually backgrounded by user with ID: bg-2. Output is being written to: x"),
             tool_use("c", "Bash", {"command": "cat notes.txt"}),
             tool_result("c", "notes: Command running in background with ID: bg-3."),
+            tool_use("d", "Bash", {"command": "python slow.py"}),
+            tool_result("d", "OK (skipped=1)\nCommand was moved to the background (ID: bg-4) after running for 180s. Output is being written to: x"),
+            tool_use("e", "Bash", {"command": "python quiet.py"}),
+            line("user", [{"type": "tool_result", "tool_use_id": "e", "content": "no notice text"}],
+                 toolUseResult={"backgroundTaskId": "bg-5"}),
             user("<task-notification><task-id>bg-2</task-id><status>timed_out</status></task-notification>"),
         )
-        self.assertEqual(facts["background"], {"bg-1": "python -m pytest"})
+        self.assertEqual(facts["background"], {"bg-1": "python -m pytest", "bg-4": "python slow.py", "bg-5": "python quiet.py"})
 
     def test_the_users_words_skip_reminders_notifications_and_tool_results(self):
         facts = self.collected(

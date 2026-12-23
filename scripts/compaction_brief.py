@@ -49,9 +49,10 @@ BACKGROUND_TASKS = 10
 
 PR_URL = re.compile(r"https://github\.com/[\w.-]+/[\w.-]+/pull/\d+")
 # A shell command started in the background, or moved there after its foreground timeout or by the user.
+# The notice can follow the partial output of a command that ran first, so it starts a line.
 BACKGROUND_ID = re.compile(
-    r"Command (?:running in background with ID:\s*|did not complete within its \S+ timeout and was moved to the background \(ID:\s*"
-    r"|was manually backgrounded by user with ID:\s*)([\w-]+)"
+    r"^Command (?:running in background with ID:\s*|did not complete within its \S+ timeout and was moved to the background \(ID:\s*"
+    r"|was moved to the background \(ID:\s*|was manually backgrounded by user with ID:\s*)([\w-]+)", re.M,
 )
 SHELL_TOOLS = {"Bash", "PowerShell"}
 NOTIFICATION = re.compile(
@@ -150,10 +151,12 @@ def collect(transcript: Path) -> dict[str, Any]:
             if kind != "tool_result":
                 continue
             command = commands.get(str(block.get("tool_use_id")), "")
-            # The client's own result, not text a command printed: it starts with the background notice.
-            started = BACKGROUND_ID.match(text.strip())
-            if command and started:
-                background[started.group(1)] = command
+            structured = event.get("toolUseResult")
+            task = structured.get("backgroundTaskId") if isinstance(structured, dict) else None
+            started = BACKGROUND_ID.search(text)
+            task = task if isinstance(task, str) and task else started.group(1) if started else ""
+            if command and task:
+                background[task] = command
             if command and TEST_COMMAND.search(command):
                 lines = [line.strip() for line in text.splitlines() if FAILURE_LINE.match(line)]
                 key = one_line(command, 120)
