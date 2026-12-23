@@ -505,7 +505,7 @@ def upstream_contribution(
         ]
         if excluded:
             raise UpstreamError(
-                f"Paths excluded by the {profile} profile cannot be upstreamed: "
+                f"Paths excluded or rewritten by the {profile} profile cannot be upstreamed: "
                 + ", ".join(excluded)
             )
         sensitive = tuple(change.path for change in changes if _is_sensitive(change.path))

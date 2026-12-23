@@ -644,11 +644,14 @@ def _prune_registries(
 # brackets (such as an image badge): a target without spaces or parentheses and an
 # optional title in double quotes, single quotes or parentheses.
 _MARKDOWN_LINK_TARGET = r"\((?P<target>[^()\s]+)(?:\s+(?:\"[^\"\n]*\"|'[^'\n]*'|\([^()\n]*\)))?\s*\)"
-_MARKDOWN_IMAGE_PATTERN = re.compile(r"!\[(?P<text>[^\[\]\n]*)\]" + _MARKDOWN_LINK_TARGET)
-_MARKDOWN_LINK_PATTERN = re.compile(
-    r"\[(?P<text>(?:[^\[\]\n]|\[[^\[\]\n]*\])*)\]" + _MARKDOWN_LINK_TARGET
+_MARKDOWN_LINK_TEXT = r"\[(?P<text>(?:[^\[\]\n]|\[[^\[\]\n]*\])*)\]"
+_MARKDOWN_IMAGE_PATTERN = re.compile(r"!" + _MARKDOWN_LINK_TEXT + _MARKDOWN_LINK_TARGET)
+_MARKDOWN_LINK_PATTERN = re.compile(_MARKDOWN_LINK_TEXT + _MARKDOWN_LINK_TARGET)
+# A fence may follow blockquote markers, list markers and indentation; a backtick
+# fence whose info string holds a backtick is an inline code span instead.
+_MARKDOWN_FENCE_PATTERN = re.compile(
+    r"^(?:[ \t]*(?:>|(?:[-*+]|\d+[.)])(?=[ \t])))*[ \t]*(?P<fence>`{3,}(?![^\n]*`)|~{3,})"
 )
-_MARKDOWN_FENCE_PATTERN = re.compile(r"^ {0,3}(?P<fence>`{3,}|~{3,})")
 _MARKDOWN_CODE_SPAN_PATTERN = re.compile(r"(?<!`)(?P<ticks>`+)(?!`).*?(?<!`)(?P=ticks)(?!`)")
 _URL_SCHEME_PATTERN = re.compile(r"^[A-Za-z][A-Za-z0-9+.-]*:")
 
@@ -1502,7 +1505,7 @@ def _build_projection_chain(
     names the requested commit in a snapshot trailer, so the next publication
     and the upstream mapping start from the published commit. Under a denylist
     profile, every replayed tree also goes through the snapshot's content
-    exclusions and registry pruning, and commit metadata through
+    exclusions, registry pruning and link reduction, and commit metadata through
     `_published_identity`. Returns the chain head and the source commits it holds.
 
     A target without a branch yet gets a single root commit for the requested
