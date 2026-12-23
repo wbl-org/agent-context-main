@@ -7,6 +7,7 @@ import os
 import sys
 import tempfile
 import unittest
+from datetime import datetime, timezone
 from pathlib import Path
 from unittest import mock
 
@@ -181,6 +182,27 @@ class FollowUpReportTests(unittest.TestCase):
         self.assertEqual([entry["id"] for entry in development_followups.select(report, "closed", False)["followUps"]], ["a"])
         self.assertEqual(len(development_followups.select(report, "all", False)["followUps"]), 2)
 
+    def test_a_run_of_another_repository_closes_a_listed_follow_up(self):
+        self.write("owner__repo/pr-1", OPENER, followUps=[{"id": "a", "summary": "A"}])
+        self.write("other__repo/pr-2", CLOSER, closesFollowUps=[{"ref": f"{OPENER}#a", "resolution": "done"}, {"ref": "20260901T100000Z-gone#x"}])
+        (self.development / "other__repo" / "pr-3" / "runs").mkdir(parents=True)
+        (self.development / "other__repo" / "pr-3" / "runs" / f"{LATER}.json").write_text("{", encoding="utf-8")
+        report = self.report("owner/repo")
+        self.assertEqual([(entry["id"], entry["status"], entry["closedBy"]) for entry in report["followUps"]], [("a", "closed", CLOSER)])
+        self.assertNotIn("selected", report["followUps"][0])
+        self.assertEqual((report["summary"]["records"], report["unmatchedCloses"], report["warnings"]), (1, [], []))
+        self.assertTrue(report["summary"]["complete"])
+        other = self.report("other/repo")
+        self.assertEqual((other["followUps"], other["summary"]["records"], other["summary"]["unreadable"]), ([], 1, 1))
+        self.assertEqual([entry["ref"] for entry in other["unmatchedCloses"]], ["20260901T100000Z-gone#x"])
+
+    def test_a_listed_follow_up_wins_over_the_same_ref_of_another_repository(self):
+        self.write("another__repo/pr-1", OPENER, followUps=[{"id": "a", "summary": "Theirs"}])
+        self.write("owner__repo/pr-1", OPENER, followUps=[{"id": "a", "summary": "Ours"}])
+        report = self.report("owner/repo")
+        self.assertEqual([(entry["summary"], entry["repository"]) for entry in report["followUps"]], [("Ours", "owner/repo")])
+        self.assertEqual(report["warnings"], [])
+
     def test_command_line_prints_json_and_text(self):
         self.write("owner__repo/pr-1", OPENER, followUps=[{"id": "a", "summary": "Apply A"}], remainingItems=["Legacy"])
         output = io.StringIO()
@@ -303,6 +325,29 @@ class FollowUpReportTests(unittest.TestCase):
         payload = json.loads(text)
         self.assertEqual(set(payload), {"logsRoot", "summary"})
         self.assertEqual((payload["summary"]["open"], payload["summary"]["closed"]), (1, 0))
+
+    def test_older_than_keeps_the_follow_ups_opened_before_the_cutoff(self):
+        self.seed_filters()
+        report = development_followups.collect(self.development)
+        now = datetime(2026, 10, 4, 10, tzinfo=timezone.utc)
+        kept = development_followups.older_than(report, 2, now)
+        self.assertEqual([entry["id"] for entry in kept["followUps"]], ["retry-note", "docs", "work-note"])
+        self.assertEqual((kept["summary"]["open"], kept["summary"]["closed"]), (2, 1))
+        self.assertEqual((kept["unmatchedCloses"], kept["legacy"], kept["summary"]["unmatchedCloses"]), ([], [], 0))
+        self.assertEqual([entry["id"] for entry in development_followups.older_than(report, 3, now)["followUps"]], ["retry-note", "docs"])
+        self.assertIs(development_followups.older_than(report, None), report)
+
+    def test_older_than_on_the_command_line(self):
+        self.seed_filters()
+        self.assertEqual(self.refs("--older-than", "0"), ["retry-note", "docs", "work-note", "pr-note"])
+        self.assertEqual(self.refs("--older-than", "100000"), [])
+        status, text = self.run_main("--count", "--older-than", "0", "--branch", "main")
+        self.assertEqual(status, 0)
+        self.assertIn("1 open, 1 closed, 0 unmatched closes", text)
+        errors = io.StringIO()
+        with contextlib.redirect_stderr(errors), self.assertRaises(SystemExit) as raised:
+            development_followups.main(["--logs-root", str(self.root), "--older-than", "-1"])
+        self.assertEqual(raised.exception.code, 2)
 
     def test_a_missing_log_root_stays_blocked_with_the_new_options(self):
         errors = io.StringIO()
