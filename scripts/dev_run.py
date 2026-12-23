@@ -939,11 +939,11 @@ def publish(args: argparse.Namespace) -> tuple[dict[str, object], int]:
     outside = [path for path in files if not path.is_relative_to(snapshot)]
     if outside:
         raise ValueError(
-            f"files of more than one evidence snapshot: {outside[0]} is not in {snapshot}, which holds {files[0]};"
+            f"files outside one evidence snapshot: {outside[0]} is not in {snapshot}, which holds {files[0]};"
             " publish the files of each snapshot separately"
         )
     given = list(files)
-    logical =[PurePosixPath(path.relative_to(snapshot).as_posix()) for path in files]
+    logical = [PurePosixPath(path.relative_to(snapshot).as_posix()) for path in files]
     run_ids = {run_id_of(path) for path in logical}
     if len(run_ids) != 1:
         raise ValueError(f"files of more than one run: {sorted(run_ids)}")

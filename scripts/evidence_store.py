@@ -496,7 +496,9 @@ class EvidenceStore:
                 from dev_run import load_index, record_errors
                 from pipeline_gate import gate_errors
                 record = json.loads(text)
-                errors = record_errors(record, path, load_index(self.root)) or gate_errors(record)
+                errors = record_errors(record, path, load_index(self.root))
+                if not errors and relative not in existing:
+                    errors = gate_errors(record)
                 if errors:
                     raise EvidenceError(f"invalid run {relative}: {errors}")
             elif section == "metrics":

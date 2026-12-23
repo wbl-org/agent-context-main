@@ -16,7 +16,8 @@ Applies sections 4, 10, and 12 of
 - `close` synchronizes the whole target directory, writes `--run-record` at
   `<target>/runs/<run-id>.json`, and applies the rows, states, and handoff as
   `record` does; they must end with a `close` row and set a terminal session
-  status. It then runs the checks of `dev_run.py validate` and
+  status. It then runs the checks of `dev_run.py validate`, the pipeline gates
+  of `pipeline_gate.py` on a record not yet published, and
   `validate_local_handoff.py`, and publishes the plan, the record, and the
   handoff in one publication only when every check passes. When the record is
   already published, `--run-record` is optional and, when given, must hold the
