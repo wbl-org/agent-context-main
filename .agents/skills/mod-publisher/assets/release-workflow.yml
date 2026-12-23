@@ -56,6 +56,8 @@ jobs:
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: 22
+          # The job installs only the CLI: no npm cache, which a packageManager field would turn on.
+          package-manager-cache: false
 
       - name: Install the Claude Code CLI
         if: steps.version.outputs.release == 'true'
