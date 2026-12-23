@@ -1342,6 +1342,13 @@ skills:
         $unsignedMain = Test-AgentContextSetup -RepositoryPath $syncCheckout -AgentsPath $syncAgents -CodexHome $syncCodex -ClaudeHome $syncClaude -CopilotHome $syncCopilot -Clients Claude
         $signingWarning = @($unsignedMain.warnings | Where-Object { $_ -match $signingMarker })
         Assert-True (($signingWarning.Count -eq 1) -and ($signingWarning[0] -like '*one agentcontext.allowedSignersFile naming an existing file by its absolute path, SSH commit signing (gpg.format ssh, user.signingkey, commit.gpgsign true)*') -and ($signingWarning[0] -like '*push the task branch and report a blocker*')) 'an Agent Context checkout without signing setup should name what is missing'
+        Invoke-TestGit @('-C', $syncCheckout, 'remote', 'set-url', 'origin', 'git@ssh.github.com:wbl-org/agent-context.git') | Out-Null
+        $scpOrigin = Test-AgentContextSetup -RepositoryPath $syncCheckout -AgentsPath $syncAgents -CodexHome $syncCodex -ClaudeHome $syncClaude -CopilotHome $syncCopilot -Clients Claude
+        Assert-True (-not (@($scpOrigin.warnings) -match $signingMarker)) 'an scp-form ssh.github.com origin should not warn about main signing'
+        Invoke-TestGit @('-C', $syncCheckout, 'remote', 'set-url', 'origin', 'ssh://git@ssh.github.com:443/wbl-org/agent-context.git') | Out-Null
+        $portOrigin = @((Test-AgentContextSetup -RepositoryPath $syncCheckout -AgentsPath $syncAgents -CodexHome $syncCodex -ClaudeHome $syncClaude -CopilotHome $syncCopilot -Clients Claude).warnings | Where-Object { $_ -match $signingMarker })
+        Assert-True ($portOrigin.Count -eq 1) 'an ssh.github.com:443 origin should warn about main signing'
+        Invoke-TestGit @('-C', $syncCheckout, 'remote', 'set-url', 'origin', 'https://github.com/wbl-org/agent-context.git') | Out-Null
         Invoke-TestGit @('-C', $syncCheckout, 'config', '--local', 'agentcontext.allowedSignersFile', $syncSigners) | Out-Null
         Invoke-TestGit @('-C', $syncCheckout, 'config', '--local', '--add', 'agentcontext.allowedSignersFile', $syncSigners) | Out-Null
         $twoSigners = @((Test-AgentContextSetup -RepositoryPath $syncCheckout -AgentsPath $syncAgents -CodexHome $syncCodex -ClaudeHome $syncClaude -CopilotHome $syncCopilot -Clients Claude).warnings | Where-Object { $_ -match $signingMarker })
