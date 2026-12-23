@@ -1,6 +1,6 @@
 {
   "name": "bounded-roles",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Runs Agent Context reviews and tests in two agent types this mod defines, bounded-roles:reviewer (read-only) and bounded-roles:tester, each with a fixed tool list and turn limit. Refuses a same-named definition from anywhere else, a resumed, teammate, workflow or remote run and the unverified ac-reviewer and ac-tester files, and starts the report of an unfinished run with INCOMPLETE.",
   "author": { "name": "WBLD4A" }
 }

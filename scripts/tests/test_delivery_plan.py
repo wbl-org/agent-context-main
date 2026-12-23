@@ -517,6 +517,9 @@ class RecordPublicationTests(EvidenceTestCase):
 class CloseTests(EvidenceTestCase):
     def setUp(self):
         super().setUp()
+        patcher = mock.patch.object(delivery_plan, "target_checkout", return_value=None)
+        patcher.start()
+        self.addCleanup(patcher.stop)
         self.record = write(self.base / "run.json", json.dumps(run_record(), indent=2) + "\n")
         self.projection = self.base / "projection"
 
@@ -626,6 +629,39 @@ class CloseTests(EvidenceTestCase):
         code, report, _ = self.close("--projection-dir", str(self.projection), "--allow-unrelated")
         self.assertEqual(0, code)
         self.assertEqual(["notes.txt"], report["checks"]["localHandoff"]["inventory"]["unrelatedPaths"])
+
+    def test_an_application_run_is_checked_in_its_checkout(self):
+        app = self.base.resolve() / "app"
+        app.mkdir()
+        git(app, "init", "-q", "-b", "main")
+        for key, value in (("user.name", "WBLD4A"), ("user.email", "test@example.invalid"), ("commit.gpgsign", "false")):
+            git(app, "config", key, value)
+        git(app, "remote", "add", "origin", "https://github.com/owner/repo.git")
+        write(app / "src.py", "one\n")
+        git(app, "add", "--all")
+        git(app, "commit", "-qm", "feat: base")
+        write(app / "src.py", "two\n")
+        write(self.record, json.dumps(run_record(filesModified=["src.py"])))
+        with mock.patch.object(delivery_plan, "target_checkout", dev_run.target_checkout), contextlib.chdir(app):
+            code, report, error = self.close("--dry-run", "--projection-dir", str(self.projection))
+        self.assertEqual(0, code, error or json.dumps(report, indent=2))
+        handoff = report["checks"]["localHandoff"]
+        self.assertEqual(str(app), handoff["targetRoot"])
+        self.assertIn("src.py", handoff["inventory"]["candidatePaths"])
+        with mock.patch.object(delivery_plan, "target_checkout", dev_run.target_checkout):
+            code, report, _ = self.close("--dry-run", "--projection-dir", str(self.projection), "--target-root", str(app))
+        self.assertEqual(0, code)
+        self.assertEqual(str(app), report["checks"]["localHandoff"]["targetRoot"])
+
+    def test_an_application_run_without_its_checkout_fails_the_handoff_check(self):
+        elsewhere = self.base / "elsewhere"
+        elsewhere.mkdir()
+        with mock.patch.object(delivery_plan, "target_checkout", dev_run.target_checkout), contextlib.chdir(elsewhere):
+            code, report, _ = self.close("--dry-run", "--projection-dir", str(self.projection))
+        self.assertEqual(1, code)
+        errors = report["checks"]["localHandoff"]["errors"]
+        self.assertTrue(any("owner/repo" in error and "run close" in error and "--target-root" in error for error in errors), errors)
+        self.assertFalse(any("--no-handoff" in error for error in errors))
 
     def test_a_published_record_with_other_content_is_refused(self):
         publish_evidence(self.store, {RECORD: self.record.read_bytes().decode("utf-8")}, TARGET)

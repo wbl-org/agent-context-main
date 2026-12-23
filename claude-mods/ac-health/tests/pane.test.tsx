@@ -98,16 +98,21 @@ const storedView = (on: On, value: unknown) => {
 
 const text = (pattern: string | RegExp) => ({ type: 'Text', text: pattern }) as const
 
-// Each settle waits for the event loop to go quiet in real time, so a pane test takes seconds on a loaded runner: past the default 5000 ms.
-const SLOW = { timeoutMs: 30_000 }
-
-test('the command opens the pane and draws every section of the report', SLOW, async ($, on) => {
+test('the command opens the pane and runs the script in the checkout', async ($, on) => {
   const { runs, opened, settle } = host(on, [{ exitCode: 0, stdout: JSON.stringify(REPORT), stderr: '' }])
   const ran = await $.command.run({ command: 'ac-health', args: '', origin: { kind: 'composer' }, presentation: { isFullscreen: true, columns: 120 } })
   await settle()
   expect(opened).toEqual(['ac-health'])
   expect(String((ran as { text?: string }).text)).toBe('Agent Context health pane opened; the check can take up to 5 minutes.')
-  for (const surface of ['terminal', 'desktop', 'vscode', 'mobile'] as const) {
+  expect(runs[0]?.argv).toEqual(['python', `${ROOT}/scripts/agent_context_health.py`, '--json'])
+  expect(runs[0]?.cwd).toBe(ROOT)
+})
+
+for (const surface of ['terminal', 'desktop', 'vscode', 'mobile'] as const) {
+  test(`the ${surface} pane draws every section of the report`, async ($, on) => {
+    const { settle } = host(on, [{ exitCode: 0, stdout: JSON.stringify(REPORT), stderr: '' }])
+    await $.command.run({ command: 'ac-health', args: '', origin: { kind: 'composer' }, presentation: { isFullscreen: true, columns: 120 } })
+    await settle()
     const ui = await $.ui.mount({ ...PANE, surface })
     expect(await ui.find(text(/✗ error/))).toBeDefined()
     expect(await ui.find(text('GitHub Actions'))).toBeDefined()
@@ -123,12 +128,10 @@ test('the command opens the pane and draws every section of the report', SLOW, a
     expect((await ui.find(text(/claude plugin update target-router@agent-context/)))?.props.wrap).toBe('wrap')
     expect((await ui.find(text(/timed out after 300 seconds/)))?.props.wrap).toBe('wrap')
     await ui.unmount()
-  }
-  expect(runs[0]?.argv).toEqual(['python', `${ROOT}/scripts/agent_context_health.py`, '--json'])
-  expect(runs[0]?.cwd).toBe(ROOT)
-})
+  })
+}
 
-test('a running check says how long it can take', SLOW, async ($, on) => {
+test('a running check says how long it can take', async ($, on) => {
   const { settle } = host(on, ['pending'])
   await $.command.run({ command: 'ac-health', args: '', origin: { kind: 'composer' }, presentation: { isFullscreen: true, columns: 120 } })
   await settle()
@@ -137,7 +140,7 @@ test('a running check says how long it can take', SLOW, async ($, on) => {
   await ui.unmount()
 })
 
-test('a script that gives no report shows why, and refresh runs it again', SLOW, async ($, on) => {
+test('a script that gives no report shows why, and refresh runs it again', async ($, on) => {
   const { runs, settle } = host(on, [
     { exitCode: 1, stdout: '', stderr: 'Traceback\nModuleNotFoundError: github_api\n' },
     { exitCode: 0, stdout: JSON.stringify(REPORT), stderr: '' },
@@ -154,7 +157,7 @@ test('a script that gives no report shows why, and refresh runs it again', SLOW,
   await ui.unmount()
 })
 
-test('a check that fails before the script runs shows why, and refresh runs it', SLOW, async ($, on) => {
+test('a check that fails before the script runs shows why, and refresh runs it', async ($, on) => {
   const { runs, settle } = host(on, [{ exitCode: 0, stdout: JSON.stringify(REPORT), stderr: '' }], undefined, 1)
   await $.command.run({ command: 'ac-health', args: '', origin: { kind: 'composer' }, presentation: { isFullscreen: true, columns: 120 } })
   await settle()
@@ -168,14 +171,24 @@ test('a check that fails before the script runs shows why, and refresh runs it',
   await ui.unmount()
 })
 
-test('a check an earlier instance left running reads as interrupted, and refresh runs it', SLOW, async ($, on) => {
+test('a check an earlier instance left running reads as interrupted', async ($, on) => {
+  host(on, [])
+  storedView(on, { phase: 'loading', report: null, error: null, root: ROOT, startedAt: 900 })
+  on('command.register', (_, e) => ({ value: { command: e.name } }))
+  on('session.start', (_, e) => ({ cwd: e.cwd }))
+  await $.session.start({ cwd: ROOT, surface: null, isInteractive: true })
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  expect(await ui.find(text(/interrupted/))).toBeDefined()
+  await ui.unmount()
+})
+
+test('refresh runs a check that an earlier instance left running', async ($, on) => {
   const { runs, settle } = host(on, [{ exitCode: 0, stdout: JSON.stringify(REPORT), stderr: '' }])
   storedView(on, { phase: 'loading', report: null, error: null, root: ROOT, startedAt: 900 })
   on('command.register', (_, e) => ({ value: { command: e.name } }))
   on('session.start', (_, e) => ({ cwd: e.cwd }))
   await $.session.start({ cwd: ROOT, surface: null, isInteractive: true })
   let ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
-  expect(await ui.find(text(/interrupted/))).toBeDefined()
   await ui.press({ key: 'refresh' })
   await settle()
   expect(runs.length).toBe(1)
@@ -186,7 +199,7 @@ test('a check an earlier instance left running reads as interrupted, and refresh
   await ui.unmount()
 })
 
-test('a stored loading view without a start time lets a press run a check', SLOW, async ($, on) => {
+test('a stored loading view without a start time lets a press run a check', async ($, on) => {
   const { runs, settle } = host(on, [{ exitCode: 0, stdout: JSON.stringify(REPORT), stderr: '' }])
   storedView(on, { phase: 'loading', report: null, error: null, root: ROOT, startedAt: null })
   on('command.register', (_, e) => ({ value: { command: e.name } }))
@@ -202,7 +215,7 @@ test('a stored loading view without a start time lets a press run a check', SLOW
   await ui.unmount()
 })
 
-test('two commands at once run the script once', SLOW, async ($, on) => {
+test('two commands at once run the script once', async ($, on) => {
   const { runs, settle } = host(on, [{ exitCode: 0, stdout: JSON.stringify(REPORT), stderr: '' }])
   const run = { command: 'ac-health', args: '', origin: { kind: 'composer' }, presentation: { isFullscreen: true, columns: 120 } } as const
   await Promise.all([$.command.run(run), $.command.run(run)])
@@ -210,7 +223,7 @@ test('two commands at once run the script once', SLOW, async ($, on) => {
   expect(runs.length).toBe(1)
 })
 
-test('a session start while this instance checks leaves its check running', SLOW, async ($, on) => {
+test('a session start while this instance checks leaves its check running', async ($, on) => {
   const { runs, settle } = host(on, ['pending'])
   on('command.register', (_, e) => ({ value: { command: e.name } }))
   on('session.start', (_, e) => ({ cwd: e.cwd }))
@@ -225,7 +238,7 @@ test('a session start while this instance checks leaves its check running', SLOW
   await ui.unmount()
 })
 
-test('a script run that is cut off shows why, and refresh runs it again', SLOW, async ($, on) => {
+test('a script run that is cut off shows why, and refresh runs it again', async ($, on) => {
   const { runs, settle } = host(on, [{ deny: 'timed out after 300000 ms' }, { exitCode: 0, stdout: JSON.stringify(REPORT), stderr: '' }])
   await $.command.run({ command: 'ac-health', args: '', origin: { kind: 'composer' }, presentation: { isFullscreen: true, columns: 120 } })
   await settle()
@@ -238,7 +251,7 @@ test('a script run that is cut off shows why, and refresh runs it again', SLOW, 
   await ui.unmount()
 })
 
-test('without an Agent Context checkout nothing runs and the pane says so', SLOW, async ($, on) => {
+test('without an Agent Context checkout nothing runs and the pane says so', async ($, on) => {
   const { runs, settle } = host(on, [{ exitCode: 0, stdout: '', stderr: '' }], [])
   await $.command.run({ command: 'ac-health', args: '', origin: { kind: 'composer' }, presentation: { isFullscreen: true, columns: 120 } })
   await settle()
@@ -248,7 +261,7 @@ test('without an Agent Context checkout nothing runs and the pane says so', SLOW
   await ui.unmount()
 })
 
-test('without a recorded checkout a clone above the session never runs', SLOW, async ($, on) => {
+test('without a recorded checkout a clone above the session never runs', async ($, on) => {
   const { runs, settle } = host(on, [{ exitCode: 0, stdout: JSON.stringify(REPORT), stderr: '' }], undefined, 0, false)
   await $.command.run({ command: 'ac-health', args: '', origin: { kind: 'composer' }, presentation: { isFullscreen: true, columns: 120 } })
   await settle()
@@ -258,7 +271,7 @@ test('without a recorded checkout a clone above the session never runs', SLOW, a
   await ui.unmount()
 })
 
-test('the command is registered at session start', SLOW, async ($, on) => {
+test('the command is registered at session start', async ($, on) => {
   const registered: string[] = []
   on('command.register', (_, e) => {
     registered.push(e.name)
@@ -269,11 +282,10 @@ test('the command is registered at session start', SLOW, async ($, on) => {
   expect(registered).toEqual(['ac-health'])
 })
 
-test('a press while a check runs is ignored until that check has run for the timeout', SLOW, async ($, on) => {
+const heldChecks = (on: On) => {
   const runs: Run[] = []
   const pending: ((value: { exitCode: number; stdout: string; stderr: string }) => void)[] = []
   const clock = mock.clock(on, { now: 1_000 })
-  const settle = clock.settle
   on('session.cwd', () => ({ value: `${ROOT}/docs` }))
   on('env.get', () => ({ value: HOME }))
   on('fs.stat', (_, e) =>
@@ -286,20 +298,33 @@ test('a press while a check runs is ignored until that check has run for the tim
     const output = await new Promise<{ exitCode: number; stdout: string; stderr: string }>(resolve => pending.push(resolve))
     return { value: { ...output, isStdoutTruncated: false, isStderrTruncated: false } } as never
   })
+  return { runs, pending, clock }
+}
+
+test('a press while a check runs is ignored before the timeout', async ($, on) => {
+  const { runs, clock } = heldChecks(on)
   await $.command.run({ command: 'ac-health', args: '', origin: { kind: 'composer' }, presentation: { isFullscreen: true, columns: 120 } })
-  await settle()
+  await clock.settle()
   const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
   expect(await ui.find(text(/Running the health checks/))).toBeDefined()
   await clock.set(1_000 + 299_999)
   await ui.press({ key: 'refresh' })
-  await settle()
+  await clock.settle()
   expect(runs.length).toBe(1)
+  await ui.unmount()
+})
+
+test('a press once a check has run for the timeout starts another', async ($, on) => {
+  const { runs, pending, clock } = heldChecks(on)
+  await $.command.run({ command: 'ac-health', args: '', origin: { kind: 'composer' }, presentation: { isFullscreen: true, columns: 120 } })
+  await clock.settle()
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
   await clock.set(1_000 + 300_000)
   await ui.press({ key: 'refresh' })
-  await settle()
+  await clock.settle()
   expect(runs.length).toBe(2)
   for (const resolve of pending) resolve({ exitCode: 0, stdout: JSON.stringify(REPORT), stderr: '' })
-  await settle()
+  await clock.settle()
   expect(await ui.find(text('Follow-ups'))).toBeDefined()
   await ui.unmount()
 })

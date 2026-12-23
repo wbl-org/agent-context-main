@@ -379,6 +379,18 @@ class ClaudeAgentTests(unittest.TestCase):
             else:
                 self.assertIn(f"\npermissionMode: {permission}\n", header)
 
+    def test_reviewer_asks_for_a_short_report_and_keeps_the_full_verdict(self):
+        root = Path(__file__).resolve().parents[2]
+        body = (root / "setup" / "claude-local" / "agents" / "ac-reviewer.md").read_text(encoding="utf-8").split("---", 2)[2]
+        self.assertIn("Keep the report short", body)
+        for required in (
+            "complete verdict, scorecard",
+            "required exact VERDICT first line covering every commit",
+            "brevity never drops the verdict, the scorecard, the findings, the check evidence, the coverage, the unreviewed scope",
+        ):
+            self.assertIn(required, body)
+        self.assertLess(body.index("Keep the report short"), body.index("A partial review is not an approval."))
+
     def test_mod_roles_match_the_versioned_definitions(self):
         root = Path(__file__).resolve().parents[2]
         source = (root / "claude-mods" / "bounded-roles" / "hooks" / "roles.ts").read_text(encoding="utf-8")

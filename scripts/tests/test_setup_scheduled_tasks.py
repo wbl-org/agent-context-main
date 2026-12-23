@@ -12,11 +12,13 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+from scripts.tests.support import bound_module_run
 from scripts.tests.test_setup_core import ROOT, SetupTestCase, run_git, write_files
 from agent_context_setup import scheduled_tasks
 from agent_context_setup.paths import SetupError
 from agent_context_setup.session_sync import hook_payload, run_sync
 
+setUpModule = bound_module_run
 
 HELPER = ROOT / "setup" / "claude-local" / "claude_scheduled_tasks.py"
 PROMPT = "---\nname: {name}\ndescription: Fixture task {name}.\n---\nWork in {{{{checkoutPath}}}} with {{{{agentContextPath}}}}.\n"
@@ -433,7 +435,7 @@ class InstallTests(unittest.TestCase):
         self.assertEqual(lines[1], "- Retire scheduled task `old-task`: it is no longer declared.")
         self.assertIn("`python confirm --task <id> --outcome registered`", lines[2])
         self.assertIn("`python confirm --task <id> --outcome retired`", lines[2])
-        self.assertIn("leaves to an interactive session", lines[2])
+        self.assertIn("or one without the Claude desktop scheduled-tasks tools, leaves to an interactive desktop session", lines[2])
 
     def test_the_steps_follow_the_task_lines_once_and_cover_only_the_pending_actions(self):
         first = self.install()["pending"][0]
@@ -702,7 +704,7 @@ class SetupIntegrationTests(SetupTestCase):
         snapshot = json.loads(Path(result["notificationReportPath"]).read_text(encoding="utf-8"))
         self.assertEqual(snapshot["scheduledTasks"], result["scheduledTasks"])
         self.assertNotIn("Register scheduled task `app-task`", payload["hookSpecificOutput"]["additionalContext"])
-        self.assertIn("read scheduledTasks and register/update/pause and confirm", payload["hookSpecificOutput"]["additionalContext"])
+        self.assertIn("tools must read scheduledTasks and register/update/pause and confirm", payload["hookSpecificOutput"]["additionalContext"])
         self.assertIn("scheduled-task sessions defer", payload["hookSpecificOutput"]["additionalContext"])
         self.assertTrue(any("Register scheduled task `app-task`" in line for line in result["scheduledTasks"]["lines"]))
         self.assertTrue(payload["systemMessage"].endswith("; 2 scheduled task change(s) for the desktop app"))
