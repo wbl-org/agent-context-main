@@ -58,7 +58,7 @@ When `bounded-roles:reviewer` is listed, a Claude parent delegates the independe
   For `review_approval.py approve`, which takes one verdict file, the parent writes a combined file:
   - It names the reviewed base..head and every commit of the range.
   - For each group, it lists the files and that worker's verdict and findings, unchanged. Blocking findings from any run on this head stay in the file, including those in the partial output of an `INCOMPLETE` report.
-  - Its first line is `VERDICT: APPROVE` only when every group returned `VERDICT: APPROVE` on the current head, the groups cover every file of the range, and no listed blocking finding is open. Otherwise its first line is `VERDICT: REQUEST_CHANGES`, and `approve` refuses it.
+  - Its first line is `VERDICT: APPROVE` only when every group returned `VERDICT: APPROVE` on the current head, the groups cover every file of the range, and no run on this head listed a blocking finding. Otherwise its first line is `VERDICT: REQUEST_CHANGES`, and `approve` refuses it.
   - Only a group that returned `INCOMPLETE` or nothing may go to a fresh worker on a narrower group.
   - A `REQUEST_CHANGES` blocks until the change is fixed and reviewed again on the new head. Another worker on the same head never replaces it.
 
