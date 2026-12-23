@@ -261,7 +261,24 @@ def run(*arguments: str, stdin: str | bytes = "") -> tuple[int, str, str]:
     return code, stdout.buffer.getvalue().decode("utf-8"), stderr.getvalue()
 
 
+def scan_seconds(unit: str, count: int) -> float:
+    started = time.process_time()
+    found = scanner.matches(unit * count)
+    elapsed = time.process_time() - started
+    if found:
+        raise AssertionError(f"unexpected findings in {unit!r}: {found[:3]}")
+    return elapsed
+
+
 class RuleTests(unittest.TestCase):
+    def assert_scan_stays_linear(self, unit: str, count: int) -> None:
+        """A slow machine passes too: past 2 s, only growth faster than linear fails (8 times the text: 8 linear, 64 quadratic)."""
+        full = scan_seconds(unit, count)
+        if full < 2:
+            return
+        part = min(scan_seconds(unit, count // 8) for _ in range(3))
+        self.assertLess(min(full, scan_seconds(unit, count)), 24 * part)
+
     def test_each_rule_finds_its_sample(self):
         for rule, line in SAMPLES.items():
             with self.subTest(rule):
@@ -362,23 +379,19 @@ class RuleTests(unittest.TestCase):
         self.assertEqual([("connection-string-password", 9, 9 + len(VALUE))], scanner.matches(line))
 
     def test_long_runs_of_command_words_stay_fast(self):
-        for text in ("curl -x " * 20000, "sshpass -x " * 20000, "--a-b-c-d-e-f " * 20000, "--a-b-c-d-" * 20000):
-            with self.subTest(text=text[:14]):
-                started = time.process_time()
-                self.assertEqual([], scanner.matches(text))
-                self.assertLess(time.process_time() - started, 2)
+        for unit in ("curl -x ", "sshpass -x ", "--a-b-c-d-e-f ", "--a-b-c-d-"):
+            with self.subTest(unit=unit):
+                self.assert_scan_stays_linear(unit, 20000)
 
     def test_a_long_run_of_key_words_in_a_member_stays_fast(self):
-        started = time.process_time()
-        self.assertEqual([], scanner.matches("secret_" * 20000))
-        self.assertEqual([], scanner.matches("x_api_key" * 20000))
-        self.assertLess(time.process_time() - started, 2)
+        for unit in ("secret_", "x_api_key"):
+            with self.subTest(unit=unit):
+                self.assert_scan_stays_linear(unit, 20000)
 
     def test_long_runs_of_assignments_stay_fast(self):
-        started = time.process_time()
-        for text in ("TOKEN=" * 10000, "/SECRET=" * 10000, "password: " * 10000):
-            self.assertEqual([], scanner.matches(text))
-        self.assertLess(time.process_time() - started, 2)
+        for unit in ("TOKEN=", "/SECRET=", "password: "):
+            with self.subTest(unit=unit):
+                self.assert_scan_stays_linear(unit, 10000)
 
     def test_a_value_longer_than_the_bound_is_still_found(self):
         self.assertEqual(["secret-assignment"], sorted({found for found, _, _ in scanner.matches("API_TOKEN=" + "a1" * 200)}))
@@ -391,9 +404,7 @@ class RuleTests(unittest.TestCase):
         self.assertEqual([], scanner.matches("API_TOKEN=" + "a1" * 200 + "(x)"))
 
     def test_a_long_run_of_keywords_stays_fast(self):
-        started = time.process_time()
-        self.assertEqual([], scanner.matches("TOKEN_" * 20000))
-        self.assertLess(time.process_time() - started, 2)
+        self.assert_scan_stays_linear("TOKEN_", 20000)
 
     def test_quoted_diff_path_keeps_raw_and_escaped_characters(self):
         self.assertEqual('café "中".md', scanner._diff_path('+++ "b/café \\"\\344\\270\\255\\".md"'))
