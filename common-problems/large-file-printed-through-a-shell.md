@@ -1,6 +1,6 @@
 # A large file printed through a shell stays in the context
 
-- Last verified: 2026-11-06
+- Last verified: 2026-12-23
 - Context: Claude Code agents reading files with `cat`, `type`, `Get-Content` or `sed -n` through the Bash or PowerShell tool
 - Occurrences: 1
 - Last occurred: 2026-11-06
@@ -12,7 +12,7 @@ A large print stays in the conversation and is read again on every later call of
 An agent reaches for the shell to look at a file, without knowing its size. The instruction not to do so did not change this behavior: the share of these commands stayed stable.
 
 ## Solution
-For an unknown-width file, use Read with the absolute `file_path` and the desired `offset`, omitting `limit` so shell-guard calculates a bounded retry. Use its exact returned limit and continue at the reported offset without a limit only as needed. For targeted searches, use a filter with bounded output. To scan a whole file, pipe it through a filter or give the question to a subagent, which returns only its conclusion. The `shell-guard` mod refuses a print of 8000 bytes or more and `sed -n` ranges over 150 lines. It lets through a smaller print, since a refusal costs a whole extra turn; add `# shell-guard: allow` when the whole file is really needed.
+Use Read with the absolute `file_path`, the desired `offset` and an explicit `limit` of 60 lines, fewer for wide lines, and continue at the next offset the same way only as needed. A Read without `limit` that would pass the page budget is refused with the exact page to retry. For targeted searches, use a filter with bounded output. To scan a whole file, pipe it through a filter or give the question to a subagent, which returns only its conclusion. The `shell-guard` mod refuses a print of 8000 bytes or more and `sed -n` ranges over 150 lines. It lets through a smaller print, since a refusal costs a whole extra turn; add `# shell-guard: allow` when the whole file is really needed.
 
 ## Validation
 A transcript analysis counted each tool result by command.

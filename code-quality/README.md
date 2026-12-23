@@ -15,7 +15,7 @@ Mandatory code-authoring rules for agent-authored changes live in [`authoring-ru
 7. Keep exact PR numbers, Jira keys, paths, symbols, comments, commits, and task-specific evidence under `logs/Development/`. Entries here contain only generalized guidance and aggregate observation counts.
 8. `pr-reviewer` and `review-follow-up` identify qualified updates; `agent-context-maintainer` owns the actual Agent Context persistence and final release verification through the canonical lifecycle. Never mutate the reviewed application repository merely to maintain this knowledge base.
 9. When no new recurring observation or material guidance change exists, make no quality-knowledge write.
-10. After changing an entry, run `python scripts/lint_knowledge_base.py --write-index`; [rule 5 of the common problems](../common-problems/README.md#required-behavior) describes the hook, the workflow and the `knowledge-base` check. Here the script also rejects a Jira key, commit SHA, pull-request number, or workflow run (rule 7) and warns when an entry has one observation or two titles share most of their words; whether two review events are independent still needs a reader.
+10. After changing an entry, run `python scripts/lint_knowledge_base.py --write-index`; rule 5 of the common problems describes the hook, the workflow and the `knowledge-base` check. Here the script also rejects a Jira key, commit SHA, pull-request number, or workflow run (rule 7) and warns when an entry has one observation or two titles share most of their words; whether two review events are independent still needs a reader.
 
 ## Baseline review dimensions
 
