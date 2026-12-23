@@ -1061,7 +1061,7 @@ class LedgerTests(unittest.TestCase):
         self.assertTrue(any(unit("docs/core.md", "Never push without two reviews.") in error for error in errors), errors)
 
     def test_rule_kept_by_ours_after_its_rewrite_was_dropped_elsewhere_stays_protected(self):
-        kept, dropped = "Never push without a recorded review.", "Never push without two reviews."
+        dropped = "Never push without two reviews."
         self.rewrite_push_rule_on_both_sides()
         git(self.root, "checkout", "--quiet", "side")
         git(self.root, "merge", "--quiet", "--no-ff", "-s", "ours", "-m", "merge main into side", "main")
