@@ -1,0 +1,8 @@
+# Stale ref locks
+
+`scripts/git_state.py` lists under `staleRefLocks` each lock file under the refs of a repository's shared Git directory, or `packed-refs.lock`, older than 10 minutes. Git holds such a lock for a moment only: an old one was left by a Git process that ended early, and every fetch that updates its ref (`cannot lock ref`) fails until the file is gone.
+
+- **Rule:** a session never removes a stale ref lock; it reports it and leaves the file alone. Whether a session may remove one itself, under `trusted`, is the user's decision, not yet taken.
+- **Report:** give each entry's `reportLine` as is, one item per lock, under `Non-bloquantes` of `Actions requises`. It names the path and the age, and leaves the removal to the user, so the `Stop` hook accepts it without a tracking issue.
+- **Fields:** `ageMinutes`; `gitProcesses`, the number of Git processes running on the machine (null when they cannot be listed), all of which count as running in the repository, since a process's working directory cannot be read portably; `action`, `report` or `remove`; `reportLine`; `rule`, the path of this document. No bundle loads this document: the script's output points to it.
+- **Changing the rule:** `LOCK_REMOVAL_MIN_AGE_SECONDS` in `git_state.py` sets the age from which `action` becomes `remove` when `gitProcesses` is 0. Setting it to `24 * 3600` and replacing the rule above with "a session may remove a stale ref lock when it is older than 24 hours and no Git process runs in that repository; otherwise it reports it" allows the removal: the session then deletes the file at `path` and gives the `reportLine` in its report.
