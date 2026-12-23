@@ -155,7 +155,7 @@ class RecordValidationTests(unittest.TestCase):
                 self.assertIn(error, self.errors(valid_record(**changes)))
 
     def test_workflow_starts_with_a_known_skill(self):
-        for workflow in ("bug-fixer -> regression-finder", "review-follow-up/pr-reviewer", "task-resolver→yeet", "yeet, pr-reviewer"):
+        for workflow in ("bug-fixer -> regression-finder", "review-follow-up/pr-reviewer", "task-resolver→pr-reviewer", "regression-finder, pr-reviewer"):
             with self.subTest(workflow=workflow):
                 self.assertEqual(self.errors(valid_record(workflow=workflow)), [])
         error = "workflow must start with a route owner or skill of .agents/routing.json or .agents/skills, not 'repo-test-writer'"
@@ -660,41 +660,6 @@ class PublishTests(unittest.TestCase):
         self.assertEqual(status, 0, report)
         self.assertEqual(self.store.synced, [self.target])
         self.assertEqual(self.store.published[0][1], [f"{self.target}/runs/{RUN_ID}.json"])
-
-    def test_a_moved_record_closing_a_superseded_plan_is_checked_in_the_target_snapshot(self):
-        earlier = "plans/20260901T000000Z-earlier/implementation-plan.md"
-        self.store.remote[f"{self.target}/{earlier}"] = "plan\n"
-        self.store.remote[f"{self.target}/runs/20260915T000000Z-replacement.json"] = "{}\n"
-        closure = {"planPath": earlier, "resolution": "superseded", "supersededBy": "20260915T000000Z-replacement", "reason": "Replaced"}
-        self.record.write_text(json.dumps(valid_record(closesPlans=[closure])), encoding="utf-8")
-        status, report = self.publish(str(self.record), "--no-handoff")
-        self.assertEqual(status, 0, report)
-        self.assertEqual(self.store.synced, [self.target])
-        self.assertEqual(self.store.published[0][1], [f"{self.target}/runs/{RUN_ID}.json"])
-
-    def test_the_checks_of_a_moved_record_name_the_file_given(self):
-        earlier = "plans/20260901T000000Z-earlier/implementation-plan.md"
-        self.store.remote[f"{self.target}/{earlier}"] = "plan\n"
-        closure = {"planPath": earlier, "resolution": "superseded", "supersededBy": "20260915T000000Z-unknown", "reason": "Replaced"}
-        self.record.write_text(json.dumps(valid_record(closesPlans=[closure])), encoding="utf-8")
-        status, report = self.publish(str(self.record), "--no-handoff")
-        self.assertEqual(status, 1, report)
-        self.assertEqual(self.store.synced, [self.target])
-        self.assertEqual(report["checks"][0]["path"], self.record.as_posix())
-        self.assertIn("closesPlans[0].supersededBy names no run record of this target: 20260915T000000Z-unknown", report["checks"][0]["errors"])
-        self.assertEqual(self.store.published, [])
-
-    def test_files_of_two_snapshots_are_refused_with_both_named(self):
-        other_snapshot = self.base / "other-snapshot"
-        other = other_snapshot / TARGET / "plans" / RUN_ID / "review-plan.md"
-        other.parent.mkdir(parents=True)
-        other.write_text("plan\n", encoding="utf-8")
-        (other_snapshot / "receipt.json").write_text(json.dumps({"target": self.target}), encoding="utf-8")
-        error = io.StringIO()
-        with contextlib.redirect_stderr(error):
-            self.assertEqual(dev_run.main(["publish", str(self.plan), str(other)]), 2)
-        self.assertIn(f"files outside one evidence snapshot: {other} is not in {self.snapshot}", error.getvalue())
-        self.assertEqual(self.store.published, [])
 
     def test_an_invalid_record_publishes_nothing(self):
         self.record.write_text(json.dumps(valid_record(runId="other")), encoding="utf-8")

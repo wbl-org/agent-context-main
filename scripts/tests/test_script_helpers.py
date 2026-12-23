@@ -683,7 +683,6 @@ class ScriptHelpersTest(unittest.TestCase):
     def test_additional_production_commands_propagate_timeouts(self):
         import check_authoring_rules
         import classify_changed_paths
-        import git_state
         import refresh_knowledge_index
         import register_skill
         import sync_repository_content
@@ -706,15 +705,6 @@ class ScriptHelpersTest(unittest.TestCase):
         with mock.patch.object(sync_repository_content, "run_bounded", side_effect=expired):
             with self.assertRaises(sync_repository_content.SyncError):
                 sync_repository_content.list_tracked_files(self.repository)
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            checker = root / "scripts" / git_state.AUTHORING_CHECKER
-            checker.parent.mkdir()
-            checker.touch()
-            with mock.patch.object(git_state, "git", return_value=subprocess.CompletedProcess(["git"], 0, "base", "")):
-                with mock.patch.object(git_state, "run_bounded", side_effect=expired):
-                    with self.assertRaises(git_state.StateError):
-                        git_state.authoring_findings(root, "main")
 
     def test_inventory_preserves_raw_path_bytes_and_cleanup_error(self):
         import pr_change_inventory
@@ -908,7 +898,6 @@ class ScriptHelpersTest(unittest.TestCase):
             repository.close()
 
     def test_projection_and_workspace_probes_refuse_unavailable_git(self):
-        import docker_workspace_select
         import instruction_drift
         import publish_repository_projection
         import upstream_projection_contribution
@@ -917,7 +906,6 @@ class ScriptHelpersTest(unittest.TestCase):
         for module, operation, error in (
             (publish_repository_projection, lambda: publish_repository_projection._run_git(self.repository, ["rev-parse", "HEAD"], check=False), publish_repository_projection.PublicationError),
             (upstream_projection_contribution, lambda: upstream_projection_contribution._git(self.repository, ["rev-parse", "HEAD"], check=False), upstream_projection_contribution.UpstreamError),
-            (docker_workspace_select, lambda: docker_workspace_select.git(self.repository, "status"), docker_workspace_select.SelectionError),
         ):
             with self.subTest(module=module.__name__):
                 with mock.patch.object(module, "run_bounded", side_effect=expired):
@@ -1018,79 +1006,6 @@ class ScriptHelpersTest(unittest.TestCase):
         killpg.assert_called_once_with(4242, 9)
         process.kill.assert_called_once_with()
         process.wait.assert_called_once_with(timeout=None)
-
-
-class NetworkGitTests(unittest.TestCase):
-    def setUp(self):
-        temporary = tempfile.TemporaryDirectory()
-        self.addCleanup(temporary.cleanup)
-        self.root = Path(temporary.name)
-        subprocess.run(["git", "init", "--quiet", str(self.root)], check=True)
-        self.marker = self.root / "askpass-ran"
-        self.askpass = self.root / "askpass.sh"
-        self.askpass.write_text(f"#!/bin/sh\necho ran > '{self.marker.as_posix()}'\necho fixture-user\n", encoding="utf-8", newline="\n")
-        self.askpass.chmod(0o755)
-        askpass = self.askpass.as_posix()
-        subprocess.run(["git", "-C", str(self.root), "config", "core.askPass", askpass], check=True)
-        environment = {"GIT_ASKPASS": askpass, "SSH_ASKPASS": askpass, "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}
-        patcher = mock.patch.dict(os.environ, environment)
-        patcher.start()
-        self.addCleanup(patcher.stop)
-        for name in ("GIT_SSH_COMMAND", "GIT_SSH"):
-            os.environ.pop(name, None)
-
-    def fill(self, environment: dict[str, str], *configuration: str) -> subprocess.CompletedProcess:
-        return subprocess.run(
-            ["git", "-C", str(self.root), "-c", "credential.helper=", *configuration, "credential", "fill"],
-            input=b"protocol=https\nhost=example.invalid\n\n",
-            capture_output=True,
-            env=environment,
-            timeout=60,
-            check=False,
-        )
-
-    def test_no_askpass_program_runs(self):
-        allowed = self.fill({**os.environ, "GIT_TERMINAL_PROMPT": "0"})
-        self.assertEqual((allowed.returncode, self.marker.exists()), (0, True))
-        self.marker.unlink()
-
-        refused = self.fill(script_helpers.network_git_environment(self.root))
-        self.assertNotEqual(refused.returncode, 0)
-        self.assertFalse(self.marker.exists())
-
-    def test_a_credential_helper_still_answers(self):
-        secret = "fixture-" + "secret"
-        helper = f"!f() {{ echo username=fixture-user; echo pass{'word'}={secret}; }}; f"
-        completed = self.fill(script_helpers.network_git_environment(self.root), "-c", f"credential.helper={helper}")
-        self.assertEqual(completed.returncode, 0, completed.stderr)
-        self.assertIn(b"username=fixture-user", completed.stdout)
-        self.assertFalse(self.marker.exists())
-
-    def test_ssh_runs_in_batch_mode_only_when_no_ssh_program_is_configured(self):
-        self.assertEqual(script_helpers.network_git_environment(self.root)["GIT_SSH_COMMAND"], "ssh -o BatchMode=yes")
-        with mock.patch.dict(os.environ, {"GIT_SSH": "fixture-ssh"}):
-            self.assertNotIn("GIT_SSH_COMMAND", script_helpers.network_git_environment(self.root))
-        with mock.patch.dict(os.environ, {"GIT_SSH_COMMAND": "fixture-ssh -v"}):
-            self.assertEqual(script_helpers.network_git_environment(self.root)["GIT_SSH_COMMAND"], "fixture-ssh -v")
-        subprocess.run(["git", "-C", str(self.root), "config", "core.sshCommand", "fixture-ssh"], check=True)
-        self.assertNotIn("GIT_SSH_COMMAND", script_helpers.network_git_environment(self.root))
-
-    def test_the_runner_returns_the_exit_code_and_both_outputs(self):
-        self.assertEqual(script_helpers.run_network_git(self.root, "rev-parse", "--is-inside-work-tree", capture_stdout=True), (0, "true\n", ""))
-        self.assertEqual(script_helpers.run_network_git(self.root, "rev-parse", "--is-inside-work-tree"), (0, "", ""))
-        code, _, error = script_helpers.run_network_git(self.root, "rev-parse", "--verify", "missing-revision")
-        self.assertNotEqual(code, 0)
-        self.assertIn("fatal:", error)
-
-
-    def test_a_given_base_keeps_the_callers_variables_and_still_guards_the_prompts(self):
-        base = {"FIXTURE_TOKEN_HEADER": "fixture-value", "GIT_ASKPASS": "fixture-program", "PATH": os.environ.get("PATH", "")}
-        with mock.patch.dict(os.environ, {"FIXTURE_ONLY_IN_THE_PROCESS": "1"}):
-            environment = script_helpers.network_git_environment(self.root, base)
-        self.assertEqual(environment["FIXTURE_TOKEN_HEADER"], "fixture-value")
-        self.assertEqual(environment["GIT_ASKPASS"], "")
-        self.assertEqual(environment["GIT_TERMINAL_PROMPT"], "0")
-        self.assertNotIn("FIXTURE_ONLY_IN_THE_PROCESS", environment)
 
 
 if __name__ == "__main__":

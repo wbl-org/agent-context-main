@@ -186,9 +186,11 @@ class DefinitionTests(unittest.TestCase):
         discovery = scheduled_tasks.discover([source])
 
         self.assertEqual(discovery.errors, [])
+        if not (ROOT / ".agents" / "scheduled-tasks" / "weekly-workstation-health").is_dir():
+            self.skipTest("the workstation health task is private")
         self.assertEqual(
             [task.task_id for task in discovery.tasks],
-            ["cleanup-docker-stacks", "compact-docker-disk", "correction-miner", "follow-up-triage", "weekly-workstation-health"],
+            ["cleanup-docker-stacks", "compact-docker-disk", "correction-miner", "weekly-workstation-health"],
         )
         health = discovery.tasks[-1]
         self.assertEqual((health.cron, health.enabled, health.worktree), ("30 8 * * 1", True, False))
