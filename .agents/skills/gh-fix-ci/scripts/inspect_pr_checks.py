@@ -541,7 +541,10 @@ def fetch_scoped_log(
     return result.stdout, ""
 
 
-TERMINAL_ESCAPE = re.compile(rb"\x1b\[[0-?]*[ -/]*[@-~]")
+# In order: OSC, DCS and other string sequences with their text, CSI sequences, short escapes, a lone ESC.
+TERMINAL_ESCAPE = re.compile(
+    rb"\x1b(?:[\]PX^_][^\x07\x1b\r\n]*(?:\x07|\x1b\\)|\[[0-?]*[ -/]*[@-~]|[ -/]*[0-~])?"
+)
 
 
 def repo_api_target(repo: str | None, repo_root: Path) -> tuple[list[str], str] | None:
@@ -560,6 +563,7 @@ def fetch_job_log(job_id: str, repo_root: Path, repo: str | None = None) -> tupl
     hostname, prefix = target
     args = ["api", *hostname, f"{prefix}/actions/jobs/{job_id}/logs"]
     returncode, stdout_bytes, stderr = run_gh_command_raw(args, cwd=repo_root)
+    # Recent gh refuses a response with terminal escapes and names this flag; older gh does not know the flag.
     if returncode != 0 and "--allow-escape-sequences" in stderr:
         returncode, stdout_bytes, stderr = run_gh_command_raw([*args, "--allow-escape-sequences"], cwd=repo_root)
         stdout_bytes = TERMINAL_ESCAPE.sub(b"", stdout_bytes)

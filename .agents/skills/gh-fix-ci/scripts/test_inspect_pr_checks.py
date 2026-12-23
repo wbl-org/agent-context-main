@@ -332,6 +332,30 @@ class InspectPrChecksTests(unittest.TestCase):
         with mock.patch.object(inspect_pr_checks, "run_gh_command_raw", run):
             self.assertEqual(inspect_pr_checks.fetch_job_log("5", Path("."), "owner/repo"), ("FAIL suite", ""))
 
+    def test_every_terminal_escape_form_is_removed_from_a_job_log(self):
+        cases = {
+            "color": (b"\x1b[1;31mFAIL\x1b[0m suite", b"FAIL suite"),
+            "title ended by BEL": (b"\x1b]0;title\x07FAIL", b"FAIL"),
+            "hyperlink ended by ST": (b"\x1b]8;;https://example.com\x1b\\link\x1b]8;;\x1b\\ end", b"link end"),
+            "unterminated title": (b"\x1b]0;title\nFAIL", b"0;title\nFAIL"),
+            "device control": (b"\x1bPpayload\x1b\\FAIL", b"FAIL"),
+            "charset and reset": (b"\x1b(B\x1bcFAIL", b"FAIL"),
+            "lone escape": (b"FAIL\x1b", b"FAIL"),
+        }
+        for name, (raw, expected) in cases.items():
+            with self.subTest(name):
+                self.assertEqual(inspect_pr_checks.TERMINAL_ESCAPE.sub(b"", raw), expected)
+
+    def test_a_job_log_retry_that_fails_reports_its_own_error(self):
+        answers = [(1, b"", "pass --allow-escape-sequences"), (1, b"", "HTTP 502")]
+        with mock.patch.object(inspect_pr_checks, "run_gh_command_raw", side_effect=answers):
+            self.assertEqual(inspect_pr_checks.fetch_job_log("5", Path("."), "owner/repo"), ("", "HTTP 502"))
+
+    def test_an_unrelated_job_log_failure_is_not_retried(self):
+        with mock.patch.object(inspect_pr_checks, "run_gh_command_raw", return_value=(1, b"", "HTTP 404")) as run:
+            self.assertEqual(inspect_pr_checks.fetch_job_log("5", Path("."), "owner/repo"), ("", "HTTP 404"))
+        run.assert_called_once()
+
     def test_an_enterprise_host_is_kept_for_gh(self):
         self.assertEqual(inspect_pr_checks.repo_from_url("https://GitHub.com/owner/repo/pull/12"), "owner/repo")
         self.assertEqual(inspect_pr_checks.repo_from_url("https://ghe.example.com/owner/repo/pull/12"), "ghe.example.com/owner/repo")
