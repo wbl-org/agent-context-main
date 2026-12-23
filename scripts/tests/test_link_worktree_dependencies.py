@@ -399,7 +399,6 @@ class LinkWorktreeDependenciesTests(unittest.TestCase):
         real_age = links.lock_age
 
         def another_process_takes_the_guard(entry):
-            # This process stalled past the guard's staleness: another one deleted its guard and took its own.
             guard.write_text("other", encoding="utf-8")
             return real_age(entry)
 
@@ -416,7 +415,6 @@ class LinkWorktreeDependenciesTests(unittest.TestCase):
 
         def replaced_before_the_deletion(path):
             if reads:
-                # Another process deleted the stale guard and took a fresh one after its age was read.
                 guard.write_text("fresh", encoding="utf-8")
             reads.append(path)
             return real_token(path)
