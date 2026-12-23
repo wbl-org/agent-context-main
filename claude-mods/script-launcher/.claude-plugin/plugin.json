@@ -1,6 +1,6 @@
 {
   "name": "script-launcher",
-  "version": "0.5.3",
+  "version": "0.5.4",
   "description": "Script Launcher: the important scripts of the session's project (dev servers, tasks, deploys) as one-click buttons and /run <name>, each in its own Terminal tab in the session's folder, with a confirmation for risky ones.",
   "author": { "name": "WBLD4A" },
   "types": "./types/index.d.ts"

@@ -72,7 +72,7 @@
       "name": "retention",
       "command": "python scripts/report_development_retention.py --github",
       "kind": "task",
-      "description": "The development targets under logs/Development that may be compacted, with their pull request and branch states; deletes nothing"
+      "description": "The development targets under logs/Development that may be compacted, with their pull request and branch states; deletes nothing; takes about 7 minutes"
     },
     {
       "name": "scan:sensitive",
@@ -91,8 +91,32 @@
   "discovered": {
     "hide": [
       "scripts/publish_*.py",
+      "scripts/ac.py",
+      "scripts/agent_token_experiment.py",
+      "scripts/anthropic_docs_watch.py",
+      "scripts/automation_gate.py",
+      "scripts/branch_name.py",
+      "scripts/compact_receipt.py",
+      "scripts/compaction_brief.py",
+      "scripts/delegation_guard.py",
+      "scripts/delivery_plan.py",
+      "scripts/dev_run.py",
+      "scripts/evidence_store.py",
+      "scripts/feedback_ledger.py",
+      "scripts/instruction_drift.py",
+      "scripts/instruction_rule_ledger.py",
+      "scripts/learning_loop.py",
+      "scripts/link_worktree_dependencies.py",
+      "scripts/machine_load.py",
+      "scripts/permission_profiles.py",
+      "scripts/pr_change_inventory.py",
+      "scripts/pr_title.py",
       "scripts/refresh_knowledge_index.py",
-      "scripts/review_approval.py"
+      "scripts/review_approval.py",
+      "scripts/session_lease.py",
+      "scripts/skill_eval.py",
+      "scripts/skill_eval_bench.py",
+      "scripts/weekly_quota.py"
     ],
     "confirm": [
       "scripts/upstream_projection_contribution.py"

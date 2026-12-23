@@ -434,6 +434,10 @@ def check_skill(skill_path: str | Path) -> tuple[list[str], list[str]]:
         errors.append(
             f"Description is too long ({len(description.strip())} characters; maximum 1024)."
         )
+    elif len(description.strip()) > 400:
+        warnings.append(
+            f"Description has {len(description.strip())} characters; keep it at most 400."
+        )
     if isinstance(description, str) and ("<" in description or ">" in description):
         errors.append("Description must not contain angle brackets (< or >).")
 

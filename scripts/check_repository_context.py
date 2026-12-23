@@ -3,8 +3,9 @@
 
 A `.agents/repository/<name>/context.md` that names a `- Repository:` is
 orientation for that repository, trusted only while its freshness identifiers
-still match. This script compares them with the current default branch, read
-through `gh api` or from a local clone:
+still match. This script compares them with the current head of the context's
+`- Compared branch:`, or else of its `- Default branch:`, read through `gh api`
+or from a local clone:
 
 - `blob-stale`, `blob-missing` (errors): a ``- `<path>` blob `<sha>` `` line
   whose path now has another blob, or no longer exists;
@@ -16,7 +17,7 @@ through `gh api` or from a local clone:
   compared.
 
 The baseline is the context's `- Verified head:` commit, or else the latest
-commit reachable from the default branch that is dated on or before its
+commit reachable from the compared branch that is dated on or before its
 `- Snapshot date:` (UTC). A cited token that exists in neither tree, such as a
 command or a path of another repository, is ignored.
 
@@ -25,7 +26,7 @@ Usage:
   python scripts/check_repository_context.py --repository example-org/example-app
   python scripts/check_repository_context.py --checkout example-org/example-app=../example-app
 
-`--checkout` reads `origin/<default branch>` of a local clone, or the local
+`--checkout` reads `origin/<compared branch>` of a local clone, or the local
 branch when it has no remote one, instead of GitHub; fetch the clone first. The
 clone's `origin` URL (https or ssh, any case) must name the repository, else the
 check stops. A `context.md` without a `- Repository: <owner/name>` line is the
@@ -56,7 +57,7 @@ from github_api import ApiError, GitHubApi
 from script_helpers import run_bounded
 
 CONTEXT_DIRECTORY = Path(".agents") / "repository"
-FIELD = re.compile(r"- (?P<name>Repository|Default branch|Snapshot date|Verified head): (?P<value>.+)")
+FIELD = re.compile(r"- (?P<name>Repository|Default branch|Compared branch|Snapshot date|Verified head): (?P<value>.+)")
 # An instructions-only context names its repository in a `> Repository:` header and holds no snapshot to check.
 INSTRUCTIONS_ONLY = re.compile(r"> Repository: `?[\w.-]+/[\w.-]+`?")
 PIN = re.compile(r"\s*- `(?P<path>[^`]+)` blob `(?P<sha>[0-9a-f]{40})`")
@@ -183,7 +184,7 @@ def load_contexts(root: Path, unparsable: list[str] | None = None, instructions_
         context = Context(
             relative,
             fields["Repository"],
-            fields["Default branch"],
+            fields.get("Compared branch", fields["Default branch"]),
             datetime.strptime(snapshot, "%Y-%m-%d").date() if snapshot else None,
             fields.get("Verified head"),
         )

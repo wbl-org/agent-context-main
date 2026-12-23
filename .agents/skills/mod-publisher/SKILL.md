@@ -82,12 +82,12 @@ Pass `--repository-root <worktree>` before the command, and `--claude <path>` wh
 
 - `install` only adds the marketplace and installs mods; it never updates one.
   - When `agent-context` already points elsewhere (another clone, a removed worktree, the GitHub repository), the report names it as `previous`. Every installed mod would then load from the checkout, so rerun with `--repoint` only when the user asked to install from this checkout or agrees once told the previous source. Re-pointing keeps the installed mods and their data, and the report's `undo` command restores the previous source.
-  - Every report leaves out the user information of a URL, which can hold a token. When the previous source carried some, the report says so under `credentials`: tell the user to revoke them and to register that source again only without them, signing in with `gh auth login` or a Git credential helper. Never read, print, or copy such a URL from `claude plugin marketplace list`, `~/.claude/plugins/known_marketplaces.json`, or `extraKnownMarketplaces` in `~/.claude/settings.json`, and change that settings file only with the user's approval.
+  - Every report leaves out the credentials of a URL, which can hold a token; an SSH URL keeps its user name. When the previous source carried some, the report says so under `credentials`: tell the user to revoke them and to register that source again only without them, signing in with `gh auth login` or a Git credential helper. Never read, print, or copy such a URL from `claude plugin marketplace list`, `~/.claude/plugins/known_marketplaces.json`, or `extraKnownMarketplaces` in `~/.claude/settings.json`, and change that settings file only with the user's approval.
   - Never run `claude plugin marketplace remove agent-context`: it uninstalls every mod of the marketplace and deletes their saved options, secrets, and data.
   - Never register a temporary worktree.
   - Never uninstall a mod the marketplace stopped listing. The report names it under `unlisted`; the user decides.
 - The `/plugin install <mod> --marketplace wbl-org/agent-context` line installs a frozen copy from GitHub. It is for a machine without the checkout. On a machine with the checkout, prefer `install`.
-- This skill never edits the bundled `plugin-authoring` skill, the claude.ai skill copies, or the local setup. The Claude setup registers the marketplace and enables only `shell-guard`, so run `install` once per machine for the other mods.
+- This skill never edits the bundled `plugin-authoring` skill, the claude.ai skill copies, or the local setup. The setup does not register the marketplace by itself, so run `install` once per machine.
 
 ## Report
 
