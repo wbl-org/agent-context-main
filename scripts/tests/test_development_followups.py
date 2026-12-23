@@ -196,6 +196,13 @@ class FollowUpReportTests(unittest.TestCase):
         self.assertEqual((other["followUps"], other["summary"]["records"], other["summary"]["unreadable"]), ([], 1, 1))
         self.assertEqual([entry["ref"] for entry in other["unmatchedCloses"]], ["20260901T100000Z-gone#x"])
 
+    def test_a_listed_follow_up_wins_over_the_same_ref_of_another_repository(self):
+        self.write("another__repo/pr-1", OPENER, followUps=[{"id": "a", "summary": "Theirs"}])
+        self.write("owner__repo/pr-1", OPENER, followUps=[{"id": "a", "summary": "Ours"}])
+        report = self.report("owner/repo")
+        self.assertEqual([(entry["summary"], entry["repository"]) for entry in report["followUps"]], [("Ours", "owner/repo")])
+        self.assertEqual(report["warnings"], [])
+
     def test_command_line_prints_json_and_text(self):
         self.write("owner__repo/pr-1", OPENER, followUps=[{"id": "a", "summary": "Apply A"}], remainingItems=["Legacy"])
         output = io.StringIO()

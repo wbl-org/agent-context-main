@@ -36,8 +36,8 @@ target or the repository of either run, so `--repository` still reads every
 record to match closes; runs are ordered by the time their run ID starts with, then
 by the ID. Any other closing entry is reported as unmatched.
 
-Exit status: 0 when the report is complete, 1 when a run record is unreadable or
-the log root holds no run record (the report is still printed, marked
+Exit status: 0 when the report is complete, 1 when a run record of the listed
+repositories is unreadable or none is found (the report is still printed, marked
 incomplete), 2 when the log root cannot be read.
 """
 
@@ -182,7 +182,7 @@ def collect(source: Path | dict[str, bytes], repositories: list[str] | None = No
                 notes.append(f"{item['path']}: a follow-up has no id")
                 continue
             ref = f"{item['runId']}#{identifier}"
-            if ref in follow_ups:
+            if ref in follow_ups and (follow_ups[ref]["selected"] or not item["selected"]):
                 notes.append(f"{item['path']}: follow-up {ref} is opened twice; the first is kept")
                 continue
             follow_ups[ref] = {
