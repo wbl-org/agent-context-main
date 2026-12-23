@@ -293,6 +293,8 @@ class InspectPrChecksTests(unittest.TestCase):
             (GhResult(1, "", "HTTP 404: Not Found"), "HTTP 404: Not Found"),
             (GhResult(0, "not json", ""), "Unable to parse annotations JSON."),
             (GhResult(0, "{}", ""), "Unexpected annotations payload."),
+            (GhResult(0, '[{"path": "a.py"}]\n{"message": "rate limited"}\n', ""), "Unexpected annotations payload."),
+            (GhResult(0, '[{"path": "a.py"}]\n[{"path": "b.py"}] trailing', ""), "Unable to parse annotations JSON."),
         )
         for response, expected in cases:
             with self.subTest(expected=expected):

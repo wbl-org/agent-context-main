@@ -6,8 +6,8 @@ started by hand, the `check-agent-context.yml` workflow, which runs every
 check but the tests on every push to `main` and on a pull request when it
 opens, reopens, leaves draft or gets the `run-ci` label, the `test-agent-context.yml`
 workflow, which runs the unit, mod, and JavaScript tests that cover them, and
-the `check-setup-platforms.yml` workflow, which stays disabled to spare the
-Actions quota (its PowerShell tests run locally on Windows instead):
+the `check-setup-platforms.yml` workflow, which only runs when dispatched by
+hand:
 
 - `unit-tests`: `scripts/tests`, every skill `scripts/` directory that holds
   `test_*.py`, and every `.agents/repository/**` directory that holds the
@@ -219,7 +219,9 @@ NODE_TEST_GLOB = ".agents/skills/*/scripts/*.test.mjs"
 # not a test module runs every unit. The modules of REPOSITORY_SWEEPING_TESTS
 # read every tracked Markdown or evaluation file, or every registry, without
 # naming it, so any changed file other than Python selects them; those of
-# PYTHON_SWEEPING_TESTS read every script, so any changed Python file does.
+# PYTHON_SWEEPING_TESTS read every script, so any changed Python file does;
+# those of SKILL_SWEEPING_TESTS read every skill's files, so any changed path
+# under SKILL_PREFIX does.
 TEST_HELPER_PREFIX = "scripts/tests/"
 # Inputs every test depends on without naming them, so a change to one runs every unit.
 FULL_TEST_INPUTS = frozenset(
@@ -227,6 +229,7 @@ FULL_TEST_INPUTS = frozenset(
 )
 REPOSITORY_SWEEPING_TESTS = ("test_instruction_scope.py", "test_test_specialty_architecture.py", "test_check_governance_registry.py")
 PYTHON_SWEEPING_TESTS = ("test_git_log_signature.py",)
+SKILL_SWEEPING_TESTS = ("test_skill_code_execution_guard.py",)
 PYTHON_FILE_MENTION = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_-]*\.py\b")
 # Calls whose string arguments name path segments, as `Path("docs")` or `root.glob("docs/*.md")`.
 PATH_CALLS = frozenset({
@@ -533,6 +536,7 @@ def scoped_test_units(root: Path, units: list[tuple[Path, str]], paths: list[str
       path under `.agents/repository/`, since those tests read other scopes;
     - a file it reaches quotes the name of the skill that holds the path;
     - for a Python file, it is one of `PYTHON_SWEEPING_TESTS`;
+    - for any path under `.agents/skills/`, it is one of `SKILL_SWEEPING_TESTS`;
     - for any other file than Python, a string literal of a file it reaches,
       outside docstrings, names the path's file name, or the file builds a
       path with its parent directory's name as a segment, through `/` or
@@ -625,6 +629,8 @@ def scoped_test_units(root: Path, units: list[tuple[Path, str]], paths: list[str
                 if (stem and pattern.startswith(f"test_{stem}")) or (path.startswith("setup/") and pattern.startswith("test_setup_")):
                     break
                 if pattern in (PYTHON_SWEEPING_TESTS if path.endswith(".py") else REPOSITORY_SWEEPING_TESTS):
+                    break
+                if path.startswith(SKILL_PREFIX) and pattern in SKILL_SWEEPING_TESTS:
                     break
             elif relative.startswith(SKILL_PREFIX) and path.startswith(relative.rsplit("/", 1)[0] + "/"):
                 break
