@@ -128,7 +128,6 @@ FULL_REVIEW_PATHS = frozenset(
         "code-quality/authoring-rules.md",
         "code-quality/frontend-authoring-rules.md",
         "templates/development/implementation-plan.md",
-        "templates/development/compact-receipt.md",
         "README.md",
         "docs/review-workflows.md",
         "docs/author-pre-review-gate.md",
@@ -898,28 +897,11 @@ def linux_tested_path(path: str) -> bool:
     return lowered.endswith(LINUX_TESTED_SUFFIXES) or lowered in LINUX_TESTED_PATHS or lowered.startswith(LINUX_TESTED_PREFIXES)
 
 
-def merge_written_paths(commit: str) -> list[str] | None:
-    """Paths a two-parent merge itself writes (conflict resolutions and other changes), None when Git cannot tell.
-
-    `--remerge-diff` compares the merge with a fresh automatic merge of its
-    parents, so what a parent already holds is not listed.
-    """
-    shown = git("show", "--no-show-signature", "-z", "--format=", "--name-only", "--no-renames", "--remerge-diff", commit, check=False)
-    return _nul_paths(shown.stdout) if shown.returncode == 0 else None
-
-
 def adds_code(commit: str) -> bool:
-    """Whether `commit` writes Linux-tested code.
-
-    A conflict-free merge writes none of its own, and any other two-parent
-    merge is judged by what it writes itself; a merge Git cannot remerge, an
-    octopus merge included, and any other commit by its first-parent diff.
-    """
-    parents = commit_parents(commit)
-    if clean_merge(commit, parents):
+    """Whether `commit` writes Linux-tested code: a conflict-free merge writes none of its own."""
+    if clean_merge(commit, commit_parents(commit)):
         return False
-    written = merge_written_paths(commit) if len(parents) == 2 else None
-    return any(linux_tested_path(path) for path in (changed_paths(commit) if written is None else written))
+    return any(linux_tested_path(path) for path in changed_paths(commit))
 
 
 def check_main_linux_tests(url: str, lines: list[str]) -> None:
@@ -928,8 +910,7 @@ def check_main_linux_tests(url: str, lines: list[str]) -> None:
     Local sessions do not run the unit tests (local-agent-baseline.md), and a
     test can fail on the Linux runner only. A main update that adds a commit
     changing code (`linux_tested_path`; a conflict-free merge adds nothing of
-    its own, any other two-parent merge is judged by what `--remerge-diff`
-    shows it writing) needs a
+    its own, any other merge is judged by its first-parent diff) needs a
     successful dispatched run of `test-agent-context.yml` on the pushed head,
     or, when that head is a conflict-free merge of a commit with one already on
     main, on its first parent. The run tests every test (no `base`) or starts

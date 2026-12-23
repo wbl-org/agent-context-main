@@ -31,7 +31,6 @@ class MainLinuxTestsGateTests(unittest.TestCase):
         self.paths = {HEAD: ["scripts/tool.py"], WORK: ["scripts/tool.py"]}
         self.parents = {HEAD: [OLD]}
         self.clean: set[str] = set()
-        self.written: dict[str, list[str]] = {}
         self.ancestors = {(BASE, FORK), (OLD, OLD), (FORK, FORK), (OLD, HEAD)}
         self.runs: dict[str, list[dict]] = {}
         git = mock.patch.object(review_approval, "git", side_effect=self.git_result)
@@ -56,9 +55,6 @@ class MainLinuxTestsGateTests(unittest.TestCase):
         if args[:3] == ("merge-tree", "--write-tree", "--no-messages"):
             merges = [commit for commit in self.clean if self.parents.get(commit) == list(args[3:])]
             return subprocess.CompletedProcess(args, 0 if merges else 1, f"tree-{merges[0] if merges else 'conflict'}\n", "")
-        if args[0] == "show" and "--remerge-diff" in args:
-            written = self.written.get(args[-1])
-            return subprocess.CompletedProcess(args, 128 if written is None else 0, "".join(f"{path}\0" for path in written or []), "")
         if args[0] == "rev-parse" and args[1].endswith("^{tree}"):
             return subprocess.CompletedProcess(args, 0, f"tree-{args[1].removesuffix('^{tree}')}\n", "")
         raise AssertionError(f"unexpected git call {args}")
@@ -132,33 +128,6 @@ class MainLinuxTestsGateTests(unittest.TestCase):
         self.check()
         self.read_runs.assert_called_once()
 
-    def test_a_docs_only_conflict_resolution_over_a_moved_main_needs_no_run(self):
-        self.parents[HEAD] = [WORK, OLD]
-        self.paths[HEAD] = ["docs/guide.md", "scripts/tool.py"]
-        self.written[HEAD] = ["docs/guide.md"]
-        self.added = [HEAD]
-        self.check()
-        self.read_runs.assert_not_called()
-
-    def test_code_a_conflict_resolution_writes_needs_a_run(self):
-        self.parents[HEAD] = [WORK, OLD]
-        self.paths[HEAD] = ["docs/guide.md"]
-        self.written[HEAD] = ["docs/guide.md", "scripts/tool.py"]
-        self.added = [HEAD]
-        with self.assertRaises(review_approval.GateError):
-            self.check()
-
-    def test_a_merge_git_cannot_remerge_is_judged_by_its_first_parent_diff(self):
-        self.parents[HEAD] = [WORK, OLD]
-        self.paths[HEAD] = ["scripts/tool.py"]
-        self.added = [HEAD]
-        with self.assertRaises(review_approval.GateError):
-            self.check()
-        self.parents[HEAD] = [WORK, OLD, OTHER]
-        self.written[HEAD] = ["docs/guide.md"]
-        with self.assertRaises(review_approval.GateError):
-            self.check()
-
     def test_pushes_without_code_or_outside_main_or_agent_context_are_not_checked(self):
         self.paths[HEAD] = ["docs/guide.md", "logs/run.json"]
         self.check()
@@ -208,7 +177,7 @@ class LinuxTestRunsTests(unittest.TestCase):
             review_approval.linux_test_runs(HEAD)
 
 
-class RepositoryCase(unittest.TestCase):
+class CleanMergeTests(unittest.TestCase):
     def run_git(self, *args: str) -> str:
         return subprocess.run(["git", *args], cwd=self.root, check=True, capture_output=True, text=True).stdout.strip()
 
@@ -217,8 +186,6 @@ class RepositoryCase(unittest.TestCase):
         self.run_git("add", name)
         self.run_git("commit", "-q", "-m", name)
 
-
-class CleanMergeTests(RepositoryCase):
     def test_only_git_s_own_merge_of_the_parents_is_conflict_free(self):
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
@@ -241,36 +208,6 @@ class CleanMergeTests(RepositoryCase):
             self.assertTrue(review_approval.clean_merge(clean, review_approval.commit_parents(clean)))
             self.assertFalse(review_approval.clean_merge(written, review_approval.commit_parents(written)))
             self.assertFalse(review_approval.clean_merge(written, review_approval.commit_parents(written)[:1]))
-
-
-class ConflictResolutionTests(RepositoryCase):
-    def test_a_docs_conflict_over_a_moved_main_is_not_code_and_a_code_change_in_it_is(self):
-        directory = tempfile.TemporaryDirectory()
-        self.addCleanup(directory.cleanup)
-        self.root = directory.name
-        self.run_git("init", "-q", "-b", "main")
-        for key, value in (("user.name", "WBLD4A"), ("user.email", "test@example.invalid"), ("core.autocrlf", "false"), ("commit.gpgsign", "false")):
-            self.run_git("config", key, value)
-        self.commit("doc.md", "one\n")
-        self.commit("tool.py", "print(1)\n")
-        self.run_git("checkout", "-q", "-b", "work")
-        self.commit("doc.md", "work\n")
-        self.run_git("checkout", "-q", "main")
-        self.commit("doc.md", "main\n")
-        self.commit("tool.py", "print(2)\n")
-        self.run_git("checkout", "-q", "work")
-        subprocess.run(["git", "merge", "-q", "--no-commit", "main"], cwd=self.root, capture_output=True, text=True)
-        self.commit("doc.md", "resolved\n")
-        resolved = self.run_git("rev-parse", "HEAD")
-        with contextlib.chdir(self.root):
-            self.assertEqual(["doc.md"], review_approval.merge_written_paths(resolved))
-            self.assertFalse(review_approval.adds_code(resolved))
-        Path(self.root, "tool.py").write_text("print(3)\n", encoding="utf-8")
-        self.run_git("commit", "-q", "-a", "--amend", "--no-edit")
-        written = self.run_git("rev-parse", "HEAD")
-        with contextlib.chdir(self.root):
-            self.assertEqual(["doc.md", "tool.py"], sorted(review_approval.merge_written_paths(written)))
-            self.assertTrue(review_approval.adds_code(written))
 
 
 class WorkflowTitleTests(unittest.TestCase):
