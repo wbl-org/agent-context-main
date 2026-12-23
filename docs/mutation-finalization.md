@@ -30,7 +30,7 @@ See [canonical run and generated state](#canonical-run-and-generated-state).
 
 Every mutation-lifecycle workflow must enter `agent-context-maintainer` exactly once at stage 8 before reporting the lifecycle outcome. Pass the ordered mutation evidence for stages 1 through 7, every persisted path and commit when any, the resulting heads, validation evidence, unresolved limitations, and matching runtime/context/plan evidence. Pure read-only workflows do not invoke the maintainer merely to create a verify-only receipt.
 
-A user limit that forbids publishing anything external for a target does not skip the lifecycle: keep that target's plan and run record local and unpublished, check the record with `python scripts/dev_run.py validate <run-record>`, and report its publication as not done, with the limit as the cause.
+A user limit that forbids publishing anything external for a target does not skip the lifecycle: keep that target's plan, run record and other evidence local and unpublished, check the record with `python scripts/dev_run.py validate <run-record>`, and report its publication as not done, with the limit as the cause.
 
 ### Owner closeout before the final report
 
