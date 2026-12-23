@@ -182,6 +182,20 @@ class FollowUpReportTests(unittest.TestCase):
         self.assertEqual([entry["id"] for entry in development_followups.select(report, "closed", False)["followUps"]], ["a"])
         self.assertEqual(len(development_followups.select(report, "all", False)["followUps"]), 2)
 
+    def test_a_run_of_another_repository_closes_a_listed_follow_up(self):
+        self.write("owner__repo/pr-1", OPENER, followUps=[{"id": "a", "summary": "A"}])
+        self.write("other__repo/pr-2", CLOSER, closesFollowUps=[{"ref": f"{OPENER}#a", "resolution": "done"}, {"ref": "20260901T100000Z-gone#x"}])
+        (self.development / "other__repo" / "pr-3" / "runs").mkdir(parents=True)
+        (self.development / "other__repo" / "pr-3" / "runs" / f"{LATER}.json").write_text("{", encoding="utf-8")
+        report = self.report("owner/repo")
+        self.assertEqual([(entry["id"], entry["status"], entry["closedBy"]) for entry in report["followUps"]], [("a", "closed", CLOSER)])
+        self.assertNotIn("selected", report["followUps"][0])
+        self.assertEqual((report["summary"]["records"], report["unmatchedCloses"], report["warnings"]), (1, [], []))
+        self.assertTrue(report["summary"]["complete"])
+        other = self.report("other/repo")
+        self.assertEqual((other["followUps"], other["summary"]["records"], other["summary"]["unreadable"]), ([], 1, 1))
+        self.assertEqual([entry["ref"] for entry in other["unmatchedCloses"]], ["20260901T100000Z-gone#x"])
+
     def test_command_line_prints_json_and_text(self):
         self.write("owner__repo/pr-1", OPENER, followUps=[{"id": "a", "summary": "Apply A"}], remainingItems=["Legacy"])
         output = io.StringIO()

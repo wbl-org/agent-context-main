@@ -32,7 +32,8 @@ Usage:
       [--branch <name> | --target <dir>] [--grep <text>] [--older-than <days>] [--brief | --count]
 
 A closing entry applies to a follow-up that an earlier run opened, whatever the
-target of either run; runs are ordered by the time their run ID starts with, then
+target or the repository of either run, so `--repository` still reads every
+record to match closes; runs are ordered by the time their run ID starts with, then
 by the ID. Any other closing entry is reported as unmatched.
 
 Exit status: 0 when the report is complete, 1 when a run record is unreadable or
@@ -111,19 +112,24 @@ def _record_files(source: Path | dict[str, bytes]) -> Iterator[tuple[PurePosixPa
 
 
 def load_records(source: Path | dict[str, bytes], repositories: list[str]) -> tuple[list[dict], list[str]]:
-    """Every readable run record of `source` (`logs/Development`, or its records by path), oldest first, with its target."""
+    """Every readable run record of `source` (`logs/Development`, or its records by path), oldest first, with its target.
+
+    Each record says whether it belongs to `repositories` (`selected`; every record without them). The records of
+    other repositories are read too, since their runs may close a listed follow-up; only the selected ones warn.
+    """
     wanted = _wanted_directories(repositories)
     records, warnings = [], []
     for relative, read in _record_files(source):
-        if wanted and relative.parts[0].casefold() not in wanted:
-            continue
+        selected = not wanted or relative.parts[0].casefold() in wanted
         try:
             record = json.loads(read().decode("utf-8"))
         except (OSError, UnicodeDecodeError, json.JSONDecodeError) as error:
-            warnings.append(f"{relative.as_posix()}: unreadable record: {error}")
+            if selected:
+                warnings.append(f"{relative.as_posix()}: unreadable record: {error}")
             continue
         if not isinstance(record, dict):
-            warnings.append(f"{relative.as_posix()}: the record is not a JSON object")
+            if selected:
+                warnings.append(f"{relative.as_posix()}: the record is not a JSON object")
             continue
         run_id = record.get("runId") if isinstance(record.get("runId"), str) else relative.stem
         records.append(
@@ -134,6 +140,7 @@ def load_records(source: Path | dict[str, bytes], repositories: list[str]) -> tu
                 "path": relative.as_posix(),
                 "at": _instant(record, run_id),
                 "record": record,
+                "selected": selected,
             }
         )
     records.sort(key=lambda item: (item["at"], item["runId"]))
@@ -157,21 +164,26 @@ def _entries(item: dict, field: str, warnings: list[str]) -> list[dict]:
 
 
 def collect(source: Path | dict[str, bytes], repositories: list[str] | None = None) -> dict:
-    """Build the follow-up report of every run record of `source` (see `load_records`)."""
-    records, warnings = load_records(source, repositories or [])
+    """Build the follow-up report of the run records of `repositories` in `source` (see `load_records`).
+
+    A run of any repository can close a listed follow-up, so closes are matched over every record.
+    """
+    every, warnings = load_records(source, repositories or [])
     unreadable = len(warnings)
-    order = sorted(records, key=lambda item: (run_id_time(item["runId"]) or EPOCH, item["runId"]))
+    records = [item for item in every if item["selected"]]
+    order = sorted(every, key=lambda item: (run_id_time(item["runId"]) or EPOCH, item["runId"]))
     position = {item["runId"]: index for index, item in enumerate(order)}
     follow_ups: dict[str, dict] = {}
-    for item in records:
-        for entry in _entries(item, "followUps", warnings):
+    for item in every:
+        notes = warnings if item["selected"] else []
+        for entry in _entries(item, "followUps", notes):
             identifier, summary = _text(entry.get("id")), _text(entry.get("summary"))
             if identifier is None:
-                warnings.append(f"{item['path']}: a follow-up has no id")
+                notes.append(f"{item['path']}: a follow-up has no id")
                 continue
             ref = f"{item['runId']}#{identifier}"
             if ref in follow_ups:
-                warnings.append(f"{item['path']}: follow-up {ref} is opened twice; the first is kept")
+                notes.append(f"{item['path']}: follow-up {ref} is opened twice; the first is kept")
                 continue
             follow_ups[ref] = {
                 "ref": ref,
@@ -185,19 +197,20 @@ def collect(source: Path | dict[str, bytes], repositories: list[str] | None = No
                 "closedBy": None,
                 "closedAt": None,
                 "resolution": None,
+                "selected": item["selected"],
             }
     unmatched = []
     for item in order:
-        for entry in _entries(item, "closesFollowUps", warnings):
+        notes = warnings if item["selected"] else []
+        for entry in _entries(item, "closesFollowUps", notes):
             ref = _text(entry.get("ref"))
             if parse_follow_up_ref(ref) is None:
-                warnings.append(f"{item['path']}: a closing entry has no valid ref")
+                notes.append(f"{item['path']}: a closing entry has no valid ref")
                 continue
             follow_up = follow_ups.get(ref)
-            if follow_up is None:
-                unmatched.append({"ref": ref, "closedBy": item["runId"], "target": item["target"]})
-            elif position[follow_up["openedBy"]] >= position[item["runId"]]:
-                unmatched.append({"ref": ref, "closedBy": item["runId"], "target": item["target"]})
+            if follow_up is None or position[follow_up["openedBy"]] >= position[item["runId"]]:
+                if item["selected"]:
+                    unmatched.append({"ref": ref, "closedBy": item["runId"], "target": item["target"]})
             elif follow_up["status"] == "open":
                 follow_up.update(
                     status="closed",
@@ -215,7 +228,7 @@ def collect(source: Path | dict[str, bytes], repositories: list[str] | None = No
         items = [text for text in map(_text, remaining) if text] if isinstance(remaining, list) else []
         if "followUps" not in record and items:
             legacy.append({"target": target, "runId": item["runId"], "items": items})
-    listed = list(follow_ups.values())
+    listed = [{key: value for key, value in entry.items() if key != "selected"} for entry in follow_ups.values() if entry["selected"]]
     return {
         "summary": {
             "records": len(records),
