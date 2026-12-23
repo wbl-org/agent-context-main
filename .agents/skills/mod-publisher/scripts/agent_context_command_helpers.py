@@ -25,6 +25,7 @@ import sys
 import tempfile
 import threading
 import time
+from collections.abc import Mapping
 from contextlib import contextmanager, nullcontext
 from datetime import datetime, timezone
 from pathlib import Path
@@ -959,7 +960,7 @@ def run_git(
     return completed
 
 
-def network_git_environment(root: Path) -> dict[str, str]:
+def network_git_environment(root: Path, base: Mapping[str, str] | None = None) -> dict[str, str]:
     """The environment of a Git command that reaches a remote: it fails rather than waits for an answer.
 
     `GIT_TERMINAL_PROMPT=0` stops only the terminal prompt and `GCM_INTERACTIVE=never` the credential
@@ -968,10 +969,11 @@ def network_git_environment(root: Path) -> dict[str, str]:
     credential helper. `SSH_ASKPASS_REQUIRE=never` keeps ssh from running one. When no SSH program is
     configured (`GIT_SSH_COMMAND`, `GIT_SSH` or `core.sshCommand`), ssh runs in batch mode, so a passphrase
     or host-key question fails too; a configured one is kept as it is, as setup does, and only the timeout
-    bounds a question it asks.
+    bounds a question it asks. `base` replaces `os.environ` as the starting environment, so a caller's own
+    variables, such as one that supplies a token, are kept.
     """
     environment = {
-        **os.environ,
+        **(os.environ if base is None else base),
         "GIT_TERMINAL_PROMPT": "0",
         "GCM_INTERACTIVE": "never",
         "GIT_ASKPASS": "",
