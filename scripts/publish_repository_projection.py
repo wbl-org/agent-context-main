@@ -664,7 +664,7 @@ _URL_SCHEME_PATTERN = re.compile(r"^[A-Za-z][A-Za-z0-9+.-]*:")
 
 
 def _withheld_link_target(source_path: str, target: str, published: "Callable[[str], bool]") -> bool:
-    """Return whether a relative link of `source_path` names a path the projection withholds.
+    """Return whether a relative link of `source_path` names a path the projection does not publish.
 
     Absolute URLs, anchors and links that leave the repository are kept. A target
     is published when it is a published file or a directory holding one.
