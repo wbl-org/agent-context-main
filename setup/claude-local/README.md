@@ -118,7 +118,7 @@ Run the sync manually at any time:
 
 The bootstrap fragment makes Claude repair installed skills that are not current instead of only reporting them: when the report is `blocked`, or the session pushed a change to skills, a manifest, the routing registry, or a Claude fragment, Claude runs the setup and validator below before relying on an affected skill, and tells the user the cause when setup still fails. Outdated claude.ai copies stay reported to the user.
 
-A rerun of the Claude or Codex setup is never a user action: the `Stop` hook (`finisher_check.py`) launches those setups itself, detached, when the turn may end, each followed by its validator, for a recorded client whose installed inputs changed since its last setup or the hook's last launch for it (a failed setup waits for the next such change), logging to `agent-context-finisher\setups.log` in the system temp folder, so a final report lists such a rerun under `Non applicable`.
+A rerun of the Claude or Codex setup is never a user action: the `Stop` hook (`finisher_check.py`) launches those setups itself, detached, when the turn may end, each followed by its validator, for a recorded client whose installed inputs changed since its last setup or the hook's last launch for it (a failed setup waits for the next such change; when the machine cannot start Git or the setup, the hook launches nothing, says so in a message and tries again at the next end of turn), logging to `agent-context-finisher\setups.log` in the system temp folder, so a final report lists such a rerun under `Non applicable`.
 
 ```powershell
 .\setup\claude-local\setup-claude-agent-context.ps1 -AllowUnrelatedLocalChanges -NoPause
