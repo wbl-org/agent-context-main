@@ -192,6 +192,32 @@ foreach ($userInfoUrl in @('https://deploy@github.com/wbl-org/other.git', 'https
     Assert-True ((& $SetupModule $remoteIdentity $userInfoUrl) -eq 'github.com/wbl-org/other') "user information in '$userInfoUrl' should not change the identity"
 }
 
+$identityRoot = Join-Path ([System.IO.Path]::GetTempPath()) ('agent-context-identity-test-' + [Guid]::NewGuid().ToString('N'))
+try {
+    $identityCheckout = Join-Path $identityRoot 'checkout'
+    New-Item -ItemType Directory -Path $identityCheckout -Force | Out-Null
+    & git -C $identityCheckout init -q -b main
+    & git -C $identityCheckout -c user.name=fixture -c user.email=fixture@example.invalid -c commit.gpgsign=false commit -q --allow-empty -m fixture
+    & git -C $identityCheckout remote add origin 'https://deploy:%PASSWORD%@github.com/example-org/other.git'
+    $initialize = { param($Path, $Url) Initialize-Repository -Path $Path -Url $Url -Branch 'main' -GitUserName 'fixture' -SkipUpdate }
+    $originError = $null
+    try { & $SetupModule $initialize $identityCheckout 'https://github.com/wbl-org/agent-context.git' } catch { $originError = $_.Exception.Message }
+    Assert-True ($originError -like '*origin does not match the expected repository*' -and $originError -notlike '*%PASSWORD%*') 'a checkout of another repository must be refused without repeating its credentials'
+    $sameRepository = & $SetupModule $initialize $identityCheckout 'https://github.com/example-org/other.git'
+    Assert-True ($sameRepository.Identity -eq 'github.com/example-org/other') 'a checkout of the expected repository must pass the origin check'
+
+    $identityState = Join-Path $identityRoot 'state.json'
+    Write-Utf8NoBom -Path $identityState -Content '{"schemaVersion":1,"repositoryIdentity":"github.com/example-org/other"}'
+    $readState = { param($Path, $Identity) Read-SetupState -StatePath $Path -ExpectedRepositoryIdentity $Identity }
+    Assert-True ((& $SetupModule $readState $identityState 'GitHub.com/Example-Org/Other').repositoryIdentity -eq 'github.com/example-org/other') 'a state of the expected repository must be read'
+    $stateError = $null
+    try { & $SetupModule $readState $identityState 'github.com/wbl-org/agent-context' } catch { $stateError = $_.Exception.Message }
+    Assert-True ($stateError -like '*unexpected repository identity*') 'a state of another repository must be refused'
+}
+finally {
+    Remove-Item -LiteralPath $identityRoot -Recurse -Force -ErrorAction SilentlyContinue
+}
+
 $teamRoot = Join-Path ([System.IO.Path]::GetTempPath()) ('agent-context-team-test-' + [Guid]::NewGuid().ToString('N'))
 try {
     $teamMsys = Join-Path $teamRoot 'msys64'
@@ -1531,6 +1557,16 @@ skills:
     Invoke-TestGit @('-C', $syncCheckout, 'checkout', '--', '.agents/skills/alpha/SKILL.md') | Out-Null
     $syncUnblocked = Invoke-AgentContextSkillSync @syncHomes -SkipClaudeAiReport -SkipSkillsUpload -LockTimeoutSeconds 30
     Assert-True ([bool]$syncUnblocked.fetched) 'a blocked run should not consume the fetch interval'
+    $syncStatePath = Join-Path $syncAgents 'agent-context.setup-state.json'
+    $syncStateText = Get-Content -LiteralPath $syncStatePath -Raw
+    $foreignState = $syncStateText | ConvertFrom-Json
+    $foreignState.repositoryIdentity = 'github.com/example-org/other'
+    Write-Utf8NoBom -Path $syncStatePath -Content ($foreignState | ConvertTo-Json -Depth 12)
+    $syncForeign = Invoke-AgentContextSkillSync @syncHomes -SkipClaudeAiReport -SkipSkillsUpload -FetchIntervalMinutes 0 -LockTimeoutSeconds 30
+    Assert-True ($syncForeign.status -eq 'blocked' -and (@($syncForeign.errors) -join ' ') -like '*unexpected repository identity*') 'a setup state of another repository should block the sync'
+    Write-Utf8NoBom -Path $syncStatePath -Content $syncStateText
+    $syncOwnState = Invoke-AgentContextSkillSync @syncHomes -SkipClaudeAiReport -SkipSkillsUpload -FetchIntervalMinutes 0 -LockTimeoutSeconds 30
+    Assert-True ($syncOwnState.status -ne 'blocked') 'the restored setup state should let the sync run'
 
     $alphaScripts = Join-Path $syncCheckout '.agents\skills\alpha\scripts'
     Write-Utf8NoBom -Path (Join-Path $alphaScripts '__pycache__\tool.cpython-312.pyc') -Content "bytecode`n"
@@ -1683,6 +1719,11 @@ function Invoke-AgentContextSkillSync {
     foreach ($notice in @('import them in ChatGPT', 'first error', 'second error', 'Codex config warning', 'another warning', 'disk full', 'retry session sync', 'Claude desktop scheduled-tasks tools must retry to recover scheduledTasks', 'register/update/pause and confirm', 'sessions without these tools leave it pending')) {
         Assert-True ($fixtureContext.Contains($notice)) "failed persistence must retain $notice"
     }
+    $fixtureResult.claudeAi = @{ drift = @() }
+    Assert-True ((& $invokeFixtureHook).hookSpecificOutput.additionalContext -notlike '*claude.ai:*') 'claude.ai without outdated copies must add no line'
+    $fixtureResult.claudeAi = @{ drift = @('alpha', 'beta') }
+    Assert-True ((& $invokeFixtureHook).hookSpecificOutput.additionalContext -like '*claude.ai: 2 outdated*') 'outdated claude.ai copies must be reported'
+    $fixtureResult.Remove('claudeAi')
 
     # Exercise the actual persistence producer, not only the hook fixture.
     $journalPath = Join-Path $hookFixtureAgents 'journal.json'

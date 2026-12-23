@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import os
 import re
+import shutil
 
 from . import claude_agents, repository_skills, scheduled_tasks
 from .adapters import (
@@ -26,7 +27,7 @@ from .adapters import (
 from .claude_hook import check_hook
 from .manifest import claude_native_entries, parse_manifest, sha256_file, tree_digest
 from .native_config import STATE_KEYS, native_config_action, native_config_definition
-from .paths import SetupError, default_paths, normalize, same_name, same_path
+from .paths import IS_WINDOWS, SetupError, default_paths, normalize, read_json_file, same_name, same_path
 from .repository import (
     CONFIG_FRAGMENTS,
     INSTRUCTION_FRAGMENTS,
@@ -86,6 +87,42 @@ def main_signing_warning(repository_path: str) -> str | None:
         + ". Create the signing trust anchor as 'Signing main pushes' in setup/README.md describes; "
         "until then push the task branch and report a blocker."
     )
+
+
+def claude_agent_team_warnings(
+    fragment_path: str,
+    msys2_root: str | None = None,
+    claude_cli: str | None = None,
+    windows_host: bool = IS_WINDOWS,
+) -> list[str]:
+    """What the PowerShell setup's Get-ClaudeAgentTeamWarnings warns: agent teams enabled on Windows without tmux or the CLI.
+
+    Teammates open in split panes only when the Claude Code CLI runs inside MSYS2 tmux; a missing
+    piece is only a warning, since teammates still run in-process.
+    """
+    if not windows_host or not os.path.isfile(fragment_path):
+        return []
+    fragment = read_json_file(fragment_path)
+    environment = fragment.get("env") if isinstance(fragment, dict) else None
+    if not isinstance(environment, dict) or str(environment.get("CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS", "")) != "1":
+        return []
+    root = msys2_root or os.environ.get("MSYS2_ROOT") or "C:\\msys64"
+    if claude_cli is None:
+        claude_cli = shutil.which("claude") or os.path.join(os.path.expanduser("~"), ".local", "bin", "claude.exe")
+    installer = "setup\\claude-local\\install-agent-teams-prereqs.ps1"
+    warnings = []
+    if not os.path.isfile(os.path.join(root, "usr", "bin", "tmux.exe")):
+        warnings.append(
+            f"Claude agent teams are enabled, but MSYS2 tmux is missing under '{root}', so teammates run in-process "
+            f"instead of in split panes; run {installer}."
+        )
+    if not claude_cli.strip() or not os.path.isfile(claude_cli):
+        warnings.append(
+            "Claude agent teams are enabled, but the Claude Code CLI is not installed, so no terminal session can open "
+            f"teammate panes; run {installer} (it prints the SHA-256 of the official installer, which you pass back as "
+            "-ClaudeInstallerSha256 after reading the script)."
+        )
+    return warnings
 
 
 def _enabled(state: object, key: str) -> bool:
@@ -171,8 +208,10 @@ def validate_setup(
     shared_root = os.path.join(agents_path, "skills")
     installed_count = 0
     if entries:
+        shared_skills = state.get("sharedSkills") if isinstance(state, dict) else None
+        junction_mode = isinstance(shared_skills, dict) and shared_skills.get("mode") == "Junction"
         for entry in shared_entries:
-            entry_error = surface_entry_error(entry, shared_root, identity or "")
+            entry_error = surface_entry_error(entry, shared_root, identity or "", junction_mode)
             if entry_error is None:
                 installed_count += 1
             else:
@@ -245,8 +284,9 @@ def validate_setup(
                         "installedSkillCount": surface_count,
                     }
                 )
+            native_junction_mode = isinstance(claude_native, dict) and claude_native.get("mode") == "Junction"
             for entry in native_entries:
-                entry_error = surface_entry_error(entry, claude_native_root, identity or "")
+                entry_error = surface_entry_error(entry, claude_native_root, identity or "", native_junction_mode)
                 if entry_error is None:
                     claude_native_count += 1
                 else:
@@ -356,6 +396,9 @@ def validate_setup(
                         "Claude settings sync is off, so the repository's Claude settings fragment "
                         "(setup/claude-local/settings.fragment.json) is not applied; rerun setup with -ClaudeSettingsSync Enable."
                     )
+            if client == "Claude" and native_enabled["Claude"]:
+                settings = native_config_definition("Claude", repository_path, agents_path, os.path.join(claude_home, "settings.json"))
+                warnings += claude_agent_team_warnings(settings.fragment_path)
         except (SetupError, OSError) as exc:
             errors.append(str(exc))
 

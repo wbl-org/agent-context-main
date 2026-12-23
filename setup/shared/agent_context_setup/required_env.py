@@ -23,7 +23,7 @@ def registry_names(repository_path: str) -> list[str]:
     path = os.path.join(repository_path, REGISTRY)
     if not os.path.isfile(path):
         return []
-    with open(path, encoding="utf-8") as handle:
+    with open(path, encoding="utf-8-sig") as handle:
         body = json.load(handle)
     variables = body.get("variables") if isinstance(body, dict) else None
     if not isinstance(variables, list):

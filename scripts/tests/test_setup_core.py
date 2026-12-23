@@ -21,9 +21,11 @@ if str(SETUP_SHARED) not in sys.path:
 
 from agent_context_setup import manifest
 from agent_context_setup.install import InstallOptions, run_install
-from agent_context_setup.paths import MARKER_NAME, SetupError
+from agent_context_setup.manifest import SkillEntry, tree_digest
+from agent_context_setup.surfaces import surface_entry_error
+from agent_context_setup.paths import MARKER_NAME, SetupError, same_lexical_path
 from agent_context_setup.state import STATE_FILE
-from agent_context_setup.validate import validate_setup
+from agent_context_setup.validate import claude_agent_team_warnings, validate_setup
 
 
 IS_WINDOWS = os.name == "nt"
@@ -316,11 +318,48 @@ class SetupTestCase(unittest.TestCase):
 
 
 class SettingsSyncWarningTests(SetupTestCase):
-    def test_an_enabled_settings_sync_leaves_no_warning(self):
+    @mock.patch("agent_context_setup.validate.claude_agent_team_warnings", return_value=[])
+    def test_an_enabled_settings_sync_leaves_no_warning(self, _team_warnings):
         result = self.install(claude_settings_sync="enable")
 
         self.assert_passed(result)
         self.assertEqual(result["warnings"], [])
+
+    @mock.patch("agent_context_setup.validate.claude_agent_team_warnings", return_value=["fixture team warning"])
+    def test_validation_reports_the_agent_team_warnings(self, team_warnings):
+        result = self.install(claude_settings_sync="enable")
+
+        self.assert_passed(result)
+        self.assertIn("fixture team warning", result["warnings"])
+        self.assertTrue(str(team_warnings.call_args.args[0]).endswith("settings.fragment.json"))
+
+    def test_a_shared_junction_to_its_source_passes_only_in_junction_mode(self):
+        self.assert_passed(self.install())
+        state = self.state()
+        name = state["sharedSkills"]["entries"][0]["name"]
+        remove_all(self.shared(name))
+        make_dir_link(self.shared(name), self.repo / ".agents" / "skills" / name)
+        state["sharedSkills"]["mode"] = "Junction"
+        (self.agents / STATE_FILE).write_text(json.dumps(state), encoding="utf-8")
+        self.assert_passed(self.validate())
+
+        state["sharedSkills"]["mode"] = "Mirror"
+        (self.agents / STATE_FILE).write_text(json.dumps(state), encoding="utf-8")
+        self.assertTrue(any("symbolic link or junction" in error for error in self.validate()["errors"]))
+
+    def test_a_native_junction_to_its_source_passes_only_in_junction_mode(self):
+        self.assert_passed(self.install(claude_native_skills="enable"))
+        state = self.state()
+        name = next(entry["name"] for entry in state["claudeNativeSkills"]["entries"] if "skillSha256" not in entry)
+        remove_all(self.native(name))
+        make_dir_link(self.native(name), self.repo / ".agents" / "skills" / name)
+        state["claudeNativeSkills"]["mode"] = "Junction"
+        (self.agents / STATE_FILE).write_text(json.dumps(state), encoding="utf-8")
+        self.assert_passed(self.validate())
+
+        state["claudeNativeSkills"]["mode"] = "Mirror"
+        (self.agents / STATE_FILE).write_text(json.dumps(state), encoding="utf-8")
+        self.assertTrue(any("symbolic link or junction" in error for error in self.validate()["errors"]))
 
     def test_a_disabled_settings_sync_is_a_warning_only_when_claude_is_validated(self):
         self.install(claude_settings_sync="enable")
@@ -488,6 +527,54 @@ class DigestTests(unittest.TestCase):
         self.assertEqual(self.powershell_digest("-IncludeBytecodeCaches"), manifest.legacy_tree_digest(str(self.root), include_bytecode=True))
 
 
+class JunctionModeEntryTests(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        base = Path(temporary.name)
+        self.source = base / "repository" / "demo"
+        self.elsewhere = base / "elsewhere" / "demo"
+        for folder in (self.source, self.elsewhere):
+            write_files(folder, {"SKILL.md": "---\nname: demo\n---\n"})
+        self.root = base / "skills"
+        self.root.mkdir()
+        self.entry = SkillEntry("demo", "demo", str(self.source), tree_digest(str(self.source))[0])
+
+    def error(self, target: Path, junction_mode: bool, entry: SkillEntry | None = None) -> str | None:
+        make_dir_link(self.root / "demo", target)
+        return surface_entry_error(entry or self.entry, str(self.root), "identity", junction_mode)
+
+    def test_a_junction_to_the_source_is_exact_in_junction_mode(self):
+        self.assertIsNone(self.error(self.source, True))
+
+    def test_a_junction_is_still_refused_outside_junction_mode(self):
+        self.assertIn("symbolic link or junction", self.error(self.source, False))
+
+    def test_a_junction_elsewhere_is_refused_in_junction_mode(self):
+        self.assertIn("symbolic link or junction", self.error(self.elsewhere, True))
+
+    def test_a_junction_through_another_link_is_refused_in_junction_mode(self):
+        intermediate = self.root.parent / "intermediate"
+        make_dir_link(intermediate, self.source)
+        self.assertIn("symbolic link or junction", self.error(intermediate, True))
+
+    def test_a_link_differing_only_in_case_passes_only_where_the_os_ignores_case(self):
+        upper = str(self.source).upper()
+        with mock.patch("agent_context_setup.paths.IS_WINDOWS", True):
+            self.assertTrue(same_lexical_path(upper, str(self.source)))
+        with mock.patch("agent_context_setup.paths.IS_WINDOWS", False), mock.patch("sys.platform", "linux"):
+            self.assertFalse(same_lexical_path(upper, str(self.source)))
+            self.assertTrue(same_lexical_path(str(self.source), str(self.source)))
+
+    def test_a_windows_symbolic_link_is_refused_in_junction_mode(self):
+        with mock.patch("agent_context_setup.surfaces.IS_WINDOWS", True), mock.patch("os.path.islink", return_value=True):
+            self.assertIn("symbolic link or junction", self.error(self.source, True))
+
+    def test_a_junction_for_a_projected_entry_is_refused_in_junction_mode(self):
+        projected = SkillEntry("demo", "demo", str(self.source), self.entry.tree_sha256, skill_text="---\nname: demo\n---\n")
+        self.assertIn("symbolic link or junction", self.error(self.source, True, projected))
+
+
 class PythonGuardTests(unittest.TestCase):
     def test_the_setup_core_refuses_python_older_than_3_11(self):
         with mock.patch.object(sys, "version_info", (3, 10, 14, "final", 0)), self.assertRaises(SystemExit) as raised:
@@ -497,6 +584,42 @@ class PythonGuardTests(unittest.TestCase):
             raised.exception.code,
             "Agent Context setup requires Python 3.11 or later (it imports tomllib); this is Python 3.10.14.",
         )
+
+    def test_the_setup_core_loads_on_python_3_11(self):
+        with mock.patch.object(sys, "version_info", (3, 11, 0, "final", 0)):
+            namespace = runpy.run_path(str(ROOT / "setup" / "agent_context_setup.py"), run_name="guarded")
+
+        self.assertTrue(callable(namespace.get("main")))
+
+
+class AgentTeamWarningTests(unittest.TestCase):
+    def setUp(self):
+        self.root = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.root, ignore_errors=True)
+        self.fragment = self.root / "fragment.json"
+        self.fragment.write_text(json.dumps({"env": {"CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS": "1"}}), encoding="utf-8")
+        self.msys2 = self.root / "msys64"
+        self.cli = self.root / "claude.exe"
+
+    def warnings(self, windows_host=True):
+        return claude_agent_team_warnings(str(self.fragment), str(self.msys2), str(self.cli), windows_host)
+
+    def test_enabled_teams_without_tmux_or_cli_warn_twice(self):
+        found = self.warnings()
+        self.assertEqual(2, len(found))
+        self.assertIn("MSYS2 tmux is missing", found[0])
+        self.assertIn("Claude Code CLI is not installed", found[1])
+
+    def test_installed_prerequisites_do_not_warn(self):
+        (self.msys2 / "usr" / "bin").mkdir(parents=True)
+        (self.msys2 / "usr" / "bin" / "tmux.exe").write_text("", encoding="utf-8")
+        self.cli.write_text("", encoding="utf-8")
+        self.assertEqual([], self.warnings())
+
+    def test_teams_off_or_another_host_do_not_warn(self):
+        self.assertEqual([], self.warnings(windows_host=False))
+        self.fragment.write_text(json.dumps({"env": {}}), encoding="utf-8")
+        self.assertEqual([], self.warnings())
 
 
 if __name__ == "__main__":

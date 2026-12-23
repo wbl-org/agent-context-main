@@ -252,6 +252,22 @@ class InstallCopyRollbackTests(unittest.TestCase):
         self.assertEqual(warnings, [])
         self.assertFalse(os.path.isdir(surfaces.work_folder(self.root, surfaces.STAGING_FOLDER_NAME)))
 
+    def test_a_staged_copy_of_an_old_source_is_not_stale(self):
+        old = surfaces.time.time() - surfaces.STAGING_MAXIMUM_AGE_SECONDS - 60
+        os.utime(self.entry.source_path, (old, old))
+        staged_times: list[float] = []
+        digest = surfaces.tree_digest
+
+        def record_staging_time(path):
+            staged_times.append(os.lstat(path).st_mtime)
+            return digest(path)
+
+        warnings: list[str] = []
+        with mock.patch.object(surfaces, "tree_digest", record_staging_time):
+            surfaces.install_copy(self.entry, self.destination, "identity", surfaces._displacement(self.entry, self.destination, "replace", warnings))
+        self.assertEqual(len(staged_times), 1)
+        self.assertGreater(staged_times[0], surfaces.time.time() - surfaces.STAGING_MAXIMUM_AGE_SECONDS)
+
     def test_a_stale_entry_left_aside_is_removed_with_stale_staging(self):
         staging = surfaces.work_folder(self.root, surfaces.STAGING_FOLDER_NAME)
         old = int(surfaces.time.time()) - surfaces.STAGING_MAXIMUM_AGE_SECONDS - 60

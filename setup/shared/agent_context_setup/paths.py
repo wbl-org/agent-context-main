@@ -66,6 +66,13 @@ def same_path(left: str | os.PathLike[str], right: str | os.PathLike[str]) -> bo
     return _key(left) == _key(right)
 
 
+def same_lexical_path(left: str | os.PathLike[str], right: str | os.PathLike[str]) -> bool:
+    """Return whether both normalized paths are equal without resolving links, ignoring case where the OS does."""
+    if IS_WINDOWS or sys.platform == "darwin":
+        return fold(normalize(left)) == fold(normalize(right))
+    return normalize(left) == normalize(right)
+
+
 def is_within(path: str | os.PathLike[str], parent: str | os.PathLike[str]) -> bool:
     """Return whether the resolved path lies strictly inside the resolved parent."""
     child = _key(path)

@@ -31,6 +31,7 @@ from .manifest import (
     tree_digest,
 )
 from .paths import (
+    IS_WINDOWS,
     MARKER_NAME,
     SetupError,
     backup_path,
@@ -43,6 +44,7 @@ from .paths import (
     read_json_file,
     remove_link,
     remove_tree,
+    same_lexical_path,
     same_name,
     same_path,
     write_bytes_atomic,
@@ -289,6 +291,8 @@ def install_copy(
     staging = os.path.join(staging_folder, f"{entry.name}.{uuid.uuid4().hex}")
     try:
         shutil.copytree(entry.source_path, staging, symlinks=True, ignore=_ignore_bytecode_caches)
+        # copytree gives the folder its source's time; a fresh one keeps a concurrent cleanup from removing it as stale.
+        os.utime(staging)
         if entry.skill_text is not None:
             # A Claude-native copy carries its route effort; the digest check below
             # proves the staged tree is exactly the projected source.
@@ -556,13 +560,28 @@ def install_surface(
     return {"root": root, "mode": MODE, "entries": state_entries}, warnings
 
 
-def surface_entry_error(entry: SkillEntry, root: str, identity: str) -> str | None:
-    """Return why an installed entry does not match the repository, or None."""
+def surface_entry_error(entry: SkillEntry, root: str, identity: str, junction_mode: bool = False) -> str | None:
+    """Return why an installed entry does not match the repository, or None.
+
+    With `junction_mode`, for a surface the PowerShell setup installed in `Junction` mode, a link whose
+    own target is the entry's source folder is exact, as that setup's check holds; a symbolic link on
+    Windows, a chain through another link, a link elsewhere, or one for an entry whose `SKILL.md`
+    setup projects is still refused.
+    """
     destination = os.path.join(root, entry.name)
     found = find_entry(destination)
     if found is None:
         return f"Missing installed skill '{entry.name}' at '{destination}'."
     if is_link(found):
+        target = link_target(found)
+        if (
+            junction_mode
+            and entry.skill_text is None
+            and target is not None
+            and not (IS_WINDOWS and os.path.islink(found))
+            and same_lexical_path(target, entry.source_path)
+        ):
+            return None
         return (
             f"Installed skill '{entry.name}' is a symbolic link or junction; "
             "rerun setup to replace it with an installer-managed copy."
