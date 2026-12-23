@@ -874,7 +874,10 @@ class HooksFile:
         """The groups holding a managed handler, by event."""
         events = (self.data or {}).get("hooks", {})
         found = {
-            event: [g for g in groups if isinstance(g, dict) and any(map(_managed_handler, g.get("hooks") or []))]
+            event: [
+                g for g in groups
+                if isinstance(g, dict) and isinstance(g.get("hooks"), list) and any(map(_managed_handler, g["hooks"]))
+            ]
             for event, groups in events.items()
         }
         return {event: groups for event, groups in found.items() if groups}

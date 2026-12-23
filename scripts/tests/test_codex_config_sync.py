@@ -494,6 +494,15 @@ class StopHookTests(CodexConfigTestCase):
                 self.assertEqual(self.hooks.read_bytes(), content)
                 self.assertEqual(self.config.read_bytes() if self.config.exists() else None, before)
 
+    def test_a_group_without_a_handler_list_is_kept_as_is(self):
+        odd = {"hooks": 5}
+        self.write_hooks({"hooks": {"Stop": [odd]}})
+        result, code = self.apply(placeholders=REPOSITORY)
+        self.assertEqual((result["hooks"], code), ("installed", 0))
+        self.assertEqual(self.read_hooks()["hooks"]["Stop"][0], odd)
+        self.assertEqual(self.apply("remove", placeholders=REPOSITORY)[1], 0)
+        self.assertEqual(self.read_hooks()["hooks"]["Stop"], [odd])
+
     def test_a_placeholder_that_breaks_the_command_quoting_is_refused(self):
         with self.assertRaises(codex_sync.SyncError):
             self.apply(placeholders={"repositoryPath": 'D:/a"b'})

@@ -2044,7 +2044,7 @@ function Invoke-AgentContextSkillSync {
     Assert-True ((@($nativeStopHooks | Where-Object { $_.command -eq 'user-stop' })).Count -eq 1) 'the hooks merge should keep the user Stop hook'
     Assert-True ((@($nativeStopHooks | Where-Object { $_.statusMessage -eq 'Agent Context finisher check' -and $_.commandWindows -like '*finisher_check.py*' })).Count -eq 1) 'the hooks merge should add the managed Codex Stop hook'
     Assert-True ((@($nativeFirst.warnings) | Where-Object { $_ -like 'Codex Stop hook*trust it through /hooks*' }).Count -eq 1) 'setup should tell the user to trust the new Codex Stop hook'
-    $nativeState =Get-Content -LiteralPath $nativeStatePath -Raw | ConvertFrom-Json
+    $nativeState = Get-Content -LiteralPath $nativeStatePath -Raw | ConvertFrom-Json
     Assert-True ([bool]$nativeState.claudeSettingsSync.enabled -and ($nativeState.claudeSettingsSync.targetPath -eq $nativeSettings)) 'setup state should record the settings fragment target'
     $nativeOwnedPointers = @($nativeState.claudeSettingsSync.owned.PSObject.Properties | ForEach-Object { $_.Name } | Sort-Object)
     Assert-True (($nativeOwnedPointers -join "`n") -ceq ($nativeSettingsPointers -join "`n")) 'setup state should record one ownership digest per managed settings leaf'
