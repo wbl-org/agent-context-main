@@ -272,12 +272,11 @@ def scan_seconds(unit: str, count: int) -> float:
 
 class RuleTests(unittest.TestCase):
     def assert_scan_stays_linear(self, unit: str, count: int) -> None:
-        """A slow machine passes too: past 2 s, only growth faster than linear fails (8 times the text: 8 linear, 64 quadratic)."""
         full = scan_seconds(unit, count)
         if full < 2:
             return
         part = min(scan_seconds(unit, count // 8) for _ in range(3))
-        self.assertLess(min(full, scan_seconds(unit, count)), 24 * part)
+        self.assertLess(min(full, scan_seconds(unit, count)), 24 * part, "8 times the text: 8 when linear, 64 when quadratic")
 
     def test_each_rule_finds_its_sample(self):
         for rule, line in SAMPLES.items():
