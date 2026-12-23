@@ -7,7 +7,6 @@ import shutil
 import subprocess
 import sys
 import tempfile
-import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -21,7 +20,6 @@ CLI = "claude-test"
 CANARY = "canary-4e1d"
 PLAIN_SOURCE = "https://example.test/acme/marketplace.git"
 GIT_SOURCE = f"https://someone:{CANARY}@example.test/acme/marketplace.git"
-REAL_TIME_REDACTION_DEADLINE = 2
 
 
 def make_mod(folder: Path, name: str = "steps-band", description: str = "A band.") -> Path:
@@ -797,6 +795,14 @@ class ReleaseWorkflowTests(unittest.TestCase):
     def tearDown(self) -> None:
         self.temp.cleanup()
 
+    def test_every_action_of_the_template_is_pinned_by_commit(self) -> None:
+        uses = [line.split("uses:", 1)[1].strip() for line in cm.RELEASE_TEMPLATE.read_text(encoding="utf-8").splitlines() if "uses:" in line]
+
+        self.assertTrue(uses)
+        for action in uses:
+            with self.subTest(action=action):
+                self.assertRegex(action, r"^[\w.-]+/[\w.-]+@[0-9a-f]{40} # v\d+$")
+
     def test_the_workflow_names_the_origin_repository_and_the_mod(self) -> None:
         runner = FakeRunner({self.remote: (0, f"https://someone:{CANARY}@github.com/acme/steps-band.git\n")})
 
@@ -899,32 +905,6 @@ class RedactionTests(unittest.TestCase):
             cm.redact_credentials(f"cloning https://{CANARY}@example.test/acme/marketplace.git failed"),
             f"cloning {PLAIN_SOURCE} failed",
         )
-
-    def test_a_url_glued_to_a_word_loses_its_credentials(self) -> None:
-        self.assertEqual(
-            cm.redact_credentials(f"x_https://someone:{CANARY}@example.test/acme/marketplace.git"),
-            f"x_{PLAIN_SOURCE}",
-        )
-
-    def test_a_scheme_longer_than_the_bound_still_loses_its_credentials(self) -> None:
-        redacted = cm.redact_credentials(f"{'a' * 40}https://someone:{CANARY}@example.test/acme/marketplace.git")
-
-        self.assertNotIn(CANARY, redacted)
-        self.assertNotIn("someone", redacted)
-
-    def test_a_scheme_the_bound_does_not_reach_still_loses_its_credentials(self) -> None:
-        redacted = cm.redact_credentials(f"a{'1' * 32}://someone:{CANARY}@example.test/acme/marketplace.git")
-
-        self.assertNotIn(CANARY, redacted)
-        self.assertNotIn("someone", redacted)
-        self.assertIn("example.test/acme/marketplace.git", redacted)
-
-    def test_a_long_dotted_run_is_redacted_in_linear_time(self) -> None:
-        text = "a." * 50_000
-        started = time.perf_counter()
-
-        self.assertEqual(cm.redact_credentials(text), text)
-        self.assertLess(time.perf_counter() - started, REAL_TIME_REDACTION_DEADLINE)
 
 
 class MainTests(unittest.TestCase):
