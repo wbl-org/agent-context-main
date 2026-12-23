@@ -10,7 +10,7 @@
   <img alt="PowerShell 5.1+" src="https://img.shields.io/badge/PowerShell-5.1%2B-5391FE">
   <img alt="Python 3.11+" src="https://img.shields.io/badge/Python-3.11%2B-3776AB">
   <img alt="Clients: Claude, Codex, Copilot, ChatGPT" src="https://img.shields.io/badge/clients-Claude%20%7C%20Codex%20%7C%20Copilot%20%7C%20ChatGPT-6E56CF">
-  <img alt="Repository: private" src="https://img.shields.io/badge/repository-private-lightgrey">
+  <img alt="Source: private" src="https://img.shields.io/badge/source-private-lightgrey">
 </p>
 
 <p align="center">
@@ -41,6 +41,8 @@ Agent Context is the single source of truth for how development agents work for 
 - **Governed publication.** A pre-push gate requires an independent review approval before any push to `main`, and CI runs the repository checks and a secret scan on every push to main and on demand for a pull request (trigger); each push to `main` publishes a versioned GitHub Release.
 - **Separate evidence.** Plans and run records go to the private evidence repository [`wbl-org/agent-context-logs`](https://github.com/wbl-org/agent-context-logs), never to application repositories.
 - **Claude Code mods.** Panes, hooks, and commands for Claude Code, published from [`claude-mods/`](claude-mods/README.md).
+
+The source repository, `wbl-org/agent-context`, is private. A public, read-only projection without its organization-specific files is published as [`wbl-org/agent-context-main`](https://github.com/wbl-org/agent-context-main).
 
 ## Prerequisites
 

@@ -225,7 +225,8 @@ def _map_base_to_source(
         raise UpstreamError(
             f"{base_sha} does not match the {profile} projection of {source_sha}"
         )
-    # A pruned registry differs from its source file, so it cannot be mapped back.
+    # A pruned registry or a Markdown file without its links to withheld paths
+    # differs from its source file, so it cannot be mapped back.
     return source_sha, rules, frozenset((*snapshot.excluded_paths, *snapshot.rewritten_paths))
 
 

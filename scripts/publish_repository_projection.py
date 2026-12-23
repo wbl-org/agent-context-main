@@ -8,6 +8,7 @@ import base64
 import codecs
 import json
 import os
+import posixpath
 import re
 import subprocess
 import sys
@@ -15,6 +16,7 @@ import tempfile
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Callable, Iterable, Mapping
+from urllib.parse import unquote
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
@@ -137,7 +139,8 @@ class ProjectionSnapshot:
     entries: tuple[GitTreeEntry, ...]
     included_paths: tuple[str, ...]
     excluded_paths: tuple[str, ...]
-    # Pruned registries: published path and the content that replaces its source blob.
+    # Pruned registries and Markdown files without their links to withheld paths:
+    # published path and the content that replaces its source blob.
     rewritten: tuple[tuple[str, bytes], ...] = ()
 
     @property
@@ -634,6 +637,114 @@ def _prune_registries(
         included_paths=tuple(entry.path for entry in kept),
         excluded_paths=tuple(sorted((*snapshot.excluded_paths, *denied))),
         rewritten=tuple(rewritten),
+    )
+
+
+# A Markdown inline link or image: optional `!`, text with at most one level of
+# nested brackets, and a target without spaces, with an optional quoted title.
+_MARKDOWN_LINK_PATTERN = re.compile(
+    r"(?P<image>!?)\[(?P<text>(?:[^\[\]\n]|\[[^\[\]\n]*\])*)\]"
+    r"\((?P<target>[^()\s]+)(?:\s+\"[^\"\n]*\")?\)"
+)
+_MARKDOWN_FENCE_PATTERN = re.compile(r"^ {0,3}(?:```|~~~)")
+_MARKDOWN_CODE_SPAN_PATTERN = re.compile(r"`[^`\n]*`")
+_URL_SCHEME_PATTERN =re.compile(r"^[A-Za-z][A-Za-z0-9+.-]*:")
+
+
+def _withheld_link_target(source_path: str, target: str, published: "Callable[[str], bool]") -> bool:
+    """Return whether a relative link of `source_path` names a path the projection withholds.
+
+    Absolute URLs, anchors and links that leave the repository are kept. A target
+    is published when it is a published file or a directory holding one.
+    """
+
+    if _URL_SCHEME_PATTERN.match(target) or target.startswith(("#", "<", "//")):
+        return False
+    path = unquote(target.split("#", 1)[0].split("?", 1)[0])
+    if not path:
+        return False
+    base = "" if path.startswith("/") else posixpath.dirname(source_path)
+    resolved = posixpath.normpath(posixpath.join(base, path.lstrip("/")))
+    if resolved == ".." or resolved.startswith("../"):
+        return False
+    return not published("" if resolved == "." else resolved)
+
+
+def _unlink_withheld_targets_text(source_path: str, text: str, published: "Callable[[str], bool]") -> str:
+    """Replace each Markdown link to a withheld path by its text, outside code."""
+
+    lines = text.splitlines(keepends=True)
+    in_fence = False
+    for index, line in enumerate(lines):
+        if _MARKDOWN_FENCE_PATTERN.match(line):
+            in_fence = not in_fence
+            continue
+        if in_fence or "](" not in line:
+            continue
+        code_spans = [span.span() for span in _MARKDOWN_CODE_SPAN_PATTERN.finditer(line)]
+
+        def unlink(match: re.Match[str]) -> str:
+            in_code = any(start < match.start() < end for start, end in code_spans)
+            if not in_code and _withheld_link_target(source_path, match.group("target"), published):
+                return match.group("text")
+            return match.group(0)
+
+        lines[index] = _MARKDOWN_LINK_PATTERN.sub(unlink, line)
+    return "".join(lines)
+
+
+def _unlink_withheld_targets(
+    source_root: Path,
+    snapshot: ProjectionSnapshot,
+    patterns: tuple[re.Pattern[str], ...],
+) -> ProjectionSnapshot:
+    """Publish each Markdown file with its links to withheld paths reduced to their text.
+
+    A link to a file or directory the projection does not publish would be broken
+    in the published tree, so its text stays and its target goes. A file whose
+    rewritten text matches the denylist is withheld like any other file.
+    """
+
+    if not patterns:
+        return snapshot
+    published_files = set(snapshot.included_paths)
+    published_directories = {
+        "/".join(parts[:depth])
+        for parts in (path.split("/") for path in published_files)
+        for depth in range(0, len(parts))
+    }
+
+    def published(path: str) -> bool:
+        return path in published_files or path in published_directories
+
+    rewritten = dict(snapshot.rewritten)
+    markdown = [
+        entry
+        for entry in snapshot.entries
+        if entry.path.casefold().endswith(".md") and entry.mode != "120000"
+    ]
+    blobs = _read_blobs(source_root, (entry for entry in markdown if entry.path not in rewritten))
+    denied: set[str] = set()
+    for entry in markdown:
+        content = rewritten.get(entry.path, blobs.get(entry.path))
+        try:
+            text = content.decode("utf-8")
+        except UnicodeDecodeError:
+            continue
+        unlinked = _unlink_withheld_targets_text(entry.path, text, published)
+        if unlinked == text:
+            continue
+        if _matches_any(unlinked, patterns):
+            denied.add(entry.path)
+        else:
+            rewritten[entry.path] = unlinked.encode("utf-8")
+    kept = tuple(entry for entry in snapshot.entries if entry.path not in denied)
+    return ProjectionSnapshot(
+        source_sha=snapshot.source_sha,
+        entries=kept,
+        included_paths=tuple(entry.path for entry in kept),
+        excluded_paths=tuple(sorted((*snapshot.excluded_paths, *denied))),
+        rewritten=tuple(sorted((path, content) for path, content in rewritten.items() if path not in denied)),
     )
 
 
@@ -1181,8 +1292,8 @@ def _filtered_replay_tree(
     """Return a replayed tree after the denylist profile's exclusions and pruning.
 
     The raw tree holds every included path of the replay, whose blobs are in the
-    private repository; the same content exclusions and registry pruning as the
-    published snapshot then apply, with the source commit's rule-excluded paths
+    private repository; the same content exclusions, registry pruning and link
+    reduction as the published snapshot then apply, with the source commit's rule-excluded paths
     naming the skills it withholds.
     """
 
@@ -1205,6 +1316,7 @@ def _filtered_replay_tree(
         blob_denials=policy.blob_denials,
     )
     snapshot = _prune_registries(repository_root, snapshot, policy.patterns, policy.registries)
+    snapshot = _unlink_withheld_targets(repository_root, snapshot, policy.patterns)
     snapshot = _store_rewritten_blobs(repository_root, snapshot)
     return _write_projection_tree(repository_root, snapshot, index_name="filtered.index")
 
@@ -1503,6 +1615,7 @@ def _prepare_projection(
         exempt_paths=registries,
     )
     snapshot = _prune_registries(source_root, snapshot, patterns, registries)
+    snapshot = _unlink_withheld_targets(source_root, snapshot, patterns)
     _initialize_projection_repository(repository_root)
     _import_source_objects(repository_root, source_root, source_sha)
     snapshot = _store_rewritten_blobs(repository_root, snapshot)
