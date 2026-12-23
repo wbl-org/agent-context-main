@@ -424,6 +424,60 @@ class LinkWorktreeDependenciesTests(unittest.TestCase):
 
         self.assertEqual(guard.read_text(encoding="utf-8"), "fresh")
 
+    def test_fresh_guard_is_not_read(self):
+        store_entry = self.lock_entry(lock_age=links.STALE_LOCK_SECONDS + 60, guard_age=0)
+
+        with mock.patch.object(links, "guard_token") as read:
+            self.assertFalse(links.replace_stale_lock(store_entry))
+
+        read.assert_not_called()
+
+    def test_stale_guard_refreshed_during_its_read_is_kept(self):
+        store_entry = self.lock_entry(lock_age=links.STALE_LOCK_SECONDS + 60, guard_age=links.STALE_TAKEOVER_SECONDS + 60)
+        guard = store_entry / links.TAKEOVER
+        real_token = links.guard_token
+
+        def refreshed_during_the_read(path):
+            token = real_token(path)
+            guard.write_text("fresh", encoding="utf-8")
+            return token
+
+        with mock.patch.object(links, "guard_token", side_effect=refreshed_during_the_read):
+            self.assertFalse(links.replace_stale_lock(store_entry))
+
+        self.assertEqual(guard.read_text(encoding="utf-8"), "fresh")
+
+    def test_guard_read_by_another_process_is_deleted_once_free(self):
+        guard = self.base / links.TAKEOVER
+        guard.write_text("mine", encoding="utf-8")
+        real_unlink = Path.unlink
+        failures = [PermissionError(32, "in use"), PermissionError(32, "in use")]
+
+        def held_twice(path, *args, **kwargs):
+            if failures:
+                raise failures.pop()
+            return real_unlink(path, *args, **kwargs)
+
+        with mock.patch.object(Path, "unlink", held_twice), mock.patch.object(links.time, "sleep"):
+            links.delete_guard(guard, "mine")
+
+        self.assertFalse(guard.exists())
+
+    def test_guard_held_by_another_process_never_fails_the_takeover(self):
+        store_entry = self.lock_entry(lock_age=links.STALE_LOCK_SECONDS + 60)
+        real_unlink = Path.unlink
+
+        def guard_held(path, *args, **kwargs):
+            if path.name == links.TAKEOVER:
+                raise PermissionError(32, "in use")
+            return real_unlink(path, *args, **kwargs)
+
+        with mock.patch.object(Path, "unlink", guard_held), mock.patch.object(links.time, "sleep"):
+            self.assertTrue(links.replace_stale_lock(store_entry))
+
+        self.assertFalse((store_entry / links.LOCK).exists())
+        self.assertTrue((store_entry / links.TAKEOVER).exists())
+
     def test_remove_link_refuses_a_real_directory(self):
         real = self.base / "real"
         real.mkdir()

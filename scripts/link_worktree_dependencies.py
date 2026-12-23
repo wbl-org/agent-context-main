@@ -164,6 +164,8 @@ LOCK = ".agent-deps.lock"
 STALE_LOCK_SECONDS = 3 * 3600
 TAKEOVER = LOCK + ".takeover"
 STALE_TAKEOVER_SECONDS = 600
+GUARD_DELETE_ATTEMPTS = 5
+GUARD_DELETE_PAUSE_SECONDS = 0.05
 FINGERPRINT_LENGTH = 16
 ENTRY_NAME = re.compile(rf"[A-Za-z0-9._-]+-[0-9a-f]{{{FINGERPRINT_LENGTH}}}(?:\+[0-9]+)?")
 # Siblings `<entry>+1` to `+9` of an entry whose leftovers cannot be deleted; `entry_name` never yields a `+`.
@@ -664,10 +666,28 @@ def guard_token(guard: Path) -> str | None:
         return None
 
 
+def guard_age(guard: Path) -> float | None:
+    """Seconds since the takeover guard was written; None when it is gone."""
+    try:
+        return time.time() - os.stat(guard).st_mtime
+    except FileNotFoundError:
+        return None
+
+
 def delete_guard(guard: Path, token: str) -> None:
-    """Delete the takeover guard only while it still holds `token`: another process may have replaced it."""
-    if guard_token(guard) == token:
-        guard.unlink(missing_ok=True)
+    """Delete the takeover guard only while it still holds `token`: another process may have replaced it.
+
+    On Windows a process reading the guard keeps it from being deleted for a
+    moment: a few short retries follow, and a guard still held is left to turn
+    stale rather than failing the install.
+    """
+    for _attempt in range(GUARD_DELETE_ATTEMPTS):
+        try:
+            if guard_token(guard) == token:
+                guard.unlink(missing_ok=True)
+            return
+        except PermissionError:
+            time.sleep(GUARD_DELETE_PAUSE_SECONDS)
 
 
 def replace_stale_lock(store_entry: Path) -> bool:
@@ -676,20 +696,26 @@ def replace_stale_lock(store_entry: Path) -> bool:
     The age is read again under the guard: a process that saw the old lock
     before another one replaced it finds the fresh lock and keeps it. The guard
     holds a token of its creator, and a guard is deleted only while it holds
-    the token its deleter created or read, so no process deletes a guard that
-    another one took meanwhile.
+    the token its deleter created or read, so a process deletes a guard that
+    another one took meanwhile only if that happens between its read and its
+    deletion. Only a guard that is stale both before and after its read is read
+    and deleted.
     """
     guard = store_entry / TAKEOVER
     token = os.urandom(16).hex()
     try:
         descriptor = os.open(guard, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
     except FileExistsError:
-        stale_token = guard_token(guard)
-        try:
-            guard_age = time.time() - os.stat(guard).st_mtime
-        except FileNotFoundError:
+        age = guard_age(guard)
+        if age is None:
             return True
-        if guard_age < STALE_TAKEOVER_SECONDS or stale_token is None:
+        if age < STALE_TAKEOVER_SECONDS:
+            return False
+        stale_token = guard_token(guard)
+        age = guard_age(guard)
+        if age is None:
+            return True
+        if stale_token is None or age < STALE_TAKEOVER_SECONDS:
             return False
         # A process died while holding the guard; the next attempt takes it.
         delete_guard(guard, stale_token)
