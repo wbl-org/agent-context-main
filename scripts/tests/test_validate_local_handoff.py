@@ -151,7 +151,8 @@ class LocalHandoffTests(unittest.TestCase):
             changed_paths = validate_local_handoff.changed_paths(self.root, self.base)
         self.assertEqual(changed_paths, {"docs/a.md", "docs/new.md", PLAN, RUN})
 
-    def evidence_snapshot(self, scope: str) -> tuple[object, dict]:
+    def evidence_snapshot(self, scope: str, target: str = TARGET) -> tuple[object, dict]:
+        plan_path, run_path = f"{target}/plans/{RUN_ID}/implementation-plan.md", f"{target}/runs/{RUN_ID}.json"
         self.write(".gitignore", "logs/Development/**/state.json\n.cache/\n")
         git(self.root, "add", ".gitignore")
         git(self.root, "commit", "--quiet", "-m", "docs: ignore evidence cache")
@@ -159,16 +160,16 @@ class LocalHandoffTests(unittest.TestCase):
         subprocess.run(["git", "clone", "--quiet", "--bare", str(self.root), str(remote)], capture_output=True, check=True)
         config = {"schemaVersion": 1, "repository": "owner/evidence", "branch": "main"}
         store = evidence_store.EvidenceStore(self.root, config, remote=str(remote))
-        initial = store.sync(TARGET)
-        plan = Path(initial["root"]) / PLAN
+        initial = store.sync(target)
+        plan = Path(initial["root"]) / plan_path
         plan.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copyfile(self.root / PLAN, plan)
-        store.publish(Path(initial["receipt"]), [PLAN], "docs(logs): publish fixture plan", run_id=RUN_ID)
+        shutil.copyfile(self.root / plan_path, plan)
+        store.publish(Path(initial["receipt"]), [plan_path], "docs(logs): publish fixture plan", run_id=RUN_ID)
         snapshot = store.sync(scope)
-        (self.root / PLAN).unlink()
-        candidate = Path(snapshot["root"]) / RUN
+        (self.root / plan_path).unlink()
+        candidate = Path(snapshot["root"]) / run_path
         candidate.parent.mkdir(parents=True, exist_ok=True)
-        shutil.move(str(self.root / RUN), str(candidate))
+        shutil.move(str(self.root / run_path), str(candidate))
         return store, snapshot
 
     def test_valid_handoff_names_its_candidate_paths(self):
@@ -362,9 +363,35 @@ class LocalHandoffTests(unittest.TestCase):
             git(self.root, "merge", "--quiet", "--no-ff", "-m", subject.format(number), branch)
         git(self.root, "update-ref", "refs/remotes/origin/main", "HEAD")
 
-    def save_merged(self, pull_request: object, *files: str) -> None:
+    def save_merged(self, pull_request: object, *files: str, head: str | None = None) -> None:
         target = {"repository": "wbl-org/agent-context", "branch": "main", "pullRequest": pull_request}
-        self.save(record(target=target, filesModified=[*files, PLAN, RUN]))
+        snapshot = {**record()["sourceSnapshot"], "processedHead": head}
+        self.save(record(target=target, sourceSnapshot=snapshot, filesModified=[*files, PLAN, RUN]))
+
+    def commit_file(self, path: str) -> None:
+        self.write(path, f"{path} changed\n")
+        git(self.root, "add", path)
+        git(self.root, "commit", "--quiet", "-m", f"docs: change {path}")
+
+    def land_batch(self) -> str:
+        git(self.root, "restore", "docs/a.md")
+        self.commit_file("docs/before.md")
+        git(self.root, "switch", "--quiet", "-c", "run")
+        self.commit_file("docs/a.md")
+        git(self.root, "switch", "--quiet", "main")
+        self.commit_file("docs/synced.md")
+        git(self.root, "switch", "--quiet", "run")
+        git(self.root, "merge", "--quiet", "--no-ff", "-m", "chore: sync main", "main")
+        run_head = git(self.root, "rev-parse", "HEAD")
+        git(self.root, "switch", "--quiet", "-c", "other", "main")
+        self.commit_file("docs/other.md")
+        git(self.root, "switch", "--quiet", "-c", "batch", "main")
+        for branch in ("run", "other"):
+            git(self.root, "merge", "--quiet", "--no-ff", "-m", f"Merge {branch} into the integration batch", branch)
+        git(self.root, "switch", "--quiet", "main")
+        git(self.root, "merge", "--quiet", "--no-ff", "-m", "chore: integration batch (#90)", "batch")
+        git(self.root, "update-ref", "refs/remotes/origin/main", "HEAD")
+        return run_head
 
     def test_files_merged_through_the_runs_pull_request_count(self):
         for subject in ("Merge pull request #{} from wbl-org/work", "docs: work (#{})"):
@@ -372,6 +399,21 @@ class LocalHandoffTests(unittest.TestCase):
                 self.tearDown()
                 self.setUp()
                 self.land_pull_requests(subject)
+                self.save_merged(7, "docs/a.md")
+                code, result, _ = self.check("--base", self.base)
+                self.assertEqual(0, code, result["errors"])
+                self.assertIn("docs/a.md", result["inventory"]["candidatePaths"])
+
+    def test_a_merge_on_either_origin_main_or_the_default_branch_counts(self):
+        for default, holder in (("trunk", "refs/remotes/origin/trunk"), ("develop", "refs/remotes/origin/main")):
+            with self.subTest(default):
+                self.tearDown()
+                self.setUp()
+                self.land_pull_requests()
+                landed = git(self.root, "rev-parse", "HEAD")
+                for ref in ("refs/remotes/origin/main", f"refs/remotes/origin/{default}"):
+                    git(self.root, "update-ref", ref, landed if ref == holder else self.base)
+                git(self.root, "symbolic-ref", "refs/remotes/origin/HEAD", f"refs/remotes/origin/{default}")
                 self.save_merged(7, "docs/a.md")
                 code, result, _ = self.check("--base", self.base)
                 self.assertEqual(0, code, result["errors"])
@@ -428,6 +470,60 @@ class LocalHandoffTests(unittest.TestCase):
         code, result, _ = self.check("--base", self.base)
         self.assertEqual((1, ["listed but not changed from the base: docs/a.md"]), (code, result["errors"]))
 
+    def test_files_of_a_pull_request_landed_through_a_batch_count(self):
+        head = self.land_batch()
+        self.save_merged(7, "docs/a.md", head=head)
+        code, result, _ = self.check("--base", self.base, "--allow-unrelated")
+        self.assertEqual(0, code, result["errors"])
+        self.assertIn("docs/a.md", result["inventory"]["candidatePaths"])
+
+    def test_files_landed_through_a_batch_count_on_the_remote_default_branch(self):
+        head = self.land_batch()
+        git(self.root, "update-ref", "refs/remotes/origin/trunk", "HEAD")
+        git(self.root, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/trunk")
+        for name, arguments in (("behind", ("refs/remotes/origin/main", self.base)), ("absent", ("-d", "refs/remotes/origin/main"))):
+            with self.subTest(name):
+                git(self.root, "update-ref", *arguments)
+                self.assertEqual({"docs/a.md"}, validate_local_handoff.merged_paths(self.root, self.base, 7, head))
+        git(self.root, "update-ref", "refs/remotes/origin/trunk", self.base)
+        self.assertEqual(set(), validate_local_handoff.merged_paths(self.root, self.base, 7, head))
+
+    def test_a_file_the_batched_pull_request_did_not_land_is_refused(self):
+        head = self.land_batch()
+        batch_parent = git(self.root, "rev-parse", "HEAD^1")
+        cases = (
+            ("another pull request of the batch", 7, "docs/other.md", head, "HEAD"),
+            ("no pull request named", None, "docs/a.md", head, "HEAD"),
+            ("no head recorded", 7, "docs/a.md", None, "HEAD"),
+            ("a head this checkout does not have", 7, "docs/a.md", "1" * 40, "HEAD"),
+            ("a head that is not on origin/main", 7, "docs/a.md", head, batch_parent),
+        )
+        for name, pull_request, path, recorded, main in cases:
+            with self.subTest(name):
+                git(self.root, "update-ref", "refs/remotes/origin/main", main)
+                self.save_merged(pull_request, path, head=recorded)
+                code, result, _ = self.check("--base", self.base, "--allow-unrelated")
+                self.assertEqual((1, [f"listed but not changed from the base: {path}"]), (code, result["errors"]))
+
+    def test_only_the_batched_pull_requests_own_commits_are_credited(self):
+        head = self.land_batch()
+        self.assertEqual({"docs/a.md"}, validate_local_handoff.merged_paths(self.root, self.base, 7, head))
+        main_commit = git(self.root, "rev-parse", "HEAD^1")
+        self.assertEqual(set(), validate_local_handoff.merged_paths(self.root, self.base, 7, main_commit))
+
+    def test_a_batched_file_that_main_restored_is_refused(self):
+        head = self.land_batch()
+        self.write("docs/a.md", "a\n")
+        git(self.root, "commit", "--quiet", "-am", "revert: change a")
+        git(self.root, "update-ref", "refs/remotes/origin/main", "HEAD")
+        self.assertEqual(set(), validate_local_handoff.merged_paths(self.root, self.base, 7, head))
+
+    def test_a_batched_file_is_refused_in_a_checkout_without_the_head(self):
+        head = self.land_batch()
+        git(self.root, "switch", "--quiet", "--detach", "other")
+        self.write("docs/a.md", "local\n")
+        self.assertEqual(set(), validate_local_handoff.merged_paths(self.root, self.base, 7, head))
+
     def test_base_off_the_current_history_fails(self):
         git(self.root, "switch", "--quiet", "-c", "other")
         self.write("docs/other.md", "o\n")
@@ -477,6 +573,122 @@ class LocalHandoffTests(unittest.TestCase):
         self.assertEqual(0, code, result["errors"])
         self.assertEqual(sorted(["docs/a.md", plan, run_path]), result["inventory"]["candidatePaths"])
         self.assertEqual("Owner/app", result["run"]["targetRepository"])
+
+    def application_run(self, files_modified: list[str]) -> tuple[Path, Path, str, object]:
+        app = self.outside / "app"
+        app.mkdir()
+        git(app, "init", "--quiet", "-b", "main")
+        for key, value in (("user.name", "WBLD4A"), ("user.email", "test@example.invalid"), ("core.autocrlf", "false"), ("commit.gpgsign", "false")):
+            git(app, "config", key, value)
+        git(app, "remote", "add", "origin", "https://github.com/Owner/app.git")
+        (app / "src").mkdir()
+        (app / "src" / "app.py").write_text("one\n", encoding="utf-8")
+        git(app, "add", "--all")
+        git(app, "commit", "--quiet", "-m", "feat: base")
+        base = git(app, "rev-parse", "HEAD")
+        (app / "src" / "app.py").write_text("two\n", encoding="utf-8")
+        target = "logs/Development/Owner__app/branches/main"
+        (self.root / PLAN).unlink()
+        (self.root / RUN).unlink()
+        self.write(f"{target}/plans/{RUN_ID}/implementation-plan.md", plan_text(RUN_ID))
+        self.save(record(target={"repository": "Owner/app", "branch": "main"}, filesModified=files_modified), f"{target}/runs/{RUN_ID}.json")
+        store, receipt = self.evidence_snapshot(target, target)
+        return app, Path(receipt["root"]) / target / "runs" / f"{RUN_ID}.json", base, store
+
+    def application_check(self, files_modified: list[str], *arguments: str, base: str | None = None):
+        app, run_path, app_base, store = self.application_run(files_modified)
+        options = ["--repository-root", str(self.root), "--base", base or app_base, "--target-root", str(app), *arguments]
+        with mock.patch.object(validate_local_handoff, "configured_store", return_value=store):
+            return run(str(run_path), *options) + (app, app_base)
+
+    def test_application_handoff_inspects_the_application_checkout(self):
+        code, result, _, app, base = self.application_check(["src/app.py"])
+        self.assertEqual(0, code, result and result["errors"])
+        self.assertEqual(str(app), result["targetRoot"])
+        self.assertEqual(base, result["checkout"]["base"])
+        self.assertEqual(["src/app.py"], [path for path in result["inventory"]["candidatePaths"] if not path.startswith("logs/")])
+        self.assertNotIn("docs/a.md", result["inventory"]["candidatePaths"] + result["inventory"]["unrelatedPaths"])
+
+    def test_application_file_listed_without_a_change_fails(self):
+        code, result, _, _, _ = self.application_check(["src/app.py", "src/other.py"])
+        self.assertEqual(1, code)
+        self.assertIn("listed but not changed from the base: src/other.py", result["errors"])
+
+    def test_application_change_missing_from_the_record_fails_unless_allowed(self):
+        code, result, _, app, _ = self.application_check([])
+        self.assertEqual(1, code)
+        self.assertIn("changed but not in the handoff: src/app.py", result["errors"])
+
+    def test_application_change_missing_from_the_record_passes_with_allow_unrelated(self):
+        code, result, _, _, _ = self.application_check([], "--allow-unrelated")
+        self.assertEqual(0, code, result and result["errors"])
+        self.assertEqual(["src/app.py"], result["inventory"]["unrelatedPaths"])
+
+    def test_application_file_under_a_logs_folder_is_an_application_path(self):
+        code, result, _, app, _ = self.application_check(["src/app.py", "logs/app.log"])
+        self.assertEqual(1, code)
+        self.assertEqual(["listed but not changed from the base: logs/app.log"], [error for error in result["errors"] if "logs/app.log" in error])
+
+    def test_application_handoff_refuses_a_checkout_of_another_repository(self):
+        app, run_path, base, store = self.application_run(["src/app.py"])
+        git(app, "remote", "set-url", "origin", "https://github.com/Owner/other.git")
+        with mock.patch.object(validate_local_handoff, "configured_store", return_value=store):
+            code, result, error = run(str(run_path), "--repository-root", str(self.root), "--base", base, "--target-root", str(app))
+        self.assertEqual((2, None), (code, result))
+        self.assertIn("is a checkout of Owner/other, not of the run's target Owner/app", error)
+
+    def test_application_checkout_of_another_repository_is_named_before_its_base(self):
+        app, run_path, _, store = self.application_run(["src/app.py"])
+        git(app, "remote", "set-url", "origin", "https://github.com/Owner/other.git")
+        with mock.patch.object(validate_local_handoff, "configured_store", return_value=store):
+            code, result, error = run(str(run_path), "--repository-root", str(self.root), "--base", self.base, "--target-root", str(app))
+        self.assertEqual((2, None), (code, result))
+        self.assertIn("not of the run's target Owner/app", error)
+
+    def test_application_included_path_under_a_logs_folder_is_an_application_path(self):
+        app, run_path, base, store = self.application_run(["src/app.py"])
+        (app / "logs").mkdir()
+        (app / "logs" / "app.log").write_text("one\n", encoding="utf-8")
+        with mock.patch.object(validate_local_handoff, "configured_store", return_value=store):
+            code, result, _ = run(str(run_path), "--repository-root", str(self.root), "--base", base, "--target-root", str(app), "--include", "logs/app.log")
+        self.assertEqual(0, code, result and result["errors"])
+        self.assertIn("logs/app.log", result["inventory"]["candidatePaths"])
+
+    def test_application_included_evidence_file_published_unchanged_persists(self):
+        app, run_path, base, store = self.application_run(["src/app.py"])
+        plan = f"logs/Development/Owner__app/branches/main/plans/{RUN_ID}/implementation-plan.md"
+        with mock.patch.object(validate_local_handoff, "configured_store", return_value=store):
+            code, result, _ = run(str(run_path), "--repository-root", str(self.root), "--base", base, "--target-root", str(app), "--include", plan)
+        self.assertEqual(0, code, result and result["errors"])
+        self.assertIn(plan, result["inventory"]["persistedPaths"])
+
+    def test_merges_count_on_the_remote_default_branch(self):
+        app, _, _, _ = self.application_run(["src/app.py"])
+        self.assertEqual([], validate_local_handoff.main_refs(app))
+        git(app, "update-ref", "refs/remotes/origin/trunk", "HEAD")
+        git(app, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/trunk")
+        self.assertEqual(["refs/remotes/origin/trunk"], validate_local_handoff.main_refs(app))
+        git(app, "update-ref", "refs/remotes/origin/main", "HEAD")
+        self.assertEqual(["refs/remotes/origin/trunk", "refs/remotes/origin/main"], validate_local_handoff.main_refs(app))
+
+    def test_agent_context_run_refuses_a_target_root(self):
+        store, receipt = self.evidence_snapshot(TARGET)
+        with mock.patch.object(validate_local_handoff, "configured_store", return_value=store):
+            code, result, error = run(str(Path(receipt["root"]) / RUN), "--repository-root", str(self.root), "--target-root", str(self.root))
+        self.assertEqual((2, None), (code, result))
+        self.assertIn("--target-root is for a run of another repository", error)
+
+    def test_application_base_is_a_commit_of_the_application_checkout(self):
+        code, result, error, _, _ = self.application_check(["src/app.py"], base=self.base)
+        self.assertEqual((2, None), (code, result))
+        self.assertIn("rev-parse", error)
+
+    def test_target_root_needs_an_evidence_snapshot(self):
+        app = self.outside / "app"
+        app.mkdir()
+        code, result, error = self.check("--target-root", str(app))
+        self.assertEqual((2, None), (code, result))
+        self.assertIn("--target-root needs the run record in an evidence snapshot", error)
 
     def test_follow_up_run_of_an_earlier_plan_needs_no_new_plan(self):
         git(self.root, "add", PLAN)

@@ -39,9 +39,9 @@ files when `--head` is omitted:
 - `test-retry-or-timeout`: a retry or per-test timeout option of a test file:
   `pytest.mark.flaky` or `timeout`, `@flaky` or `@retry`, `jest.retryTimes`,
   `jest.setTimeout`, `test.setTimeout`, `this.retries` or `this.timeout`, a
-  `retries:` count or a `timeout:` or `retry:` option on a test call, a
-  `[Retry]` or `[Timeout]` attribute, or a `Timeout =` test attribute
-  argument;
+  `retries:` count or a `timeout:`, `timeoutMs:` or `retry:` option on a test
+  call, written there or in a constant of the file, a `[Retry]` or `[Timeout]`
+  attribute, or a `Timeout =` test attribute argument;
 - `test-untracked-skip`: an unconditional skip of a test file whose line names
   no tracking issue (`#12`, `owner/repo#12`, an `/issues/12` URL, or a Jira
   key): `pytest.mark.skip`, `unittest.skip`, `@skip`, `xit`, `xtest`,
@@ -56,7 +56,8 @@ files when `--head` is omitted:
   "<stream>", ...)`, `<x>.setattr("[<module>.]sys.<stream>", ...)` or
   `patch("[<module>.]sys.<stream>", ...)`, as their `new=` argument or
   `new_callable` factory, through a name the same function assigns such a
-  result to (or the module, when the function does not assign it), by the
+  result to (or the module, when the function does not bind that name itself,
+  as a parameter, assignment, `with ... as`, `for` target or the like), by the
   `MagicMock` such a patch makes without a value, or by assignment to
   `sys.<stream>`. A mock held in an attribute or bound by `with ... as` is
   not followed. A mock answers `fileno()` and `isatty()` with mocks, and on
@@ -78,7 +79,17 @@ and is a test procedure.
 
 The four test timing rules read the line with its comments and string
 literals blanked, so a command or a call quoted as test data passes; a skip's
-issue reference may sit in its reason string.
+issue reference may sit in its reason string. A JavaScript regular expression
+literal is blanked too, but only between an opening bracket, punctuation such
+as `=` or `,`, or a keyword such as `return`, and a closing bracket, punctuation
+such as `.` or `,`, a comment or the end of the line. Elsewhere, as after `)`,
+`}` or `+`, or before `+`, `<`, `as` or `in`, a literal that holds a quote or an
+unbalanced bracket can hide a limit constant that a call over several lines
+takes after it. So can a literal with a character class of over 200 characters
+or after a comment of over 400, and type arguments of a test call that hold a
+parenthesis or over 500 characters. In rare cases the closing slash of such a
+literal and a later slash of its line read as another literal, which can hide
+what follows.
 
 Comments on nested functions, whether non-trivial code needs documentation,
 TSDoc content, magic values, a polling loop that reads no clock, and a
@@ -151,6 +162,14 @@ WAIT, POLL, RETRY, SKIP = "test-wall-clock-wait", "test-polling-loop", "test-ret
 MOCK_STREAM = "test-mock-std-stream"
 STD_STREAMS = {"stdin", "stdout", "stderr"}
 MOCK_FACTORIES = {"Mock", "MagicMock", "AsyncMock", "NonCallableMock", "NonCallableMagicMock", "create_autospec"}
+LIMIT_CONSTANT = re.compile(
+    r"\b(?:const|let|var)\s+(\w+)\s*(?::[^={}\n]+)?=\s*\{(?:[^{}]|\{[^{}]*\})*?\b(?:timeout(?:Ms)?|retry)\s*:"
+)
+TEST_CALL = re.compile(r"\b(?:it|test|describe)(?:\.\w+)*\s*(?:<[^()]{0,500}>\s*)?\(")
+NEXT_CALL = re.compile(r"\s*\(")
+# The text before a JavaScript regular expression literal; elsewhere a slash is a division or closes a JSX tag.
+BEFORE_REGEX = re.compile(r"(?:[(,=:\[&|?{;]|=>|(?<![\w)\]])!|(?<![.\w$])(?:return|typeof|case|throw|yield))\s*$")
+REGEX_LITERAL = re.compile(r"/(?![/*])(?:\\.|\[(?:\\.|[^\]\\\n]){0,200}\]|[^/\\\[\n])+/[dgimsuvy]*(?=\s*(?:[,;.:?)\]}&|=!]|//|/\*|$))", re.M)
 # Each dialect's timing patterns, matched against a code line whose comments and strings are blanked.
 TIMING = {
     "python": (
@@ -172,7 +191,7 @@ TIMING = {
             RETRY,
             re.compile(
                 r"\bjest\.(?:retryTimes|setTimeout)\s*\(|\b(?:test|it|describe)\.setTimeout\s*\(|\bthis\.(?:retries|timeout)\s*\("
-                r"|\bretries\s*:\s*\d|\b(?:it|test|describe)(?:\.\w+)*\s*\((?:[^(){}]*|.*[)}]\s*,\s*)\{(?:[^{}]|\{[^{}]*\})*?\b(?:timeout|retry)\s*:"
+                r"|\bretries\s*:\s*\d|\b(?:it|test|describe)(?:\.\w+)*\s*\((?:[^(){}]*|.*[)}]\s*,\s*)\{(?:[^{}]|\{[^{}]*\})*?\b(?:timeout(?:Ms)?|retry)\s*:"
             ),
         ),
         (SKIP, re.compile(r"(?<![\w.])(?:x(?:it|test|describe)|(?:it|test|describe|context|suite)\.(?:skip|fixme))\s*\(")),
@@ -215,6 +234,7 @@ class Scan:
         self.csharp = csharp
         self.code = list(text)
         self.comments: dict[int, list[tuple[str, bool]]] = {}
+        self.literal_end = 0
         self._scan(language)
         self.code = "".join(self.code)
 
@@ -232,6 +252,7 @@ class Scan:
 
     def _string(self, start: int, end: int) -> int:
         self._blank(start, end)
+        self.literal_end = end
         return end
 
     def _until(self, token: str, start: int) -> int:
@@ -273,6 +294,11 @@ class Scan:
                 index += 1
         return len(self.text)
 
+    def _regex(self, index: int) -> re.Match[str] | None:
+        """Return the regular expression literal that the slash at `index` opens, if it opens one."""
+        before = "".join(self.code[max(self.literal_end, index - 400) : index])
+        return REGEX_LITERAL.match(self.text, index) if BEFORE_REGEX.search(before) else None
+
     def _scan(self, language: str) -> None:
         """Record each comment and blank comments and string literals, in one pass.
 
@@ -290,7 +316,9 @@ class Scan:
             elif (language == "c" and pair == "//") or (language == "sql" and pair == "--"):
                 index = self._comment(index, self._line_end(index))
             elif language == "c" and character == "\\":
-                index += 2
+                index = self._string(index, min(index + 2, len(text)))
+            elif language == "c" and character == "/" and (literal := self._regex(index)):
+                index = self._string(index, literal.end())
             elif language == "powershell" and pair == "<#":
                 index = self._comment(index, self._until("#>", index + 2))
             elif language == "powershell" and pair in ('@"', "@'") and text[index + 2 : index + 3] == "\n":
@@ -467,13 +495,13 @@ def _table(name: str) -> str:
     return name.split(".")[-1].strip().strip("[]").lower()
 
 
-def _top_level_segments(code: str, start: int, end: int) -> list[tuple[int, str]]:
+def _top_level_segments(code: str, start: int, end: int, opening: str = "(", closing: str = ")") -> list[tuple[int, str]]:
     segments, depth, segment_start = [], 0, start
     for index in range(start, end):
         character = code[index]
-        if character == "(":
+        if character in opening:
             depth += 1
-        elif character == ")":
+        elif character in closing:
             depth -= 1
         elif character == "," and depth == 0:
             segments.append((segment_start, code[segment_start:index]))
@@ -540,6 +568,41 @@ def key_column_findings(path: str, scan: Scan, added: set[int]) -> list[dict]:
     return findings
 
 
+def limit_constant_findings(path: str, code: str, added: set[int]) -> list[dict]:
+    """Return a finding for each JavaScript test call that takes a constant holding a timeout or retry option.
+
+    The constant is an argument of the call after its title, or spread in an
+    object that is one. The arguments of `test.each(rows)(...)` are those of its
+    last call. The line of the constant decides whether it is added. A call on
+    one line is also matched as text, because an unrecognized regular
+    expression can hide where the call ends.
+    """
+    names = LIMIT_CONSTANT.findall(code)
+    if not names:
+        return []
+    constant = f"({'|'.join(names)})"
+    one_line = re.compile(
+        rf"\b(?:it|test|describe)(?:\.\w+)*\s*\((?:[^(){{}}]*,\s*{constant}\s*[,)]|.*[)}}]\s*,\s*{constant}\s*\)\s*;?\s*$)"
+    )
+    found = {}
+    for number, line in enumerate(code.split("\n"), 1):
+        if number in added and (match := one_line.search(line)):
+            found[number] = match[1] or match[2]
+    limit = re.compile(rf"\s*(?:\{{(?:[^{{}}]|\{{[^{{}}]*\}})*?\.\.\.\s*)?{constant}\s*(?:[,}}]|$)")
+    for call in TEST_CALL.finditer(code):
+        opening = call.end() - 1
+        closing = _closing_parenthesis(code, opening)
+        while following := NEXT_CALL.match(code, closing + 1):
+            opening = following.end() - 1
+            closing = _closing_parenthesis(code, opening)
+        for start, argument in _top_level_segments(code, opening + 1, closing, "([{", ")]}")[1:]:
+            match = limit.match(argument)
+            number = code.count("\n", 0, start + match.start(1)) + 1 if match else 0
+            if number in added:
+                found[number] = match[1]
+    return [finding(path, number, RETRY, name) for number, name in found.items()]
+
+
 def timing_findings(path: str, scan: Scan, added: set[int], dialect: str) -> list[dict]:
     """Return a finding for each fixed wait, clock-polling loop, retry or timeout option, and untracked skip on an added line.
 
@@ -548,7 +611,7 @@ def timing_findings(path: str, scan: Scan, added: set[int], dialect: str) -> lis
     passes when its line names a `REAL_TIME_*`, `real_time_*` or `RealTime*` value, the way to state that real time is the case's subject.
     """
     code_lines, text_lines = scan.code.split("\n"), scan.text.split("\n")
-    findings = []
+    findings = limit_constant_findings(path, scan.code, added) if dialect == "js" else []
     for number in sorted(added):
         if number > len(code_lines):
             continue
@@ -628,23 +691,40 @@ def std_stream_mock_findings(path: str, text: str, added: set[int]) -> list[dict
         return []
     scopes: dict[ast.AST, ast.AST] = {}
     for scope in ast.walk(tree):
-        if isinstance(scope, (ast.Module, ast.FunctionDef, ast.AsyncFunctionDef)):
+        if isinstance(scope, (ast.Module, ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)):
             for child in ast.walk(scope):
                 if child is not scope:
                     scopes[child] = scope
+    comprehension_names = {
+        id(name)
+        for comprehension in ast.walk(tree) if isinstance(comprehension, ast.comprehension)
+        for name in ast.walk(comprehension.target)
+    }
     mocked: dict[ast.AST, set[str]] = {}
     assigned: dict[ast.AST, set[str]] = {}
+    declared_global: dict[ast.AST, set[str]] = {}
     for node in ast.walk(tree):
-        if isinstance(node, ast.Assign):
+        if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Store) and id(node) not in comprehension_names:
+            assigned.setdefault(scopes.get(node, tree), set()).add(node.id)
+        elif isinstance(node, ast.Global):
+            declared_global.setdefault(scopes.get(node, tree), set()).update(node.names)
+        elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)):
+            arguments = node.args
+            every = [*arguments.posonlyargs, *arguments.args, *arguments.kwonlyargs, arguments.vararg, arguments.kwarg]
+            assigned.setdefault(node, set()).update(argument.arg for argument in every if argument is not None)
+        if isinstance(node, ast.Assign) and _is_mock(node.value, set()):
             names = {target.id for target in node.targets if isinstance(target, ast.Name)}
-            assigned.setdefault(scopes.get(node, tree), set()).update(names)
-            if _is_mock(node.value, set()):
-                mocked.setdefault(scopes.get(node, tree), set()).update(names)
+            mocked.setdefault(scopes.get(node, tree), set()).update(names)
 
     def visible(scope: ast.AST) -> set[str]:
-        """Mock names of `scope`, plus the module's that `scope` does not assign itself."""
+        """Mock names of `scope`, plus those of its enclosing scopes that `scope` does not bind itself."""
         own = mocked.get(scope, set())
-        return own if scope is tree else own | (mocked.get(tree, set()) - assigned.get(scope, set()))
+        if scope is tree:
+            return own
+        declared = declared_global.get(scope, set())
+        local = assigned.get(scope, set()) - declared
+        enclosing = visible(scopes.get(scope, tree))
+        return own | (enclosing - local) | (mocked.get(tree, set()) & declared)
 
     findings = []
     for node in ast.walk(tree):

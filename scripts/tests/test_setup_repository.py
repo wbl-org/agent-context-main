@@ -1,15 +1,18 @@
 from __future__ import annotations
 
+import base64
 import importlib.util
 import json
 import os
 import py_compile
+import shutil
 import subprocess
 import unittest
 from unittest import mock
 from pathlib import Path
 
 from scripts.tests.test_setup_core import (
+    ROOT,
     SetupTestCase,
     backups,
     read_marker,
@@ -544,6 +547,137 @@ class RepositoryTests(SetupTestCase):
                 self.assertEqual(result["head"], target)
                 self.assertEqual(run_git("-C", str(self.repo), "rev-parse", "HEAD"), target)
                 self.assertFalse([warning for warning in result["warnings"] if "origin/main" in warning])
+
+
+MERGED_BATCH = "0cf9c0fa1cd6e1f77346330c52a91c44d0647295"
+MERGE_OVER_DIRECT_PUSH = "05408a63c"
+DIRECT_PUSH = "1028f64a3"
+
+
+@unittest.skipUnless(os.name == "nt" or shutil.which("gpg"), "GnuPG is required")
+class GitHubMergeSignatureTests(SetupTestCase):
+    def setUp(self):
+        super().setUp()
+        keyring = self.base / "empty-keyring"
+        keyring.mkdir()
+        scratch = mock.patch.dict(os.environ, {"GNUPGHOME": str(keyring)})
+        scratch.start()
+        self.addCleanup(scratch.stop)
+        self.checkout = self.base / "checkout"
+        run_git("init", "-q", "-b", "main", str(self.checkout))
+        objects = run_git("-C", str(ROOT), "rev-parse", "--path-format=absolute", "--git-path", "objects")
+        (self.checkout / ".git/objects/info/alternates").write_text(objects + "\n", encoding="utf-8", newline="\n")
+        history = subprocess.run(
+            ["git", "-C", str(self.checkout), "rev-list", "--quiet", f"{DIRECT_PUSH}^", MERGE_OVER_DIRECT_PUSH, MERGED_BATCH],
+            capture_output=True, check=False,
+        )
+        if history.returncode != 0:
+            self.skipTest("the checkout does not hold the history these tests read")
+        self.signers = self.base / "allowed-signers"
+        self.signers.write_text("", encoding="utf-8")
+        self.git("config", "agentcontext.allowedSignersFile", str(self.signers))
+        self.git("config", "--local", "agentcontext.syncSignaturePolicy", "warn")
+
+    def git(self, *arguments):
+        return run_git("-C", str(self.checkout), *arguments)
+
+    def signed(self, local, fetched, sync_mode=True):
+        self.git("update-ref", "refs/heads/main", self.git("rev-parse", local))
+        return repository.fetched_head_signed(str(self.checkout), self.git("rev-parse", fetched), sync_mode)
+
+    def rewrite(self, commit, old, new):
+        content = subprocess.run(
+            ["git", "-C", str(self.checkout), "cat-file", "commit", commit], capture_output=True, check=True
+        ).stdout
+        self.assertIn(old, content)
+        written = subprocess.run(
+            ["git", "-C", str(self.checkout), "hash-object", "-t", "commit", "-w", "--stdin"],
+            input=content.replace(old, new, 1), capture_output=True, check=True,
+        )
+        return written.stdout.decode().strip()
+
+    def assert_unverified(self, result, commit):
+        named = self.git("rev-parse", commit)[:12]
+        self.assertEqual(result, (False, f"commit {named} has no valid signature of an allowed signer", True))
+
+    def test_advisory_sync_accepts_a_merge_signed_by_github(self):
+        self.assertEqual(self.signed(f"{MERGED_BATCH}^1", MERGED_BATCH), (True, "", False))
+
+    def test_a_github_merge_stays_unverified_outside_advisory_sync(self):
+        self.assertEqual(self.signed(f"{MERGED_BATCH}^1", MERGED_BATCH, sync_mode=False)[::2], (False, False))
+        self.git("config", "--local", "--unset", "agentcontext.syncSignaturePolicy")
+        self.assertEqual(self.signed(f"{MERGED_BATCH}^1", MERGED_BATCH)[::2], (False, False))
+
+    @unittest.skipUnless(shutil.which("ssh-keygen"), "ssh-keygen is required to sign the fixture commit")
+    def test_an_allowed_signature_covers_the_history_under_it(self):
+        key = self.base / "signing-key"
+        subprocess.run(["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", str(key)], check=True, capture_output=True)
+        signed = self.git(
+            "-c", "gpg.format=ssh", "-c", f"user.signingkey={key}", "commit-tree", "-S", "-p", DIRECT_PUSH, "-m", "signed",
+            f"{DIRECT_PUSH}^{{tree}}",
+        )
+        self.assertEqual(self.signed(f"{DIRECT_PUSH}^", signed, sync_mode=False)[::2], (False, False))
+        self.git("update-ref", "refs/heads/main", self.git("rev-parse", f"{DIRECT_PUSH}^"))
+
+        def unverified():
+            return repository._unverified_pending_commit(str(self.checkout), signed, str(self.signers))
+
+        self.assertEqual(unverified(), signed)
+        self.signers.write_text(f"fixture@example.invalid {key.with_suffix('.pub').read_text(encoding='utf-8')}", encoding="utf-8")
+        self.assertIsNone(unverified())
+        self.assertEqual(self.signed(f"{DIRECT_PUSH}^", signed, sync_mode=False), (True, "", False))
+
+    def test_an_openpgp_key_of_the_keyring_does_not_verify_a_head(self):
+        keyring = self.base / "keyring"
+        keyring.mkdir()
+        armored = repository.GITHUB_KEY_FILE.read_text(encoding="ascii").split("\n\n", 1)[1]
+        (keyring / "pubring.gpg").write_bytes(base64.b64decode(armored.split("\n=", 1)[0]))
+        with mock.patch.dict(os.environ, {"GNUPGHOME": str(keyring)}):
+            self.git("verify-commit", MERGED_BATCH)
+            self.assertEqual(self.signed(f"{MERGED_BATCH}^1", MERGED_BATCH, sync_mode=False)[::2], (False, False))
+            self.assert_unverified(self.signed(f"{DIRECT_PUSH}^", MERGE_OVER_DIRECT_PUSH), DIRECT_PUSH)
+            self.git("config", "--local", "--unset", "agentcontext.syncSignaturePolicy")
+            self.assertEqual(self.signed(f"{MERGED_BATCH}^1", MERGED_BATCH)[::2], (False, False))
+
+    def test_a_gap_in_the_listed_commits_keeps_the_warning(self):
+        head = self.git("rev-parse", MERGE_OVER_DIRECT_PUSH)
+        parents = self.git("log", "-1", "--format=%P", head)
+        github = repository.GITHUB_KEY_FINGERPRINT
+        merge = f"{head}|U|{github}|{github}|{parents}"
+        other = f"{MERGED_BATCH}|U|{github}|{github}|{parents}"
+        for listed, reaches_head, expected in (
+            ([merge], 0, None), ([merge], 1, head), ([merge, other], 0, head), ([other], 0, head),
+        ):
+            with self.subTest(listed=listed, reaches_head=reaches_head), mock.patch.object(
+                repository, "git_result", side_effect=[(0, listed), (reaches_head, [])]
+            ):
+                self.assertEqual(
+                    repository._unverified_pending_commit(str(self.checkout), head, str(self.signers)), expected
+                )
+
+    def test_more_pending_commits_than_the_limit_keep_the_warning(self):
+        local = f"{DIRECT_PUSH}^"
+        self.git("update-ref", "refs/heads/main", self.git("rev-parse", DIRECT_PUSH))
+        merge = self.git("rev-parse", MERGE_OVER_DIRECT_PUSH)
+        with mock.patch.object(repository, "PENDING_COMMIT_LIMIT", 1):
+            self.assertEqual(self.signed(DIRECT_PUSH, merge), (True, "", False))
+            self.assert_unverified(self.signed(local, merge), merge)
+
+    def test_a_changed_merge_keeps_the_warning(self):
+        forged = self.rewrite(MERGED_BATCH, b"integration batch 2", b"integration batch 3")
+        self.assert_unverified(self.signed(f"{MERGED_BATCH}^1", forged), forged)
+
+    def test_an_unsigned_direct_push_under_a_github_merge_keeps_the_warning(self):
+        self.assert_unverified(self.signed(f"{DIRECT_PUSH}^", MERGE_OVER_DIRECT_PUSH), DIRECT_PUSH)
+        self.assertEqual(self.signed(DIRECT_PUSH, MERGE_OVER_DIRECT_PUSH), (True, "", False))
+
+    def test_a_github_signature_on_a_commit_that_is_not_a_merge_keeps_the_warning(self):
+        (self.checkout / ".git/shallow").write_text(MERGED_BATCH + "\n", encoding="utf-8", newline="\n")
+        self.assert_unverified(self.signed(DIRECT_PUSH, MERGED_BATCH), MERGED_BATCH)
+
+    def test_a_missing_key_file_keeps_the_warning(self):
+        with mock.patch.object(repository, "GITHUB_KEY_FILE", self.base / "absent.asc"):
+            self.assert_unverified(self.signed(f"{MERGED_BATCH}^1", MERGED_BATCH), MERGED_BATCH)
 
 
 if __name__ == "__main__":

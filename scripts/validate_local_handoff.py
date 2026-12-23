@@ -7,8 +7,12 @@ when `.agents/evidence-store.json` is configured (a directory holding the
 `receipt.json` of `evidence_store.py sync`), else in the local Agent Context
 checkout:
 
-- checkout: the repository root is the Git top level, and `--base` is an
-  ancestor of HEAD;
+- checkout: the repository root, or `--target-root` for a run of another
+  repository such as an application, is the Git top level, and `--base` is an
+  ancestor of its HEAD. A target root must hold the run's target repository
+  (its `origin` names it), and the run record must be in an evidence snapshot;
+  `--repository-root` stays the Agent Context checkout that the governance
+  files come from;
 - run record: the strict schema-3 checks of `dev_run.py validate`;
 - lifecycle: `.agents/lifecycle.json` maps the record's runtime profile to
   `local-agent-handoff`, and a `lifecycle.maintainerMode` label is exactly
@@ -22,12 +26,17 @@ checkout:
   and untracked; a path that only a merge of another branch, such as the
   base branch, brought in is not a change of the run), plus, for a snapshot, its files that are new or differ from
   its receipt head, must include the run record, the run's own plan, every
-  `filesModified` path when the target is Agent Context itself, and every
+  `filesModified` path when the checkout holds the target (Agent Context itself,
+  or the target root), and every
   `--include` path. A `filesModified` path also counts when the merge on
-  `origin/main` of the record's `target.pullRequest` changed it. A snapshot file already published unchanged at the
-  receipt head, such as the plan, is persisted and not required. Any other changed path is unrelated work and
-  fails unless `--allow-unrelated` is given; it is listed either way, so the
-  handoff names exact candidate paths and leaves the rest untouched.
+  `origin/main`, or on the default branch `origin/HEAD` names, of the record's
+  `target.pullRequest` changed it, or when a commit of that pull request changed
+  it and one of those branches contains the recorded
+  `sourceSnapshot.processedHead`, as after an integration batch. A
+  snapshot file already published unchanged at the receipt head, such as the
+  plan, is persisted and not required. Any other changed path is unrelated
+  work and fails unless `--allow-unrelated` is given; it is listed either way,
+  so the handoff names exact candidate paths and leaves the rest untouched.
 
 The handoff never persists anything: the output always reports
 `remotePersistence: pending/delegated`. A publisher acting afterwards must
@@ -54,7 +63,7 @@ from pathlib import Path
 
 from classify_changed_paths import is_forbidden_tracked
 from compact_receipt import change_errors
-from dev_run import DevRunError, load_index, record_errors
+from dev_run import SHA_PATTERN, DevRunError, checkout_origin, load_index, record_errors
 from evidence_store import EvidenceError, blob_id, configured_store, logical_path, safe_file, snapshot_store_root
 from project_development_state import ProjectionError, render_target
 from repository_identity import AGENT_CONTEXT_REPOSITORY, same_repository
@@ -90,6 +99,14 @@ def checkout_identity(root: Path, base: str) -> dict[str, object]:
     return {"head": head, "branch": branch, "base": base_sha, "baseIsAncestor": ancestor}
 
 
+def _committed_paths(root: Path, *revisions: str) -> set[str]:
+    """Paths that the first-parent commits of `revisions` changed; a merge counts only where it differs from every parent."""
+    output = git(
+        root, "log", "--no-show-signature", "--first-parent", "-c", "--name-only", "--no-renames", "-z", "--format=", *revisions, "--",
+    ).stdout
+    return {path.lstrip("\n") for path in _paths(output)}
+
+
 def changed_paths(root: Path, base_sha: str) -> set[str]:
     """Paths the run changed from `base_sha`, plus untracked paths eligible for Git.
 
@@ -101,37 +118,61 @@ def changed_paths(root: Path, base_sha: str) -> set[str]:
     run's change.
     """
     tracked = _paths(git(root, "diff", "--name-only", "--no-renames", "-z", base_sha, "--").stdout)
-    committed = git(
-        root, "log", "--no-show-signature", "--first-parent", "-c", "--name-only", "--no-renames", "-z", "--format=",
-        f"{base_sha}..HEAD", "--",
-    ).stdout
     uncommitted = git(root, "diff", "--name-only", "--no-renames", "-z", "HEAD", "--").stdout
-    touched = {path.lstrip("\n") for path in _paths(committed)} | _paths(uncommitted)
+    touched = _committed_paths(root, f"{base_sha}..HEAD") | _paths(uncommitted)
     untracked = git(root, "ls-files", "--others", "--exclude-standard", "-z").stdout
     return (tracked & touched) | {path for path in _paths(untracked) if is_untracked_worktree_path(root / path)}
 
 
-def merged_paths(root: Path, base_sha: str, pull_request: object) -> set[str]:
-    """Paths that the merge of `pull_request` changed and that still differ from `base_sha`.
+def _branch_paths(root: Path, base_sha: str, head: object, refs: list[str]) -> set[str]:
+    """Paths that the branch ending at `head` changed since `base_sha`, once HEAD and one of `refs` contain `head`.
 
-    The merge commit names the pull request in its subject, and since `base_sha`
-    it is in HEAD and on the first-parent chain of `origin/main`: a merge inside
-    the pull request branch is not on it. Without that ref nothing counts.
+    The branch is the first-parent chain of `head`, down to where it meets the
+    first-parent chain of any of `refs`.
     """
-    if type(pull_request) is not int or git(root, "rev-parse", "--verify", "--quiet", MAIN_REF, allowed=(0, 1)).returncode:
+    if not (isinstance(head, str) and SHA_PATTERN.fullmatch(head)):
+        return set()
+
+    def contains(ref: str) -> bool:
+        return not git(root, "merge-base", "--is-ancestor", head, ref, allowed=(0, 1, 128)).returncode
+
+    if not contains("HEAD") or not any(contains(ref) for ref in refs):
+        return set()
+
+    def chain(ref: str) -> list[str]:
+        return git(root, "rev-list", "--first-parent", f"{base_sha}..{ref}").stdout.split()
+
+    on_main = {commit for ref in refs for commit in chain(ref)}
+    own = [commit for commit in chain(head) if commit not in on_main]
+    return _committed_paths(root, head, f"^{base_sha}", f"^{own[-1]}^@") if own else set()
+
+
+def merged_paths(root: Path, base_sha: str, pull_request: object, head: object = None) -> set[str]:
+    """Paths that `pull_request` landed on a main branch and that still differ from `base_sha`.
+
+    Its merge commit names the pull request in its subject, and since `base_sha`
+    it is in HEAD and on the first-parent chain of `origin/main` or of the
+    remote default branch that `origin/HEAD` names (`main_refs`): a merge inside
+    the pull request branch is not on it. A pull request that landed through an
+    integration batch has no such merge, so the commits of its branch up to
+    `head` count too. Without those refs nothing counts.
+    """
+    refs = main_refs(root) if type(pull_request) is int else []
+    if not refs:
         return set()
     subject = re.compile(rf"Merge pull request #{pull_request} from .*|.*\(#{pull_request}\)")
-    head, main = (
-        dict(
-            line.split(" ", 1)
-            for line in git(root, "log", "--no-show-signature", "--merges", *options, "--format=%H %s", f"{base_sha}..{ref}").stdout.split("\n")
-            if line
-        )
-        for ref, *options in (("HEAD",), (MAIN_REF, "--first-parent"))
-    )
-    landed: set[str] = set()
-    for merge in head.keys() & main.keys():
-        if subject.fullmatch(head[merge]):
+
+    def merges(ref: str, *options: str) -> dict[str, str]:
+        log = git(root, "log", "--no-show-signature", "--merges", *options, "--format=%H %s", f"{base_sha}..{ref}").stdout
+        return dict(line.split(" ", 1) for line in log.split("\n") if line)
+
+    merged = merges("HEAD")
+    main: dict[str, str] = {}
+    for ref in refs:
+        main |= merges(ref, "--first-parent")
+    landed = _branch_paths(root, base_sha, head, refs)
+    for merge in merged.keys() & main.keys():
+        if subject.fullmatch(merged[merge]):
             landed |= _paths(git(root, "diff", "--name-only", "--no-renames", "-z", f"{merge}^1", merge, "--").stdout)
     return landed & _paths(git(root, "diff", "--name-only", "--no-renames", "-z", base_sha, "--").stdout)
 
@@ -145,11 +186,37 @@ def snapshot_root(run_path: Path) -> Path | None:
     return None
 
 
+def _in_scope(path: str, scope: str | None) -> bool:
+    """Whether `path` is the evidence `scope` or inside it."""
+    return scope is not None and (path == scope or path.startswith(scope + "/"))
+
+
+def main_refs(root: Path) -> list[str]:
+    """The fetched remote branches a pull request merges into: the one `origin/HEAD` names, and `origin/main`, when they exist."""
+    named = git(root, "symbolic-ref", "--quiet", "refs/remotes/origin/HEAD", allowed=(0, 1, 128)).stdout.strip()
+    candidates = dict.fromkeys([named, MAIN_REF] if named.startswith("refs/remotes/origin/") else [MAIN_REF])
+    return [ref for ref in candidates if not git(root, "rev-parse", "--verify", "--quiet", ref, allowed=(0, 1)).returncode]
+
+
 def _relative(path: Path, root: Path) -> str:
     try:
         return path.resolve().relative_to(root.resolve()).as_posix()
     except ValueError as error:
         raise HandoffError(f"{path} is not inside the checkout {root}") from error
+
+
+def _verify_target_root(target_root: Path, run_path: Path) -> None:
+    """Stop unless the `origin` of `target_root` names the target repository of the run record at `run_path`."""
+    try:
+        target = json.loads(run_path.read_text(encoding="utf-8")).get("target")
+    except (OSError, UnicodeDecodeError, ValueError, AttributeError):
+        return
+    repository = target.get("repository") if isinstance(target, dict) else None
+    if isinstance(repository, str) and same_repository(repository, AGENT_CONTEXT_REPOSITORY):
+        raise HandoffError("--target-root is for a run of another repository; an Agent Context run is checked in --repository-root")
+    origin = checkout_origin(target_root)
+    if not isinstance(repository, str) or origin is None or not same_repository(origin, repository):
+        raise HandoffError(f"--target-root {target_root} is a checkout of {origin or 'no GitHub origin'}, not of the run's target {repository}")
 
 
 def _lifecycle_errors(record: dict, config: dict) -> tuple[object, list[str]]:
@@ -210,13 +277,26 @@ def validate(
     allow_unrelated: bool,
     projection_dir: Path | None,
     evidence_root: Path | None = None,
+    target_root: Path | None = None,
 ) -> dict[str, object]:
-    """Check the handoff of `run_path` in `root`; a snapshot compares with the evidence store of `evidence_root`, else the checkout whose cache holds it, else `root`."""
+    """Check the handoff of `run_path` in `root`; a snapshot compares with the evidence store of `evidence_root`, else the checkout whose cache holds it, else `root`.
+
+    `target_root` is the checkout of the run's target repository when it is not
+    Agent Context: its changes are the run's, and `root` only provides the
+    governance files.
+    """
     snapshot = snapshot_root(run_path)
     logs_root = snapshot or root
-    if projection_dir is not None and any(projection_dir.resolve().is_relative_to(path.resolve()) for path in {root, logs_root}):
+    work_root = target_root or root
+    if projection_dir is not None and any(
+        projection_dir.resolve().is_relative_to(path.resolve()) for path in {root, logs_root, work_root}
+    ):
         raise HandoffError(f"--projection-dir must be outside the checkout and the snapshot: {projection_dir}")
-    checkout = checkout_identity(root, base)
+    if target_root is not None:
+        if snapshot is None:
+            raise HandoffError("--target-root needs the run record in an evidence snapshot")
+        _verify_target_root(target_root, run_path)
+    checkout = checkout_identity(work_root, base)
     run_relative = _relative(run_path, logs_root)
     try:
         record = json.loads(run_path.read_text(encoding="utf-8"))
@@ -224,6 +304,8 @@ def validate(
         raise HandoffError(f"cannot read the run record {run_relative}: {error}") from error
     if not isinstance(record, dict):
         raise HandoffError(f"the run record {run_relative} is not a JSON object")
+    target = record.get("target")
+    target_repository = target.get("repository") if isinstance(target, dict) else None
     errors = [f"run record: {error}" for error in record_errors(record, run_path.resolve(), load_index(root))]
     if not checkout["baseIsAncestor"]:
         errors.append(f"--base {base} is not an ancestor of HEAD")
@@ -248,7 +330,7 @@ def validate(
     projection, projection_errors = _projection(logs_root, target_directory, run_id, config, projection_dir, snapshot is None)
     errors.extend(projection_errors)
 
-    changed = changed_paths(root, checkout["base"])
+    changed = changed_paths(work_root, checkout["base"])
     evidence_head = None
     evidence_entries = {}
     evidence_scope = None
@@ -265,23 +347,33 @@ def validate(
             evidence_entries = store.entries(evidence_head, evidence_scope)
         except (EvidenceError, KeyError, ValueError) as error:
             raise HandoffError(f"cannot compare the snapshot {snapshot} with its receipt head: {error}") from error
-    expected = {run_relative, *(path.strip().replace("\\", "/").removeprefix("./") for path in includes)}
+    included = {path.strip().replace("\\", "/").removeprefix("./") for path in includes}
+    expected = {run_relative, *included}
     if isinstance(plan_path, str) and plan_path.startswith(f"plans/{run_id}/"):
         expected.add(f"{target_relative}/{plan_path}")
-    target = record.get("target")
-    if isinstance(target, dict) and isinstance(target.get("repository"), str) and same_repository(target["repository"], AGENT_CONTEXT_REPOSITORY):
+    application_paths: set[str] = set()
+    if target_root is not None:
+        application_paths = {path for path in included if not _in_scope(path, evidence_scope)}
+    holds_target = target_root is not None or (
+        isinstance(target_repository, str) and same_repository(target_repository, AGENT_CONTEXT_REPOSITORY)
+    )
+    if holds_target:
         listed = record.get("filesModified")
         if isinstance(listed, list):
             if not all(isinstance(path, str) for path in listed):
                 errors.append("filesModified entries must be repository-relative paths")
             modified = {path for path in listed if isinstance(path, str)}
+            if target_root is not None:
+                application_paths |= {path for path in modified if not _in_scope(path, evidence_scope)}
             expected |= modified
-            changed |= merged_paths(root, checkout["base"], target.get("pullRequest")) & modified
+            source = record.get("sourceSnapshot")
+            head = source.get("processedHead") if isinstance(source, dict) else None
+            changed |= merged_paths(work_root, checkout["base"], target.get("pullRequest"), head) & modified
     # A local file proves persistence only when its exact bytes exist at the
     # receipt head and its path is inside the scope the publisher can accept.
     persisted = []
     if snapshot is not None:
-        for path in sorted(expected):
+        for path in sorted(expected - application_paths):
             if not path.startswith("logs/"):
                 continue
             if path != evidence_scope and not path.startswith(evidence_scope + "/"):
@@ -306,6 +398,7 @@ def validate(
 
     return {
         "repositoryRoot": str(root),
+        "targetRoot": str(target_root) if target_root is not None else None,
         "checkout": {key: checkout[key] for key in ("head", "branch", "base")},
         "evidenceSnapshot": {"root": str(snapshot), "head": evidence_head} if snapshot is not None else None,
         "run": {
@@ -313,7 +406,7 @@ def validate(
             "runId": run_id,
             "runtimeProfile": record.get("runtimeProfile"),
             "repositoryStatus": record.get("repositoryStatus"),
-            "targetRepository": target.get("repository") if isinstance(target, dict) else None,
+            "targetRepository": target_repository,
         },
         "lifecycleMode": mode,
         "plan": plan,
@@ -337,8 +430,14 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--evidence-root", help="Checkout whose evidence store synchronized the snapshot; defaults to the checkout whose cache holds it, else --repository-root"
     )
-    parser.add_argument("--base", default="HEAD", help="Commit the run started from; defaults to HEAD")
-    parser.add_argument("--include", action="append", default=[], help="Another changed path the handoff persists (repeatable)")
+    parser.add_argument(
+        "--target-root",
+        help="Checkout of the run's target repository when it is not Agent Context, such as an application worktree; the record must be in an evidence snapshot",
+    )
+    parser.add_argument("--base", default="HEAD", help="Commit the run started from, in --target-root when given; defaults to HEAD")
+    parser.add_argument(
+        "--include", action="append", default=[], help="Another changed path the handoff persists, in the inspected checkout: --target-root when given (repeatable)"
+    )
     parser.add_argument("--allow-unrelated", action="store_true", help="List unrelated changed paths without failing")
     parser.add_argument("--projection-dir", help="Directory outside the checkout for the derived state projection")
     return parser
@@ -350,7 +449,10 @@ def main(argv: list[str] | None = None) -> int:
     projection_dir = Path(args.projection_dir) if args.projection_dir else None
     evidence_root = Path(args.evidence_root) if args.evidence_root else None
     try:
-        result = validate(root, Path(args.run), args.base, args.include, args.allow_unrelated, projection_dir, evidence_root)
+        result = validate(
+            root, Path(args.run), args.base, args.include, args.allow_unrelated, projection_dir, evidence_root,
+            Path(args.target_root) if args.target_root else None,
+        )
     except (HandoffError, DevRunError, LifecycleError, OSError) as error:
         print(str(error), file=sys.stderr)
         return 2
