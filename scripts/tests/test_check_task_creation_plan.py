@@ -188,6 +188,29 @@ class CheckTaskCreationPlanTests(unittest.TestCase):
         code, result = run(str(self.directory / "missing.md"))
         self.assertEqual((code, "error" in result), (2, True))
 
+    def test_the_command_line_scans_every_reading_of_the_file(self):
+        def run(data: bytes) -> tuple[int, dict]:
+            self.path.write_bytes(data)
+            output = io.StringIO()
+            with contextlib.redirect_stdout(output):
+                code = check_task_creation_plan.main([str(self.path), "--for-creation"])
+            return code, json.loads(output.getvalue())
+
+        token = "ghp" + "_" + "A1b2" * 10
+        with_token = PLAN.replace("## Handoff\n", f"## Handoff\n- {token}: x\n")
+        self.assertEqual(run(PLAN.encode("utf-16"))[0], 0)
+        self.assertEqual(run(PLAN.replace("## Handoff\n", "## Handoff\n- caf\xe9: x\n").encode("cp1252"))[0], 2)
+        for label, data in (
+            ("utf-16", with_token.encode("utf-16")),
+            ("utf-16-le without a mark", with_token.encode("utf-16-le")),
+            ("NUL inside the value", with_token.replace(token, token[:6] + "\0" + token[6:]).encode("utf-8")),
+        ):
+            with self.subTest(label):
+                code, result = run(data)
+                self.assertEqual(code, 1)
+                self.assertTrue(any("holds a credential" in finding for finding in result["findings"]), result["findings"])
+                self.assertNotIn(token, json.dumps(result))
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -53,6 +53,11 @@ def _is_text(value: object) -> bool:
     return isinstance(value, str) and bool(value.strip())
 
 
+def _names_key(value: object, mapping: dict) -> bool:
+    """Whether `value` is a key of `mapping`; a list or an object never is, rather than raising TypeError."""
+    return isinstance(value, str) and value in mapping
+
+
 def _validate(data: object, path: Path) -> dict:
     label = f"Permission registry {path}"
     _require(isinstance(data, dict), f"{label} must contain a JSON object")
@@ -63,7 +68,7 @@ def _validate(data: object, path: Path) -> dict:
         _require(_is_text(name) and _is_text(text), f"{label} has an invalid action class '{name}'")
     profiles = data.get("profiles")
     _require(isinstance(profiles, dict) and profiles, f"{label} needs profiles")
-    _require(data.get("defaultProfile") in profiles, f"{label} defaultProfile must name a profile")
+    _require(_names_key(data.get("defaultProfile"), profiles), f"{label} defaultProfile must name a profile")
     for name, profile in profiles.items():
         where = f"{label} profile '{name}'"
         _require(isinstance(profile, dict), f"{where} must be an object")
@@ -71,11 +76,11 @@ def _validate(data: object, path: Path) -> dict:
         ask = profile.get("askBefore")
         _require(isinstance(ask, list), f"{where} needs an askBefore list")
         for action in ask:
-            _require(action in classes, f"{where} asks before unknown action class '{action}'")
+            _require(_names_key(action, classes), f"{where} asks before unknown action class '{action}'")
         refuse = profile.get("refuseWithoutPriorAuthorization", [])
         _require(isinstance(refuse, list), f"{where} refuseWithoutPriorAuthorization must be a list")
         for action in refuse:
-            _require(action in classes, f"{where} refuses unknown action class '{action}'")
+            _require(_names_key(action, classes), f"{where} refuses unknown action class '{action}'")
             _require(action not in ask, f"{where} both asks before and refuses '{action}'")
         _require(
             isinstance(profile.get("skillOwnedPublication", False), bool),
@@ -110,7 +115,7 @@ def _validate(data: object, path: Path) -> dict:
         _require(isinstance(assignment, dict), f"{label} has an invalid assignment")
         user = assignment.get("windowsUser")
         _require(_is_text(user), f"{label} has an assignment without windowsUser")
-        _require(assignment.get("profile") in profiles, f"{label} assigns '{user}' to an unknown profile")
+        _require(_names_key(assignment.get("profile"), profiles), f"{label} assigns '{user}' to an unknown profile")
         folded = str(user).casefold()
         _require(folded not in seen_users, f"{label} assigns '{user}' twice")
         seen_users.add(folded)
@@ -119,7 +124,7 @@ def _validate(data: object, path: Path) -> dict:
     seen_prefixes: set[tuple[str, ...]] = set()
     for command in commands:
         _require(isinstance(command, dict), f"{label} has an invalid dangerous command")
-        _require(command.get("class") in classes, f"{label} has a dangerous command of unknown class")
+        _require(_names_key(command.get("class"), classes), f"{label} has a dangerous command of unknown class")
         prefix = command.get("prefix")
         claude_only = command.get("claudeOnly", False)
         _require(isinstance(claude_only, bool), f"{label} has a dangerous command whose claudeOnly is not a boolean")
@@ -210,7 +215,7 @@ def _validate(data: object, path: Path) -> dict:
             isinstance(grant, dict)
             and _is_text(grant.get("skill"))
             and _is_text(grant.get("effect"))
-            and grant.get("class") in classes,
+            and _names_key(grant.get("class"), classes),
             f"{label} has an everyProfileGrants entry without a skill, an effect or a known class",
         )
     publication = data.get("automaticPublication", [])
@@ -239,7 +244,7 @@ def _validate(data: object, path: Path) -> dict:
             f"{label} protected repository '{repository}' needs a non-empty classes list",
         )
         for action in entry_classes:
-            _require(action in classes, f"{label} protected repository '{repository}' names unknown class '{action}'")
+            _require(_names_key(action, classes), f"{label} protected repository '{repository}' names unknown class '{action}'")
     return data
 
 

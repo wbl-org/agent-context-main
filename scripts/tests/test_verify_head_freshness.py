@@ -417,7 +417,7 @@ class RemoteRefTests(unittest.TestCase):
         self.assertEqual([name for name, _ in network], ["ls-remote", "fetch"])
         for name, options in network:
             with self.subTest(name):
-                self.assertEqual((options["env"]["GIT_TERMINAL_PROMPT"], options["env"]["GCM_INTERACTIVE"]), ("0", "never"))
+                self.assertEqual((options["env"]["GIT_TERMINAL_PROMPT"], options["env"]["GCM_INTERACTIVE"], options["env"]["GIT_ASKPASS"]), ("0", "never", ""))
                 self.assertEqual(options["timeout"], verify_head_freshness.NETWORK_TIMEOUT_SECONDS)
                 self.assertIs(options["stdin"], subprocess.DEVNULL)
                 self.assertNotIn("capture_output", options)

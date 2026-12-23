@@ -665,6 +665,17 @@ class CommandLineTests(unittest.TestCase):
         self.assertEqual((1, 1), (code, report["checkedFiles"]))
         self.assertEqual(["tests/test_orders.py"], [item["path"] for item in report["findings"]])
 
+    def test_a_committed_utf16_file_is_checked_like_the_working_tree(self):
+        (self.root / "tests").mkdir()
+        (self.root / "tests" / "test_wide.py").write_bytes("value = 1  # note\n".encode("utf-16"))
+        git(self.root, "add", "--all")
+        git(self.root, "commit", "--quiet", "-m", "test: add a wide file")
+        for arguments in ((), ("--head", "HEAD")):
+            with self.subTest(arguments=arguments):
+                code, report, _ = run("--repository", str(self.root), "--base", self.base, *arguments)
+                self.assertEqual((1, 1), (code, report["checkedFiles"]))
+                self.assertEqual([("tests/test_wide.py", 1, "test-comment")], [(item["path"], item["line"], item["rule"]) for item in report["findings"]])
+
     def test_committed_docstring_exits_1(self):
         self.write("scripts/tests/test_orders.py", 'def test_total():\n    """Checks the total."""\n    assert True\n')
         git(self.root, "add", "--all")

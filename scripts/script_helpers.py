@@ -32,6 +32,7 @@ from typing import BinaryIO
 
 FULL_COMMIT = re.compile(r"[0-9a-f]{40}")
 GIT_TIMEOUT_SECONDS = 120
+NETWORK_GIT_TIMEOUT_SECONDS = 120
 _CLEANUP_TIMEOUT = 5
 _SCOPE_ROOT = "_AGENT_CONTEXT_COMMAND_ROOT"
 _SCOPE_PARENT = "_AGENT_CONTEXT_COMMAND_SCOPE"
@@ -956,6 +957,60 @@ def run_git(
     if check and completed.returncode not in allowed:
         raise error(f"git {' '.join(arguments)} failed: {completed.stderr.strip()}")
     return completed
+
+
+def network_git_environment(root: Path) -> dict[str, str]:
+    """The environment of a Git command that reaches a remote: it fails rather than waits for an answer.
+
+    `GIT_TERMINAL_PROMPT=0` stops only the terminal prompt and `GCM_INTERACTIVE=never` the credential
+    manager's window. An empty `GIT_ASKPASS` also keeps Git from running `core.askPass` or `SSH_ASKPASS`
+    (an editor terminal sets one), and `SSH_ASKPASS_REQUIRE=never` keeps ssh from running one. When no SSH
+    program is configured (`GIT_SSH_COMMAND`, `GIT_SSH` or `core.sshCommand`), ssh runs in batch mode, so a
+    passphrase or host-key question fails too; a configured one is kept as it is, as setup does.
+    """
+    environment = {
+        **os.environ,
+        "GIT_TERMINAL_PROMPT": "0",
+        "GCM_INTERACTIVE": "never",
+        "GIT_ASKPASS": "",
+        "SSH_ASKPASS_REQUIRE": "never",
+    }
+    if not environment.get("GIT_SSH_COMMAND", "").strip() and not environment.get("GIT_SSH", "").strip():
+        try:
+            configured = run_git(root, "config", "--get", "core.sshCommand", check=False).stdout.strip()
+        except RuntimeError:
+            return environment
+        if not configured:
+            environment["GIT_SSH_COMMAND"] = "ssh -o BatchMode=yes"
+    return environment
+
+
+def run_network_git(root: Path, *arguments: str, capture_stdout: bool = False) -> tuple[int, str, str]:
+    """Run `git -C <root> <arguments>` against a remote; return its exit code, standard output and error output.
+
+    It runs in `network_git_environment` with no standard input, for at most `NETWORK_GIT_TIMEOUT_SECONDS`
+    (`subprocess.TimeoutExpired` past it). The output goes to files rather than pipes: on Windows, a remote
+    helper that outlives a killed Git would hold a pipe open and keep the call waiting past its timeout.
+    Standard output is discarded unless `capture_stdout`.
+    """
+    environment = network_git_environment(root)
+    with tempfile.TemporaryFile() as stdout, tempfile.TemporaryFile() as stderr:
+        completed = subprocess.run(
+            ["git", "-C", str(root), *arguments],
+            stdin=subprocess.DEVNULL,
+            stdout=stdout if capture_stdout else subprocess.DEVNULL,
+            stderr=stderr,
+            env=environment,
+            timeout=NETWORK_GIT_TIMEOUT_SECONDS,
+            check=False,
+        )
+        stdout.seek(0)
+        stderr.seek(0)
+        return (
+            completed.returncode,
+            stdout.read().decode("utf-8", errors="replace"),
+            stderr.read().decode("utf-8", errors="replace"),
+        )
 
 
 def git_output(root: Path | None, *arguments: str, error: type[Exception] = RuntimeError) -> str:

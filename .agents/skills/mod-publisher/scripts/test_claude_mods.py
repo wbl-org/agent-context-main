@@ -7,6 +7,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -897,6 +898,25 @@ class RedactionTests(unittest.TestCase):
             cm.redact_credentials(f"cloning https://{CANARY}@example.test/acme/marketplace.git failed"),
             f"cloning {PLAIN_SOURCE} failed",
         )
+
+    def test_a_url_glued_to_a_word_loses_its_credentials(self) -> None:
+        self.assertEqual(
+            cm.redact_credentials(f"x_https://someone:{CANARY}@example.test/acme/marketplace.git"),
+            f"x_{PLAIN_SOURCE}",
+        )
+
+    def test_a_scheme_longer_than_the_bound_still_loses_its_credentials(self) -> None:
+        redacted = cm.redact_credentials(f"{'a' * 40}https://someone:{CANARY}@example.test/acme/marketplace.git")
+
+        self.assertNotIn(CANARY, redacted)
+        self.assertNotIn("someone", redacted)
+
+    def test_a_long_dotted_run_is_redacted_in_linear_time(self) -> None:
+        text = "a." * 50_000
+        started = time.perf_counter()
+
+        self.assertEqual(cm.redact_credentials(text), text)
+        self.assertLess(time.perf_counter() - started, 2)
 
 
 class MainTests(unittest.TestCase):

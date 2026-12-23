@@ -19,7 +19,7 @@ of `jira-task-creator` (`references/workflow.md`) to one `task-creation-plan.md`
 - the assignment is `Strategy: automatic` with `Manual assignee: not permitted`, and nothing resembling a
   Jira account ID appears;
 - the creation owner is `jira-task-creator` and the Jira issue write is `not performed`;
-- `scan_sensitive_content.py` finds no credential.
+- `scan_sensitive_content.py` finds no credential in any reading of the file, UTF-16 and UTF-32 included.
 
 With `--for-creation`, the plan must also be `ready` with both approval fields `approved`: the gate
 `jira-task-creator` applies before its single issue-create. The script never reads or writes Jira, and its
@@ -31,7 +31,8 @@ Usage:
   python scripts/check_task_creation_plan.py <target-directory>/plans/<run-id>/task-creation-plan.md
   python scripts/check_task_creation_plan.py <plan> --for-creation
 
-Exit status: 0 when the plan passes, 1 when it does not, 2 when it cannot be read.
+Exit status: 0 when the plan passes, 1 when it does not, 2 when it cannot be read or is neither
+UTF-8 nor UTF-16 or UTF-32.
 """
 
 from __future__ import annotations
@@ -44,7 +45,7 @@ from pathlib import Path
 from typing import Any
 
 from project_development_state import RUN_ID_RE
-from scan_sensitive_content import numbered_lines, scan_lines
+from scan_sensitive_content import decode_views, decode_wide, numbered_lines, scan_lines, view_lines
 
 FIELDS = {
     "Plan identity": ("Run ID", "Jira project", "Issue type", "Status", "Approval"),
@@ -163,7 +164,7 @@ def filled(value: Any) -> bool:
     return isinstance(value, str) and bool(value) and not PLACEHOLDER.fullmatch(value)
 
 
-def check(path: Path, text: str, for_creation: bool) -> dict[str, Any]:
+def check(path: Path, text: str, for_creation: bool, views: list[str] | None = None) -> dict[str, Any]:
     text = "\n".join(LINE_END.split(text))
     sections, findings = parse(text)
     for name in SECTIONS:
@@ -242,7 +243,8 @@ def check(path: Path, text: str, for_creation: bool) -> dict[str, Any]:
     for number, line in numbered_lines(text):
         if ACCOUNT_ID.search(line):
             findings.append(f"line {number} holds what looks like a Jira account ID; assignment stays automatic")
-    for finding in scan_lines(str(path), numbered_lines(text)):
+    readings = [text, *("\n".join(LINE_END.split(view)) for view in views or ())]
+    for finding in scan_lines(str(path), view_lines(readings)):
         findings.append(f"line {finding['line']} holds a credential ({finding['rule']})")
 
     creation_ready = not findings and status == "ready" and approval == creation_approval == "approved"
@@ -264,11 +266,13 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--for-creation", action="store_true", help="also require a ready plan with both approvals")
     args = parser.parse_args(argv)
     try:
-        text = args.plan.read_text(encoding="utf-8-sig")
+        data = args.plan.read_bytes()
+        wide = decode_wide(data)
+        text = wide if wide is not None else data.decode("utf-8-sig")
     except (OSError, UnicodeDecodeError) as exc:
         print(json.dumps({"plan": str(args.plan), "error": str(exc)}, indent=2))
         return 2
-    result = check(args.plan, text, args.for_creation)
+    result = check(args.plan, text, args.for_creation, decode_views(data))
     print(json.dumps(result, indent=2))
     return 1 if result["findings"] else 0
 

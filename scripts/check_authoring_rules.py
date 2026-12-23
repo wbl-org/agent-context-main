@@ -118,7 +118,7 @@ import sys
 import warnings
 from pathlib import Path, PurePosixPath
 
-from scan_sensitive_content import ScanError, added_lines, read_text
+from scan_sensitive_content import ScanError, added_lines, decode_text, read_text
 from validate_commit_message import jira_keys
 from script_helpers import run_bounded
 
@@ -768,7 +768,7 @@ def _file_text(root: Path, path: str, head: str | None) -> str | None:
         raise AuthoringError(f"git show {head}:{path} failed: {exc}") from exc
     if completed.returncode != 0:
         raise AuthoringError(f"git show {head}:{path} failed: {completed.stderr.decode('utf-8', 'replace').strip()}")
-    return None if b"\0" in completed.stdout else completed.stdout.decode("utf-8", errors="replace")
+    return decode_text(completed.stdout)
 
 
 def check(root: Path, base: str, head: str | None = None) -> dict:

@@ -57,18 +57,16 @@ from __future__ import annotations
 
 import argparse
 import json
-import os
 import re
 import subprocess
 import sys
-import tempfile
 from pathlib import Path
 
 import script_helpers
 from script_helpers import git_output
 
 SHA_PATTERN = re.compile(r"[0-9a-f]{40}")
-NETWORK_TIMEOUT_SECONDS = 120
+NETWORK_TIMEOUT_SECONDS = script_helpers.NETWORK_GIT_TIMEOUT_SECONDS
 # GitHub's comparison lists at most 300 files and gives no total.
 COMPARE_FILE_LIMIT = 300
 COMPARE_RELATIONS = {"identical": "unchanged", "ahead": "advanced", "behind": "behind", "diverged": "diverged"}
@@ -91,31 +89,12 @@ def _git(root: Path, *arguments: str) -> str:
 
 
 def _network_git(root: Path, *arguments: str) -> str:
-    """Run a Git command that reaches the remote, without prompting for credentials.
-
-    Its output goes to files rather than pipes: on Windows, a remote helper that
-    outlives a killed Git would hold a pipe open and keep the call waiting past
-    its timeout.
-    """
-    environment = {**os.environ, "GIT_TERMINAL_PROMPT": "0", "GCM_INTERACTIVE": "never"}
-    with tempfile.TemporaryFile() as stdout, tempfile.TemporaryFile() as stderr:
-        try:
-            completed = subprocess.run(
-                ["git", "-C", str(root), *arguments],
-                stdin=subprocess.DEVNULL,
-                stdout=stdout,
-                stderr=stderr,
-                env=environment,
-                timeout=NETWORK_TIMEOUT_SECONDS,
-                check=False,
-            )
-        except subprocess.TimeoutExpired:
-            raise FreshnessError(f"git {' '.join(arguments)} timed out after {NETWORK_TIMEOUT_SECONDS} seconds") from None
-        stdout.seek(0)
-        stderr.seek(0)
-        output = stdout.read().decode("utf-8", errors="replace")
-        error = stderr.read().decode("utf-8", errors="replace")
-    if completed.returncode != 0:
+    """Run a Git command that reaches the remote, without prompting for credentials (``run_network_git``)."""
+    try:
+        code, output, error = script_helpers.run_network_git(root, *arguments, capture_stdout=True)
+    except subprocess.TimeoutExpired:
+        raise FreshnessError(f"git {' '.join(arguments)} timed out after {NETWORK_TIMEOUT_SECONDS} seconds") from None
+    if code != 0:
         raise FreshnessError(f"git {' '.join(arguments)} failed: {error.strip()}")
     return output
 

@@ -165,7 +165,7 @@ class ReleaseOutcomeTests(unittest.TestCase):
         self.assertIn(f"git fetch --quiet --tags -- origin timed out after {verify_release_outcome.FETCH_TIMEOUT_SECONDS} seconds", error)
         ((command, options),) = calls
         self.assertEqual(command[3:], ["fetch", "--quiet", "--tags", "--", "origin"])
-        self.assertEqual((options["env"]["GIT_TERMINAL_PROMPT"], options["env"]["GCM_INTERACTIVE"]), ("0", "never"))
+        self.assertEqual((options["env"]["GIT_TERMINAL_PROMPT"], options["env"]["GCM_INTERACTIVE"], options["env"]["GIT_ASKPASS"]), ("0", "never", ""))
         self.assertEqual(options["timeout"], verify_release_outcome.FETCH_TIMEOUT_SECONDS)
         self.assertIs(options["stdin"], subprocess.DEVNULL)
         self.assertNotIn("capture_output", options)

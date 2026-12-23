@@ -36,16 +36,15 @@ import json
 import os
 import subprocess
 import sys
-import tempfile
 from pathlib import Path
 
 from agent_context_release import ReleaseError, build_plan
 from repository_identity import AGENT_CONTEXT_REPOSITORY, REPOSITORY_PATTERN
-from script_helpers import GIT_TIMEOUT_SECONDS, run_bounded
+from script_helpers import GIT_TIMEOUT_SECONDS, NETWORK_GIT_TIMEOUT_SECONDS, run_bounded, run_network_git
 
 CHECKOUT = Path(__file__).resolve().parents[1]
 DEFAULT_REPOSITORY = AGENT_CONTEXT_REPOSITORY
-FETCH_TIMEOUT_SECONDS = 120
+FETCH_TIMEOUT_SECONDS = NETWORK_GIT_TIMEOUT_SECONDS
 OUTCOMES = {
     "tag-exists": "released",
     "superseded": "covered",
@@ -56,31 +55,14 @@ OUTCOMES = {
 
 
 def fetch_tags(root: Path, remote: str) -> None:
-    """Fetch the branches and tags of `remote` without prompting for credentials.
-
-    The error output goes to a file rather than a pipe: on Windows, a remote
-    helper that outlives a killed Git would hold a pipe open and keep the call
-    waiting past its timeout.
-    """
+    """Fetch the branches and tags of `remote` without prompting for credentials (``run_network_git``)."""
     arguments = ["fetch", "--quiet", "--tags", "--", remote]
-    environment = {**os.environ, "GIT_TERMINAL_PROMPT": "0", "GCM_INTERACTIVE": "never"}
-    with tempfile.TemporaryFile() as stderr:
-        try:
-            completed = subprocess.run(
-                ["git", "-C", str(root), *arguments],
-                stdin=subprocess.DEVNULL,
-                stdout=subprocess.DEVNULL,
-                stderr=stderr,
-                env=environment,
-                timeout=FETCH_TIMEOUT_SECONDS,
-                check=False,
-            )
-        except subprocess.TimeoutExpired:
-            raise ReleaseError(f"git {' '.join(arguments)} timed out after {FETCH_TIMEOUT_SECONDS} seconds") from None
-        stderr.seek(0)
-        message = stderr.read().decode("utf-8", errors="replace").strip()
-    if completed.returncode != 0:
-        raise ReleaseError(f"git {' '.join(arguments)} failed: {message}")
+    try:
+        code, _, message = run_network_git(root, *arguments)
+    except subprocess.TimeoutExpired:
+        raise ReleaseError(f"git {' '.join(arguments)} timed out after {FETCH_TIMEOUT_SECONDS} seconds") from None
+    if code != 0:
+        raise ReleaseError(f"git {' '.join(arguments)} failed: {message.strip()}")
 
 
 def _gh(*arguments: str) -> subprocess.CompletedProcess[str]:
