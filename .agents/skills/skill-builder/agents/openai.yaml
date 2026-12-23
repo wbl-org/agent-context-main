@@ -1,0 +1,13 @@
+interface:
+  display_name: "Skill Builder"
+  short_description: "Create and validate new reusable Agent Skills."
+  icon_small: "./assets/icon.svg"
+  icon_large: "./assets/icon.svg"
+  default_prompt: "Use $skill-builder to create, validate, and package a new reusable skill."
+policy:
+  products:
+  - "chatgpt"
+  - "codex"
+  - "api"
+  - "atlas"
+  allow_implicit_invocation: true

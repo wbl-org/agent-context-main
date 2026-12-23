@@ -1,0 +1,12 @@
+interface:
+  display_name: GitHub Actions CI Fix
+  short_description: Diagnose GitHub Actions failures and route the right fix
+  icon_small: assets/icon.svg
+  icon_large: assets/icon.svg
+policy:
+  products:
+  - chatgpt
+  - codex
+  - api
+  - atlas
+  allow_implicit_invocation: true

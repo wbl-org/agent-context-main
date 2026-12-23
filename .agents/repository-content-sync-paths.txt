@@ -1,0 +1,6 @@
+logs/Development/**
+logs/PR_Reviewer/**
+docs/audits/**
+!**/README
+!**/README.*
+.cache/**

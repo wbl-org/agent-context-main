@@ -1,0 +1,22 @@
+# Development state is derived from immutable runs and materialized only outside the repository tree.
+logs/Development/**/state.json
+# Python bytecode caches, wherever a script or setup helper is imported from.
+__pycache__/
+.pycache-prefix
+.pytest-temp/
+.pytest-temp-elevated/
+# Local caches and runtime directories are never repository content.
+/.cache/
+# Skill archives the Claude session sync packages for import into ChatGPT.
+/.agents/skills-upload/
+/.agents/.skills-upload-selection-*.yaml
+/.venv/
+/.codex/
+/artifacts/
+# Claude Code writes these into a mod it loads from a watched folder; they are rebuilt on load.
+claude-mods/*/tsconfig.json
+claude-mods/*/.claude-plugin/types/
+.env
+# Code indexes and benchmark caches are local and never staged.
+/.codegraph/
+/graphify-out/

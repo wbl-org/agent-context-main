@@ -1,0 +1,7 @@
+{
+  "name": "ac-health",
+  "version": "0.4.2",
+  "description": "Agent Context health: /ac-health opens a pane with the skill-sync status, whether GitHub Actions jobs start, the main-to-release gap, the instruction budget, running gates, the age of the last full check, out-of-date repository contexts, open follow-ups, the shell-guard counts per rule, the 30-day delivery scorecard, the mods not loaded as published and the live session leases. Read-only.",
+  "author": { "name": "WBLD4A" },
+  "types": "./types/index.d.ts"
+}

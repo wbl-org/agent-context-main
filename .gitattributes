@@ -1,0 +1,4 @@
+# Git hooks and shell scripts run through sh or bash; CRLF checkouts would break them.
+setup/git-hooks/* text eol=lf
+*.sh text eol=lf
+

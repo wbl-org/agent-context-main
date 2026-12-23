@@ -1,0 +1,6 @@
+{
+  "name": "agent-model-guard",
+  "version": "0.1.1",
+  "description": "Refuses an Agent tool call that names no model or no effort, so a subagent never silently inherits the session's: a fork, or a subagent type whose definition fixes them (such as bounded-roles:reviewer), passes, and any failure of the guard lets the call run.",
+  "author": { "name": "WBLD4A" }
+}

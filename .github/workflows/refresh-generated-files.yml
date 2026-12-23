@@ -1,0 +1,117 @@
+name: Refresh Generated Files
+
+# Reusable job behind every workflow that corrects a generated file left stale
+# on main: the skill sync lock and the knowledge-base indexes. A commit made
+# without the setup-managed hook or generator (a GitHub web edit,
+# a clone without core.hooksPath, or a forgotten command) can push a
+# stale output. The caller names the generator and its outputs; this job runs
+# the generator on the newest main, commits only those outputs, including one
+# it creates for the first time, and pushes the
+# correction, retrying from the new main when another push wins the race. A
+# generator exit code above the caller's tolerated-exit fails the job and
+# pushes nothing, so a structural error is reported instead of hidden.
+#
+# A push made with the workflow token starts no workflow, so after a correction
+# this job dispatches the release, the derived-repository publication, and
+# Check and Test Agent Context with the previous main as their base, so the
+# correction commit gets the range checks and the tests that cover it.
+
+"on":
+  workflow_call:
+    inputs:
+      generator:
+        description: Bash command, run at the repository root, that rewrites the outputs
+        required: true
+        type: string
+      outputs:
+        description: Space-separated repository paths the generator writes
+        required: true
+        type: string
+      subject:
+        description: Commit subject of the correction
+        required: true
+        type: string
+      tolerated-exit:
+        description: Highest generator exit code that still means the outputs were written
+        required: false
+        type: number
+        default: 0
+
+permissions:
+  contents: write
+  actions: write
+
+jobs:
+  refresh:
+    # Fail closed until independently enforced runner admission is available.
+    if: >-
+      github.repository == 'wbl-org/agent-context' && github.ref == 'refs/heads/main' &&
+      false
+    runs-on:
+      group: agent-context-trusted
+      labels: [self-hosted, Linux, trusted]
+    timeout-minutes: 10
+    steps:
+      - name: Check out main
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: main
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
+        with:
+          python-version: '3.14'
+
+      - name: Install the generator dependencies
+        shell: bash
+        run: python -m pip install --quiet -r requirements-dev.txt
+
+      - name: Regenerate the outputs and push a correction
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          AUTHOR_EMAIL: ${{ github.repository_owner_id }}+${{ github.repository_owner }}@users.noreply.github.com
+          GENERATOR: ${{ inputs.generator }}
+          OUTPUTS: ${{ inputs.outputs }}
+          SUBJECT: ${{ inputs.subject }}
+          TOLERATED_EXIT: ${{ inputs.tolerated-exit }}
+        run: |
+          set -euo pipefail
+          git config user.name WBLD4A
+          git config user.email "$AUTHOR_EMAIL"
+          read -r -a outputs <<< "$OUTPUTS"
+          for attempt in 1 2 3; do
+            git fetch --quiet origin main
+            git checkout --quiet --force -B main origin/main
+            status=0
+            bash -c "$GENERATOR" || status=$?
+            if [ "$status" -gt "$TOLERATED_EXIT" ]; then
+              echo "::error::The generator failed with exit code $status; nothing was pushed."
+              exit "$status"
+            fi
+            if [ -z "$(git status --porcelain -- "${outputs[@]}")" ]; then
+              echo "The generated outputs are current."
+              exit 0
+            fi
+            git add -- "${outputs[@]}"
+            git commit --quiet -m "$SUBJECT" -- "${outputs[@]}"
+            if git push origin HEAD:refs/heads/main; then
+              head=$(git rev-parse HEAD)
+              previous=$(git rev-parse HEAD^)
+              failed=0
+              gh workflow run publish-agent-context-release.yml --ref main -f expected_sha="$head" || failed=1
+              gh workflow run publish-derived-repositories.yml --ref main || failed=1
+              gh workflow run check-agent-context.yml --ref main -f base="$previous" || failed=1
+              gh workflow run test-agent-context.yml --ref main -f base="$previous" || failed=1
+              gh workflow run update-pr-branches.yml --ref main || failed=1
+              if [ "$failed" -ne 0 ]; then
+                echo "::error::Pushed $head, but a dispatch failed; run the missing workflows on main by hand."
+                exit 1
+              fi
+              echo "Pushed $head and dispatched its release, derived publication, checks, and tests."
+              exit 0
+            fi
+            echo "main moved during attempt $attempt; regenerating from the new main."
+          done
+          echo "::error::main moved during each of the 3 attempts; nothing was pushed. Run this workflow again."
+          exit 1

@@ -1,0 +1,8 @@
+interface:
+  display_name: "Regression Finder"
+  short_description: "Check every usage of changed code for regressions"
+  icon_small: "assets/icon.svg"
+  icon_large: "assets/icon.svg"
+  default_prompt: "Use $regression-finder to check every usage of the code this task changed for regressions."
+policy:
+  allow_implicit_invocation: true

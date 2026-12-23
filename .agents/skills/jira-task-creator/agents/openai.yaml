@@ -1,0 +1,14 @@
+interface:
+  display_name: "Jira Task Creator"
+  short_description: "Create approved Jira tasks assigned to the current user"
+  icon_small: "assets/icon.svg"
+  icon_large: "assets/icon.svg"
+  default_prompt: "Use $jira-task-creator to create the approved Jira task."
+
+policy:
+  products:
+    - "chatgpt"
+    - "codex"
+    - "api"
+    - "atlas"
+  allow_implicit_invocation: true

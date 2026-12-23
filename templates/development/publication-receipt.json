@@ -1,0 +1,11 @@
+{
+  "schemaVersion": 1,
+  "snapshotId": "<snapshot-id>",
+  "lastUpdatedRunId": "<run-id>",
+  "required": true,
+  "attempted": false,
+  "verified": false,
+  "commentUrl": null,
+  "publishedAt": null,
+  "limitation": null
+}

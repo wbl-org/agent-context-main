@@ -1,0 +1,32 @@
+name: Refresh Skill Sync Lock
+
+# A skill or manifest change pushed without `verify_skill_sync.py --write-lock`
+# leaves .agents/skill-sync-lock.json stale and fails Check Agent Context. This
+# workflow regenerates the lock on main through Refresh Generated Files. The
+# generator refuses an undeclared skill directory or an invalid manifest
+# before writing, so such an error fails this run instead of being locked in.
+
+"on":
+  push:
+    branches: [main]
+    paths:
+      - '.agents/**'
+      - 'scripts/verify_skill_sync.py'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  actions: write
+
+concurrency:
+  group: skill-sync-lock-refresh
+  cancel-in-progress: false
+
+jobs:
+  refresh-lock:
+    if: github.repository == 'wbl-org/agent-context'
+    uses: ./.github/workflows/refresh-generated-files.yml
+    with:
+      generator: python scripts/verify_skill_sync.py --repository-root . --write-lock > /dev/null
+      outputs: .agents/skill-sync-lock.json
+      subject: 'fix(skills): regenerate the stale skill sync lock'

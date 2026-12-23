@@ -1,0 +1,49 @@
+{
+  "schemaVersion": 1,
+  "enforcement": "enforce",
+  "maxBundleBytes": 118000,
+  "bytesPerTokenEstimate": 4,
+  "skillCatalog": {"maxBytes": 30000, "enforcement": "warn"},
+  "modeSets": [
+    ["read-only"],
+    ["planning"],
+    ["mutation"],
+    ["mutation", "skill-maintenance"],
+    ["planning", "skill-maintenance"],
+    ["read-only", "skill-maintenance"],
+    ["skill-maintenance"]
+  ],
+  "layerTargets": {
+    "always": 30000,
+    "modes": 25000,
+    "projects": 15000,
+    "runtimeProfiles": 15000,
+    "repository": 15000
+  },
+  "coverage": {
+    "runtimeAliases": {
+      "codex-local": ["codex-local", "Codex", "local agent", "local-agent"],
+      "claude-local": ["claude-local", "Claude", "local agent", "local-agent"],
+      "claude-app": ["claude-app", "Claude"],
+      "copilot-local": ["copilot-local", "Copilot", "local agent", "local-agent"],
+      "antigravity-local": ["antigravity-local", "Antigravity", "local agent", "local-agent"]
+    },
+    "guardUnits": [
+      {
+        "name": "read-only-transition",
+        "path": "docs/development-workflows.md",
+        "contains": "stop before the first such write and enter the mutation lifecycle below"
+      },
+      {
+        "name": "mode-selection",
+        "path": "docs/development-workflows.md",
+        "contains": "a run that will change any other file passes `--mode mutation`"
+      },
+      {
+        "name": "skill-maintenance-re-resolution",
+        "path": "docs/development-workflows.md",
+        "contains": "rerun the resolver with `--mode skill-maintenance` added"
+      }
+    ]
+  }
+}

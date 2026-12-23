@@ -1,0 +1,9 @@
+interface:
+  display_name: E2E Test Planner
+  short_description: Specify focused browser E2E test cases.
+  default_prompt: Use $e2e-test-planner to specify the applicable e2e test cases while preserving the verified expected-result contract.
+  icon_small: assets/icon.svg
+  icon_large: assets/icon.svg
+policy:
+  products: [chatgpt, codex, api, atlas]
+  allow_implicit_invocation: true

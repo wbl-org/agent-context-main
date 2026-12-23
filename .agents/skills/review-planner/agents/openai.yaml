@@ -1,0 +1,14 @@
+interface:
+  display_name: Review Planner
+  short_description: Create stable run-scoped plans before advisory reviews
+  default_prompt: Use $review-planner to prepare and persist the review plan for this
+    PR before review.
+  icon_small: assets/icon.svg
+  icon_large: assets/icon.svg
+policy:
+  products:
+  - chatgpt
+  - codex
+  - api
+  - atlas
+  allow_implicit_invocation: true

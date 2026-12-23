@@ -1,0 +1,245 @@
+{
+  "schemaVersion": 3,
+  "owner": "wbl-org/agent-context",
+  "repositoryScopeDiscovery": {
+    "glob": ".agents/repository/*/instruction-scope.json"
+  },
+  "always": [
+    ".agents/README.md",
+    ".agents/preferences.md",
+    "docs/development-workflows.md",
+    "docs/workspace-consumption-contract.md",
+    "docs/runtime-profiles.md",
+    "docs/source-priority.md"
+  ],
+  "modes": {
+    "read-only": [],
+    "mutation": [
+      "docs/development-mutation-protocol.md",
+      "docs/mutation-lifecycle.md"
+    ],
+    "planning": [
+      "docs/development-mutation-protocol.md",
+      "docs/mutation-lifecycle.md"
+    ],
+    "skill-maintenance": [
+      "docs/development-mutation-protocol.md",
+      "docs/mutation-lifecycle.md",
+      ".agents/skill-maintenance.md"
+    ]
+  },
+  "runtimeProfiles": {
+    "chatgpt-local": [
+      "docs/runtime-profiles/local-agent-baseline.md",
+      "docs/permission-profiles.md",
+      "docs/runtime-profiles/local-agent-workspace.md",
+      "docs/runtime-profiles/chatgpt-local.md"
+    ],
+    "codex-local": [
+      "docs/runtime-profiles/local-agent-baseline.md",
+      "docs/permission-profiles.md",
+      "docs/runtime-profiles/local-agent-workspace.md",
+      "docs/runtime-profiles/codex-local.md",
+      "setup/codex-local/preferences/README.md"
+    ],
+    "claude-local": [
+      "docs/runtime-profiles/local-agent-baseline.md",
+      "docs/permission-profiles.md",
+      "docs/runtime-profiles/local-agent-workspace.md",
+      "docs/runtime-profiles/claude-local.md"
+    ],
+    "claude-app": [
+      "docs/runtime-profiles/claude-app.md",
+      "docs/runtime-profiles/local-agent-workspace.md",
+      "setup/claude-app/README.md"
+    ],
+    "copilot-local": [
+      "docs/runtime-profiles/local-agent-baseline.md",
+      "docs/permission-profiles.md",
+      "docs/runtime-profiles/local-agent-workspace.md",
+      "docs/runtime-profiles/copilot-local.md"
+    ],
+    "antigravity-local": [
+      "docs/runtime-profiles/local-agent-baseline.md",
+      "docs/permission-profiles.md",
+      "docs/runtime-profiles/local-agent-workspace.md",
+      "docs/runtime-profiles/antigravity-local.md"
+    ]
+  },
+  "onDemand": [
+    {
+      "path": ".agents/manifest.yaml",
+      "stage": 7,
+      "when": "Before any development specialist acts: development-skill membership preflight"
+    },
+    {
+      "path": ".agents/routing.json",
+      "stage": 3,
+      "when": "Map a request to its route, owner skill or route effort"
+    },
+    {
+      "path": "docs/route-rules.md",
+      "stage": 3,
+      "when": "Before the selected route's owner acts: that route's rules; a one-character default action"
+    },
+    {
+      "path": "docs/runtime-profiles/local-agent-worktrees.md",
+      "stage": 1,
+      "runtimeProfiles": ["chatgpt-local", "codex-local", "claude-local", "copilot-local", "antigravity-local"],
+      "when": "Choose the folder a task works in or the workspace whose Docker stack it starts or uses; create, enter, remove or archive a task worktree; change or review this procedure"
+    },
+    {
+      "path": "docs/runtime-profiles/local-agent-leases.md",
+      "stage": 1,
+      "runtimeProfiles": ["chatgpt-local", "codex-local", "claude-local", "copilot-local", "antigravity-local"],
+      "when": "Push to a work branch, deliver on a pull request, use or stop a Docker stack, or start an end-to-end run that another local session may use; take, check or release a session lease; change or review this procedure"
+    },
+    {
+      "path": "docs/runtime-profiles/local-agent-setup.md",
+      "stage": 1,
+      "runtimeProfiles": ["chatgpt-local", "codex-local", "claude-local", "copilot-local", "antigravity-local"],
+      "when": "Install, change, diagnose or repair local-agent setup, settings or managed skills; use Claude repo mirrors; edit it"
+    },
+    {
+      "path": "docs/claude-local-session-budget-examples.md",
+      "stage": 1,
+      "runtimeProfiles": ["claude-local"],
+      "when": "Neither claude-local session budget counter is observable; apply the budget rule to a case, or change or review it"
+    },
+    {
+      "path": "templates/development/implementation-plan.md",
+      "stage": 6,
+      "when": "Create, refresh or validate an implementation plan; change or review its template"
+    },
+    {
+      "path": "templates/development/compact-receipt.md",
+      "stage": 6,
+      "when": "Create, refresh or validate a compact receipt; change or review its template"
+    },
+    {
+      "path": "templates/development/run.json",
+      "stage": 8,
+      "when": "Prepare, validate or interpret a run record; change or review its schema"
+    },
+    {
+      "path": "templates/development/state.json",
+      "stage": 8,
+      "when": "Inspect, validate, change or review the state projection schema; never hand-edit a projection"
+    },
+    {
+      "path": "docs/test-planning-gate.md",
+      "stage": 7,
+      "when": "Decide or invoke test planning for executable changes (Agent Context-only exempt), on request; edit/review it"
+    },
+    {
+      "path": "docs/implementation-testing-gate.md",
+      "stage": 7,
+      "when": "Decide or execute a post-implementation tester handoff; change or review this gate"
+    },
+    {
+      "path": "code-quality/authoring-rules.md",
+      "stage": 7,
+      "when": "Author or review code, durable tests or SQL; change or review these rules"
+    },
+    {
+      "path": "code-quality/frontend-authoring-rules.md",
+      "stage": 7,
+      "when": "Author or review frontend text or TS/JS code; change these rules"
+    },
+    {
+      "path": "docs/delegation-context.md",
+      "stage": 7,
+      "when": "Delegate, resume or brief a worker, reviewer or linked side session; pick an execution surface or Codex prompt; reuse a script or create an ad hoc script or command sequence"
+    },
+    {
+      "path": "docs/evidence-store.md",
+      "stage": 5,
+      "when": "Read, create, refresh, resume, import or publish plans/logs; change evidence routing or sync"
+    },
+    {
+      "path": "docs/runtime-profiles/local-agent-workspace.md",
+      "stage": 1,
+      "when": "A local-agent profile or claude-app works in a local checkout; the workspace contract changes"
+    },
+    {
+      "path": "docs/mutation-lifecycle.md",
+      "stage": 1,
+      "when": "Entering the mutation lifecycle (any file change but the review plan); lifecycle changes"
+    },
+    {
+      "path": "docs/review-workflows.md",
+      "stage": 7,
+      "when": "Review, re-review, review plan, follow-up, feedback ledger, review of own changes; rule changes"
+    },
+    {
+      "path": "docs/mutation-finalization.md",
+      "stage": 8,
+      "when": "Stage 8 finalization, writing or validating a run record, relying on state.json; rule changes"
+    },
+    {
+      "path": "README.md",
+      "stage": 2,
+      "when": "Need or change the repository overview or installation steps"
+    },
+    {
+      "path": "docs/repository-reference.md",
+      "stage": 2,
+      "when": "Run or interpret the repository checks or a release; need repository layout, sources of truth or the sensitive-content scan"
+    },
+    {
+      "path": ".agents/skill-maintenance.md",
+      "stage": 7,
+      "when": "Change skills, manifests, skill lock/registry/layout or sync profiles/classified paths; publish a projection"
+    },
+    {
+      "path": ".agents/shared-skill-implementation.md",
+      "stage": 7,
+      "when": "Change or review shared skill scripts, mirror regeneration tooling, standalone skill assets/packaging, or skill role boundaries/overlap"
+    },
+    {
+      "path": "docs/repository-projections.md",
+      "stage": 7,
+      "when": "Sync profiles or sync_repository_content.py; agent-context-main publication or upstreaming"
+    },
+    {
+      "path": "docs/agent-context-maintenance.md",
+      "stage": 7,
+      "when": "Change instruction machinery or governed files, route rules, routes or skills; use lifecycle modes; local setup; log retention; review"
+    },
+    {
+      "path": "docs/test-authoring.md",
+      "stage": 7,
+      "when": "Plan, create, repair or review durable tests, pick a test specialty, or route a test/fixture/harness failure"
+    },
+    {
+      "path": ".agents/development-comment-policy.md",
+      "stage": 7,
+      "when": "Before any development specialist acts (registry preflight), and before a development skill creates, edits, replies to, resolves or deletes a GitHub or Jira comment, review, review thread or label, or posts a fix-summary or test-evidence comment; change or review this policy"
+    },
+    {
+      "path": ".agents/evidence-store.json",
+      "stage": 5,
+      "when": "Select the evidence repository before reading, creating or publishing plans, logs or run records; change evidence routing"
+    },
+    {
+      "path": ".agents/company-internal-paths.txt",
+      "stage": 7,
+      "when": "Sync, project or publish repository content to an external project repository; change the internal-path exclusions"
+    },
+    {
+      "path": ".agents/repository-content-sync-paths.txt",
+      "stage": 7,
+      "when": "Run or change the repository-content sync profile or sync_repository_content.py"
+    },
+    {
+      "path": ".agents/publication-preferences.md",
+      "stage": 7,
+      "when": "Before naming or renaming a development branch, titling or retitling a pull request, or publishing or merging a change in a personal repository; change or review these preferences"
+    },
+    {
+      "path": "docs/permission-enforcement.md",
+      "stage": 1,
+      "when": "Install, change, diagnose or rely on native permission settings (Claude denies, Codex rules, approval policy), or install only Codex permissions; change or review this enforcement"
+    }
+  ]
+}

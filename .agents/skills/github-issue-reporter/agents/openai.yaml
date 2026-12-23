@@ -1,0 +1,8 @@
+interface:
+  display_name: "GitHub Issue Reporter"
+  short_description: "File Agent Context problems as deduplicated GitHub issues"
+  icon_small: "assets/icon.svg"
+  icon_large: "assets/icon.svg"
+  default_prompt: "Use $github-issue-reporter to file the failing setup script as a GitHub issue."
+policy:
+  allow_implicit_invocation: true

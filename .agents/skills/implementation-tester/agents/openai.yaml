@@ -1,0 +1,13 @@
+interface:
+  display_name: "Implementation Tester"
+  short_description: "Execute planned implementation tests with evidence"
+  icon_small: "assets/icon.svg"
+  icon_large: "assets/icon.svg"
+  default_prompt: "Use $implementation-tester to execute the current test-planner handoff and return an evidence-based implementation-test verdict."
+policy:
+  products:
+    - chatgpt
+    - codex
+    - api
+    - atlas
+  allow_implicit_invocation: true

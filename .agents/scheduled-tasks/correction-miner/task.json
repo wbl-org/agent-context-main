@@ -1,0 +1,7 @@
+{
+  "schemaVersion": 1,
+  "repository": "wbl-org/agent-context",
+  "cron": "30 7 * * 1",
+  "enabled": true,
+  "worktree": false
+}

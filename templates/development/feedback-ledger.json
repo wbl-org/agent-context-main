@@ -1,0 +1,24 @@
+{
+  "schemaVersion": 1,
+  "snapshotId": "<snapshot-id>",
+  "lastUpdatedRunId": "<run-id>",
+  "items": [
+    {
+      "id": "<stable-source-id>",
+      "source": "github-review-thread",
+      "sourceUrl": null,
+      "requirement": "<concise actionable requirement>",
+      "severity": "blocking",
+      "status": "open",
+      "path": null,
+      "symbol": null,
+      "firstSeenHead": "<sha>",
+      "lastVerifiedHead": "<sha>",
+      "sourceUpdatedAt": "<ISO-8601>",
+      "relatedCommits": [],
+      "validationEvidence": [],
+      "relatedItems": [],
+      "statusReason": "<concise reason grounded in current evidence>"
+    }
+  ]
+}

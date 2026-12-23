@@ -1,0 +1,1450 @@
+{
+  "schemaVersion": 1,
+  "owner": "docs/permission-profiles.md",
+  "defaultProfile": "ask",
+  "assignments": [],
+  "automaticPublication": [
+    "wbl-org/agent-context",
+    "wbl-org/agent-context-logs"
+  ],
+  "protectedRepositories": [],
+  "actionClasses": {
+    "commit-publication": "Create a commit, push a task branch, or open or update a draft pull request.",
+    "jira-write": "Create, edit, comment on, attach to, or transition a Jira issue.",
+    "github-issue-create": "Create a GitHub issue, with its labels, in a repository the task concerns, after checking that no open issue covers it, whether through gh issue create or gh api; never comment on, edit, close, or delete one.",
+    "history-rewrite-delete": "Rewrite published or local history, or delete branches, tags, files, or data, excluding neverAuthorized operations. Codex ask fallback prefixes do not grant authorization.",
+    "merge-base-branch": "Merge a pull request, or push to a base or release branch.",
+    "production-shared-data": "Change production data, or shared data outside a standing grant.",
+    "external-publication": "Publish or send content outside the local machine that no other class covers: a message, email, chat or Slack post, GitHub comment or release, or shared document.",
+    "other-workspace-work": "Change, stop, or delete another session's, worktree's, or workspace's files, branches, stash entries, containers, or volumes, including a bare git stash or git stash pop on the shared stash stack.",
+    "credentials-system-settings": "Enter or change a password, credential, secret, or token, or change a system or security setting."
+  },
+  "everyProfileGrants": [],
+  "neverAuthorized": [
+    {
+      "reason": "force push",
+      "prefix": [
+        "git",
+        "push",
+        "--force"
+      ]
+    },
+    {
+      "reason": "force push",
+      "prefix": [
+        "git",
+        "push",
+        "-f"
+      ]
+    },
+    {
+      "reason": "force push",
+      "prefix": [
+        "git",
+        "push",
+        "--force-with-lease"
+      ]
+    },
+    {
+      "reason": "force push",
+      "prefix": [
+        "git",
+        "push",
+        "--force-with-lease=*"
+      ],
+      "gaps": [
+        1,
+        2
+      ],
+      "exact": true
+    },
+    {
+      "reason": "force push",
+      "prefix": [
+        "git",
+        "push",
+        "--force-if-includes"
+      ]
+    },
+    {
+      "reason": "force push",
+      "prefix": [
+        "git",
+        "push",
+        "-fu"
+      ]
+    },
+    {
+      "reason": "force push",
+      "prefix": [
+        "git",
+        "push",
+        "-uf"
+      ]
+    },
+    {
+      "reason": "force push",
+      "prefix": [
+        "git",
+        "push",
+        "-fv"
+      ]
+    },
+    {
+      "reason": "force push",
+      "prefix": [
+        "git",
+        "push",
+        "-vf"
+      ]
+    },
+    {
+      "reason": "force push",
+      "prefix": [
+        "git",
+        "push",
+        "-fq"
+      ]
+    },
+    {
+      "reason": "force push",
+      "prefix": [
+        "git",
+        "push",
+        "-qf"
+      ]
+    },
+    {
+      "reason": "force push",
+      "prefix": [
+        "git",
+        "push",
+        "--mirror"
+      ]
+    },
+    {
+      "reason": "force push",
+      "prefix": [
+        "git",
+        "push",
+        "+*"
+      ],
+      "gaps": [
+        1,
+        2
+      ]
+    },
+    {
+      "reason": "hook bypass",
+      "prefix": [
+        "git",
+        "commit",
+        "--no-verify"
+      ]
+    },
+    {
+      "reason": "hook bypass",
+      "prefix": [
+        "git",
+        "commit",
+        "-n"
+      ]
+    },
+    {
+      "reason": "hook bypass",
+      "prefix": [
+        "git",
+        "commit",
+        "-nm*"
+      ]
+    },
+    {
+      "reason": "hook bypass",
+      "prefix": [
+        "git",
+        "rebase",
+        "--no-verify"
+      ]
+    },
+    {
+      "reason": "hook bypass",
+      "prefix": [
+        "git",
+        "am",
+        "--no-verify"
+      ]
+    },
+    {
+      "reason": "hook bypass",
+      "prefix": [
+        "git",
+        "push",
+        "--no-verify"
+      ]
+    },
+    {
+      "reason": "hook bypass",
+      "prefix": [
+        "git",
+        "merge",
+        "--no-verify"
+      ]
+    },
+    {
+      "reason": "protection bypass",
+      "prefix": [
+        "gh",
+        "pr",
+        "merge",
+        "--admin"
+      ]
+    },
+    {
+      "reason": "protection bypass",
+      "prefix": [
+        "gh",
+        "-R",
+        "*",
+        "pr",
+        "merge",
+        "--admin"
+      ]
+    },
+    {
+      "reason": "protection bypass",
+      "prefix": [
+        "gh",
+        "--repo",
+        "*",
+        "pr",
+        "merge",
+        "--admin"
+      ]
+    },
+    {
+      "reason": "protection bypass",
+      "prefix": [
+        "gh",
+        "--repo=*",
+        "pr",
+        "merge",
+        "--admin"
+      ]
+    },
+    {
+      "reason": "local type check",
+      "prefix": [
+        "npm",
+        "run",
+        "typecheck"
+      ],
+      "gaps": [
+        1
+      ]
+    },
+    {
+      "reason": "local type check",
+      "prefix": [
+        "npx",
+        "tsc",
+        "--noEmit"
+      ]
+    },
+    {
+      "reason": "local type check",
+      "prefix": [
+        "npx",
+        "tsc"
+      ],
+      "exact": true
+    },
+    {
+      "reason": "local type check",
+      "prefix": [
+        "npx",
+        "tsc",
+        "-p",
+        "tsconfig.json"
+      ]
+    },
+    {
+      "reason": "local type check",
+      "prefix": [
+        "npx",
+        "tsc",
+        "--project",
+        "tsconfig.json"
+      ]
+    },
+    {
+      "reason": "local type check",
+      "prefix": [
+        "tsc",
+        "--noEmit"
+      ]
+    },
+    {
+      "reason": "local type check",
+      "prefix": [
+        "node",
+        "node_modules/typescript/bin/tsc"
+      ]
+    },
+    {
+      "reason": "local type check",
+      "prefix": [
+        "node",
+        "*node_modules/typescript/bin/tsc"
+      ]
+    }
+  ],
+  "dangerousCommands": [
+    {
+      "class": "history-rewrite-delete",
+      "prefix": [
+        "git",
+        "push",
+        "--force"
+      ],
+      "codexPrefixes": [
+        [
+          "git",
+          "push"
+        ]
+      ]
+    },
+    {
+      "class": "history-rewrite-delete",
+      "prefix": [
+        "git",
+        "push",
+        "-f"
+      ]
+    },
+    {
+      "class": "history-rewrite-delete",
+      "prefix": [
+        "git",
+        "push",
+        "--force-with-lease"
+      ]
+    },
+    {
+      "class": "history-rewrite-delete",
+      "prefix": [
+        "git",
+        "push",
+        "--delete"
+      ]
+    },
+    {
+      "class": "history-rewrite-delete",
+      "prefix": [
+        "git",
+        "push",
+        "-d"
+      ]
+    },
+    {
+      "class": "history-rewrite-delete",
+      "prefix": [
+        "git",
+        "push",
+        "--mirror"
+      ]
+    },
+    {
+      "class": "history-rewrite-delete",
+      "prefix": [
+        "git",
+        "push",
+        "--prune"
+      ]
+    },
+    {
+      "class": "history-rewrite-delete",
+      "prefix": [
+        "git",
+        "push",
+        "--force-if-includes"
+      ]
+    },
+    {
+      "class": "history-rewrite-delete",
+      "prefix": [
+        "git",
+        "push",
+        "-fu"
+      ]
+    },
+    {
+      "class": "history-rewrite-delete",
+      "prefix": [
+        "git",
+        "push",
+        "-uf"
+      ]
+    },
+    {
+      "class": "history-rewrite-delete",
+      "prefix": [
+        "git",
+        "push",
+        "--force-with-lease=*"
+      ],
+      "claudeOnly": true,
+      "gaps": [
+        1,
+        2
+      ],
+      "exact": true
+    },
+    {
+      "class": "history-rewrite-delete",
+      "prefix": [
+        "git",
+        "push",
+        "+*"
+      ],
+      "claudeOnly": true,
+      "gaps": [
+        1,
+        2
+      ]
+    },
+    {
+      "class": "history-rewrite-delete",
+      "prefix": [
+        "git",
+        "push",
+        ":*"
+      ],
+      "claudeOnly": true,
+      "gaps": [
+        1,
+        2
+      ]
+    },
+    {
+      "class": "history-rewrite-delete",
+      "prefix": [
+        "git",
+        "reset",
+        "--hard"
+      ]
+    },
+    {
+      "class": "history-rewrite-delete",
+      "prefix": [
+        "git",
+        "rebase"
+      ]
+    },
+    {
+      "class": "history-rewrite-delete",
+      "prefix": [
+        "git",
+        "commit",
+        "--amend"
+      ]
+    },
+    {
+      "class": "history-rewrite-delete",
+      "prefix": [
+        "git",
+        "filter-branch"
+      ],
+      "needsFlag": true
+    },
+    {
+      "class": "history-rewrite-delete",
+      "prefix": [
+        "git",
+        "filter-repo"
+      ],
+      "needsFlag": true
+    },
+    {
+      "class": "history-rewrite-delete",
+      "prefix": [
+        "git",
+        "branch",
+        "-D"
+      ]
+    },
+    {
+      "class": "history-rewrite-delete",
+      "prefix": [
+        "git",
+        "branch",
+        "-d"
+      ]
+    },
+    {
+      "class": "history-rewrite-delete",
+      "prefix": [
+        "git",
+        "branch",
+        "--delete"
+      ]
+    },
+    {
+      "class": "history-rewrite-delete",
+      "prefix": [
+        "git",
+        "branch",
+        "-f"
+      ]
+    },
+    {
+      "class": "history-rewrite-delete",
+      "prefix": [
+        "git",
+        "branch",
+        "-fD"
+      ]
+    },
+    {
+      "class": "history-rewrite-delete",
+      "prefix": [
+        "git",
+        "branch",
+        "-Df"
+      ]
+    },
+    {
+      "class": "history-rewrite-delete",
+      "prefix": [
+        "git",
+        "branch",
+        "-fd"
+      ]
+    },
+    {
+      "class": "history-rewrite-delete",
+      "prefix": [
+        "git",
+        "branch",
+        "-df"
+      ]
+    },
+    {
+      "class": "history-rewrite-delete",
+      "prefix": [
+        "git",
+        "tag",
+        "-d"
+      ]
+    },
+    {
+      "class": "history-rewrite-delete",
+      "prefix": [
+        "git",
+        "tag",
+        "--delete"
+      ]
+    },
+    {
+      "class": "history-rewrite-delete",
+      "prefix": [
+        "git",
+        "tag",
+        "-f"
+      ]
+    },
+    {
+      "class": "history-rewrite-delete",
+      "prefix": [
+        "git",
+        "tag",
+        "--force"
+      ]
+    },
+    {
+      "class": "history-rewrite-delete",
+      "prefix": [
+        "git",
+        "worktree",
+        "remove",
+        "--force"
+      ]
+    },
+    {
+      "class": "history-rewrite-delete",
+      "prefix": [
+        "git",
+        "worktree",
+        "remove",
+        "-f"
+      ]
+    },
+    {
+      "class": "history-rewrite-delete",
+      "prefix": [
+        "git",
+        "update-ref",
+        "-d"
+      ]
+    },
+    {
+      "class": "history-rewrite-delete",
+      "prefix": [
+        "git",
+        "clean"
+      ],
+      "needsFlag": true
+    },
+    {
+      "class": "history-rewrite-delete",
+      "prefix": [
+        "git",
+        "checkout",
+        "--"
+      ]
+    },
+    {
+      "class": "history-rewrite-delete",
+      "prefix": [
+        "git",
+        "checkout",
+        "."
+      ],
+      "gaps": [
+        1,
+        2
+      ],
+      "exact": true,
+      "codexPrefixes": [
+        [
+          "git",
+          "checkout"
+        ]
+      ]
+    },
+    {
+      "class": "history-rewrite-delete",
+      "prefix": [
+        "git",
+        "restore",
+        "."
+      ],
+      "gaps": [
+        1,
+        2
+      ],
+      "exact": true,
+      "codexPrefixes": [
+        [
+          "git",
+          "restore"
+        ]
+      ]
+    },
+    {
+      "class": "history-rewrite-delete",
+      "prefix": [
+        "git",
+        "stash",
+        "drop"
+      ]
+    },
+    {
+      "class": "history-rewrite-delete",
+      "prefix": [
+        "git",
+        "stash",
+        "clear"
+      ],
+      "exact": true
+    },
+    {
+      "class": "other-workspace-work",
+      "prefix": [
+        "git",
+        "stash"
+      ],
+      "claudeOnly": true,
+      "exact": true
+    },
+    {
+      "class": "other-workspace-work",
+      "prefix": [
+        "git",
+        "stash",
+        "pop"
+      ]
+    },
+    {
+      "class": "other-workspace-work",
+      "prefix": [
+        "docker",
+        "compose",
+        "down",
+        "-v"
+      ],
+      "gaps": [
+        1,
+        2,
+        3
+      ],
+      "codexPrefixes": [
+        [
+          "docker",
+          "compose",
+          "down"
+        ]
+      ]
+    },
+    {
+      "class": "other-workspace-work",
+      "prefix": [
+        "docker",
+        "compose",
+        "down",
+        "--volumes"
+      ],
+      "gaps": [
+        1,
+        2,
+        3
+      ],
+      "codexPrefixes": [
+        [
+          "docker",
+          "compose",
+          "down"
+        ]
+      ]
+    },
+    {
+      "class": "other-workspace-work",
+      "prefix": [
+        "docker-compose",
+        "down",
+        "-v"
+      ],
+      "gaps": [
+        1,
+        2
+      ],
+      "codexPrefixes": [
+        [
+          "docker-compose",
+          "down"
+        ]
+      ]
+    },
+    {
+      "class": "other-workspace-work",
+      "prefix": [
+        "docker-compose",
+        "down",
+        "--volumes"
+      ],
+      "gaps": [
+        1,
+        2
+      ],
+      "codexPrefixes": [
+        [
+          "docker-compose",
+          "down"
+        ]
+      ]
+    },
+    {
+      "class": "other-workspace-work",
+      "prefix": [
+        "docker",
+        "volume",
+        "rm"
+      ]
+    },
+    {
+      "class": "other-workspace-work",
+      "prefix": [
+        "docker",
+        "system",
+        "prune"
+      ]
+    },
+    {
+      "class": "other-workspace-work",
+      "prefix": [
+        "docker",
+        "image",
+        "prune"
+      ]
+    },
+    {
+      "class": "other-workspace-work",
+      "prefix": [
+        "docker",
+        "volume",
+        "prune"
+      ]
+    },
+    {
+      "class": "other-workspace-work",
+      "prefix": [
+        "docker",
+        "container",
+        "prune"
+      ]
+    },
+    {
+      "class": "other-workspace-work",
+      "prefix": [
+        "docker",
+        "network",
+        "prune"
+      ]
+    },
+    {
+      "class": "other-workspace-work",
+      "prefix": [
+        "docker",
+        "builder",
+        "prune"
+      ]
+    },
+    {
+      "class": "history-rewrite-delete",
+      "prefix": [
+        "rmdir",
+        "/s"
+      ],
+      "gaps": [
+        1
+      ],
+      "codexPrefixes": [
+        [
+          "rmdir"
+        ]
+      ]
+    },
+    {
+      "class": "history-rewrite-delete",
+      "prefix": [
+        "rd",
+        "/s"
+      ],
+      "gaps": [
+        1
+      ],
+      "codexPrefixes": [
+        [
+          "rd"
+        ]
+      ]
+    },
+    {
+      "class": "history-rewrite-delete",
+      "prefix": [
+        "del",
+        "/s"
+      ],
+      "gaps": [
+        1
+      ],
+      "codexPrefixes": [
+        [
+          "del"
+        ]
+      ]
+    },
+    {
+      "class": "history-rewrite-delete",
+      "prefix": [
+        "cmd",
+        "/c",
+        "rmdir",
+        "/s"
+      ],
+      "claudeOnly": true,
+      "gaps": [
+        3
+      ]
+    },
+    {
+      "class": "history-rewrite-delete",
+      "prefix": [
+        "cmd",
+        "/c",
+        "rd",
+        "/s"
+      ],
+      "claudeOnly": true,
+      "gaps": [
+        3
+      ]
+    },
+    {
+      "class": "history-rewrite-delete",
+      "prefix": [
+        "cmd",
+        "/c",
+        "del",
+        "/s"
+      ],
+      "claudeOnly": true,
+      "gaps": [
+        3
+      ]
+    },
+    {
+      "class": "history-rewrite-delete",
+      "prefix": [
+        "git",
+        "checkout",
+        "-f"
+      ]
+    },
+    {
+      "class": "history-rewrite-delete",
+      "prefix": [
+        "git",
+        "checkout",
+        "--force"
+      ]
+    },
+    {
+      "class": "history-rewrite-delete",
+      "prefix": [
+        "git",
+        "switch",
+        "-f"
+      ]
+    },
+    {
+      "class": "history-rewrite-delete",
+      "prefix": [
+        "git",
+        "switch",
+        "--force"
+      ]
+    },
+    {
+      "class": "history-rewrite-delete",
+      "prefix": [
+        "git",
+        "switch",
+        "--discard-changes"
+      ]
+    },
+    {
+      "class": "history-rewrite-delete",
+      "prefix": [
+        "rm",
+        "-rf"
+      ]
+    },
+    {
+      "class": "history-rewrite-delete",
+      "prefix": [
+        "rm",
+        "-fr"
+      ]
+    },
+    {
+      "class": "history-rewrite-delete",
+      "prefix": [
+        "rm",
+        "-Rf"
+      ]
+    },
+    {
+      "class": "history-rewrite-delete",
+      "prefix": [
+        "rm",
+        "-fR"
+      ]
+    },
+    {
+      "class": "history-rewrite-delete",
+      "prefix": [
+        "Remove-Item",
+        "-r*"
+      ],
+      "claudeOnly": true,
+      "tools": [
+        "PowerShell"
+      ]
+    },
+    {
+      "class": "history-rewrite-delete",
+      "prefix": [
+        "rm",
+        "-r"
+      ]
+    },
+    {
+      "class": "history-rewrite-delete",
+      "prefix": [
+        "rm",
+        "-R"
+      ]
+    },
+    {
+      "class": "history-rewrite-delete",
+      "prefix": [
+        "rm",
+        "--recursive"
+      ]
+    },
+    {
+      "class": "history-rewrite-delete",
+      "prefix": [
+        "gh",
+        "repo",
+        "delete"
+      ]
+    },
+    {
+      "class": "history-rewrite-delete",
+      "prefix": [
+        "gh",
+        "release",
+        "delete"
+      ]
+    },
+    {
+      "class": "history-rewrite-delete",
+      "prefix": [
+        "gh",
+        "issue",
+        "delete"
+      ]
+    },
+    {
+      "class": "history-rewrite-delete",
+      "prefix": [
+        "gh",
+        "api",
+        "-X",
+        "DELETE"
+      ],
+      "gaps": [
+        2
+      ],
+      "codexPrefixes": [
+        [
+          "gh",
+          "api"
+        ]
+      ]
+    },
+    {
+      "class": "history-rewrite-delete",
+      "prefix": [
+        "gh",
+        "api",
+        "--method",
+        "DELETE"
+      ],
+      "gaps": [
+        2
+      ],
+      "codexPrefixes": [
+        [
+          "gh",
+          "api"
+        ]
+      ]
+    },
+    {
+      "class": "history-rewrite-delete",
+      "prefix": [
+        "gh",
+        "api",
+        "-XDELETE"
+      ],
+      "gaps": [
+        2
+      ],
+      "codexPrefixes": [
+        [
+          "gh",
+          "api"
+        ]
+      ]
+    },
+    {
+      "class": "history-rewrite-delete",
+      "prefix": [
+        "gh",
+        "api",
+        "--method=DELETE"
+      ],
+      "gaps": [
+        2
+      ],
+      "codexPrefixes": [
+        [
+          "gh",
+          "api"
+        ]
+      ]
+    },
+    {
+      "class": "external-publication",
+      "prefix": [
+        "gh",
+        "api",
+        "-X",
+        "POST"
+      ],
+      "gaps": [
+        2
+      ],
+      "codexPrefixes": [
+        [
+          "gh",
+          "api"
+        ]
+      ]
+    },
+    {
+      "class": "external-publication",
+      "prefix": [
+        "gh",
+        "api",
+        "-X",
+        "PATCH"
+      ],
+      "gaps": [
+        2
+      ],
+      "codexPrefixes": [
+        [
+          "gh",
+          "api"
+        ]
+      ]
+    },
+    {
+      "class": "external-publication",
+      "prefix": [
+        "gh",
+        "api",
+        "-X",
+        "PUT"
+      ],
+      "gaps": [
+        2
+      ],
+      "codexPrefixes": [
+        [
+          "gh",
+          "api"
+        ]
+      ]
+    },
+    {
+      "class": "external-publication",
+      "prefix": [
+        "gh",
+        "api",
+        "--method",
+        "POST"
+      ],
+      "gaps": [
+        2
+      ],
+      "codexPrefixes": [
+        [
+          "gh",
+          "api"
+        ]
+      ]
+    },
+    {
+      "class": "external-publication",
+      "prefix": [
+        "gh",
+        "api",
+        "--method",
+        "PATCH"
+      ],
+      "gaps": [
+        2
+      ],
+      "codexPrefixes": [
+        [
+          "gh",
+          "api"
+        ]
+      ]
+    },
+    {
+      "class": "external-publication",
+      "prefix": [
+        "gh",
+        "api",
+        "--method",
+        "PUT"
+      ],
+      "gaps": [
+        2
+      ],
+      "codexPrefixes": [
+        [
+          "gh",
+          "api"
+        ]
+      ]
+    },
+    {
+      "class": "merge-base-branch",
+      "prefix": [
+        "gh",
+        "pr",
+        "merge"
+      ]
+    },
+    {
+      "class": "github-issue-create",
+      "prefix": [
+        "gh",
+        "issue",
+        "create"
+      ]
+    },
+    {
+      "class": "external-publication",
+      "prefix": [
+        "gh",
+        "issue",
+        "comment"
+      ]
+    },
+    {
+      "class": "external-publication",
+      "prefix": [
+        "gh",
+        "pr",
+        "comment"
+      ]
+    },
+    {
+      "class": "external-publication",
+      "prefix": [
+        "gh",
+        "pr",
+        "review"
+      ]
+    },
+    {
+      "class": "external-publication",
+      "prefix": [
+        "gh",
+        "release",
+        "create"
+      ]
+    },
+    {
+      "class": "external-publication",
+      "prefix": [
+        "gh",
+        "gist",
+        "create"
+      ]
+    },
+    {
+      "class": "external-publication",
+      "prefix": [
+        "gh",
+        "release",
+        "edit"
+      ]
+    },
+    {
+      "class": "external-publication",
+      "prefix": [
+        "gh",
+        "release",
+        "upload"
+      ]
+    },
+    {
+      "class": "credentials-system-settings",
+      "prefix": [
+        "gh",
+        "auth",
+        "login"
+      ]
+    },
+    {
+      "class": "credentials-system-settings",
+      "prefix": [
+        "gh",
+        "auth",
+        "logout"
+      ]
+    },
+    {
+      "class": "credentials-system-settings",
+      "prefix": [
+        "gh",
+        "auth",
+        "refresh"
+      ]
+    },
+    {
+      "class": "credentials-system-settings",
+      "prefix": [
+        "gh",
+        "auth",
+        "token"
+      ]
+    },
+    {
+      "class": "credentials-system-settings",
+      "prefix": [
+        "gh",
+        "ssh-key",
+        "add"
+      ]
+    },
+    {
+      "class": "credentials-system-settings",
+      "prefix": [
+        "gh",
+        "ssh-key",
+        "delete"
+      ]
+    },
+    {
+      "class": "credentials-system-settings",
+      "prefix": [
+        "setx"
+      ]
+    },
+    {
+      "class": "credentials-system-settings",
+      "prefix": [
+        "cmdkey"
+      ]
+    },
+    {
+      "class": "credentials-system-settings",
+      "prefix": [
+        "reg",
+        "add"
+      ]
+    },
+    {
+      "class": "credentials-system-settings",
+      "prefix": [
+        "reg",
+        "delete"
+      ]
+    },
+    {
+      "class": "credentials-system-settings",
+      "prefix": [
+        "Set-ExecutionPolicy"
+      ]
+    },
+    {
+      "class": "credentials-system-settings",
+      "prefix": [
+        "gh",
+        "secret",
+        "set"
+      ]
+    },
+    {
+      "class": "credentials-system-settings",
+      "prefix": [
+        "gh",
+        "secret",
+        "delete"
+      ]
+    },
+    {
+      "class": "credentials-system-settings",
+      "prefix": [
+        "gh",
+        "variable",
+        "set"
+      ]
+    },
+    {
+      "class": "credentials-system-settings",
+      "prefix": [
+        "gh",
+        "variable",
+        "delete"
+      ]
+    }
+  ],
+  "profiles": {
+    "ask": {
+      "description": "Default. Asks before a commit or publication, before a Jira write, and before a dangerous action.",
+      "askBefore": [
+        "commit-publication",
+        "jira-write",
+        "github-issue-create",
+        "history-rewrite-delete",
+        "merge-base-branch",
+        "production-shared-data",
+        "external-publication",
+        "other-workspace-work",
+        "credentials-system-settings"
+      ],
+      "claude": {
+        "settings": {
+          "permissions": {
+            "defaultMode": "default"
+          }
+        },
+        "askDangerousCommands": true
+      },
+      "codex": {
+        "config": {
+          "approval_policy": "on-request",
+          "approvals_reviewer": "user"
+        },
+        "rulesFile": true
+      }
+    },
+    "trusted": {
+      "description": "Acts, commits, pushes, and files GitHub issues without confirmation, asks only on a design choice or a major blocker, publishes what the invoked skill owns, and refuses a dangerous action that the user did not authorize beforehand.",
+      "askBefore": [],
+      "refuseWithoutPriorAuthorization": [
+        "history-rewrite-delete",
+        "production-shared-data",
+        "external-publication",
+        "other-workspace-work",
+        "credentials-system-settings"
+      ],
+      "skillOwnedPublication": true,
+      "skillGrants": [
+        {
+          "skill": "github-issue-reporter",
+          "class": "external-publication",
+          "effect": "Create, without asking, a deduplicated issue with its type and standard labels in wbl-org/agent-context, wbl-org/agent-context-logs or wbl-org/agent-context-ui, and create or refresh those repositories' standard labels; never comment on, edit, close or delete an issue or delete a label."
+        }
+      ],
+      "claude": {
+        "settings": {
+          "permissions": {
+            "defaultMode": "bypassPermissions",
+            "ask": []
+          },
+          "skipDangerousModePermissionPrompt": true
+        },
+        "askDangerousCommands": false
+      },
+      "codex": {
+        "config": {
+          "sandbox_mode": "danger-full-access",
+          "approval_policy": "never",
+          "approvals_reviewer": "user"
+        },
+        "rulesFile": false
+      }
+    }
+  }
+}

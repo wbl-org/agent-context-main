@@ -1,0 +1,9 @@
+{
+  "schemaVersion": 1,
+  "contractSha256": "fingerprint printed by validate_test_authoring_handoff.py",
+  "cases": [
+    {"id": "CASE-1", "status": "implemented", "testTarget": "test path and selector", "evidence": "saved assertion or review finding; actual validation separately"}
+  ],
+  "validation": [],
+  "blockers": []
+}

@@ -1,0 +1,12 @@
+.agents/memories/**
+.agents/repository/**
+.agents/skills/*/**
+.agents/skill-evals/**
+.agents/skill-sync-lock.json
+.claude-plugin/**
+benchmarks/**
+claude-mods/*/**
+docs/audits/**
+logs/Development/**
+logs/PR_Reviewer/**
+.cache/**

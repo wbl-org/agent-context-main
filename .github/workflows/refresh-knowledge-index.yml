@@ -1,0 +1,34 @@
+name: Refresh Knowledge Index
+
+# A commit made without the setup-managed pre-commit hook (a GitHub web edit
+# or a clone without core.hooksPath) can leave the generated
+# index of common-problems/README.md or code-quality/README.md stale. This
+# workflow regenerates both indexes on main through Refresh Generated Files. The
+# linter exits with 1 for entry findings after writing the indexes, so only an
+# exit code of 2 or more fails the run.
+
+"on":
+  push:
+    branches: [main]
+    paths:
+      - 'common-problems/**'
+      - 'code-quality/**'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  actions: write
+
+concurrency:
+  group: knowledge-index-refresh
+  cancel-in-progress: false
+
+jobs:
+  refresh-index:
+    if: github.repository == 'wbl-org/agent-context'
+    uses: ./.github/workflows/refresh-generated-files.yml
+    with:
+      generator: python scripts/lint_knowledge_base.py --write-index
+      outputs: common-problems/README.md code-quality/README.md
+      subject: 'fix(knowledge-base): regenerate the stale index'
+      tolerated-exit: 1

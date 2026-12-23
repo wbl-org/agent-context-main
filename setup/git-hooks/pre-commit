@@ -1,0 +1,17 @@
+#!/bin/sh
+# Agent Context knowledge-base index (see setup/README.md): a commit that changes
+# a common-problems or code-quality entry also carries both regenerated README
+# indexes (scripts/refresh_knowledge_index.py). The hook never refuses a commit;
+# the Refresh Knowledge Index workflow corrects a stale index pushed to main.
+git diff --cached --quiet HEAD -- common-problems code-quality 2>/dev/null && exit 0
+repository_root=$(git rev-parse --show-toplevel) || exit 0
+script="$repository_root/scripts/refresh_knowledge_index.py"
+[ -f "$script" ] || exit 0
+for python in python3 python py; do
+    if command -v "$python" >/dev/null 2>&1 && "$python" --version >/dev/null 2>&1; then
+        "$python" "$script" staged
+        exit 0
+    fi
+done
+echo "Agent Context knowledge-base index: Python 3 was not found; the index was not regenerated." >&2
+exit 0

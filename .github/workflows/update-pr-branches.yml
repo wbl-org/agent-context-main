@@ -1,0 +1,161 @@
+name: Update Pull Request Branches
+
+# Keeps every open same-repository pull request current with main: after each
+# push to main, merge main into each branch that is behind. A branch update made
+# with the workflow token starts no pull_request workflow, so the checks and
+# tests are dispatched on the updated branch, as Refresh Generated Files does.
+# Refresh Generated Files dispatches this workflow after its own push, which
+# starts no push workflow. A cloud PR can open after the last main push, so
+# update that PR when it opens, reopens or becomes ready for review.
+# Keep all updates serialized and queue distinct events so a targeted update
+# and a global sweep cannot replace each other.
+
+"on":
+  push:
+    branches: [main]
+  workflow_dispatch:
+  pull_request_target:
+    branches: [main]
+    types: [opened, reopened, ready_for_review]
+
+permissions:
+  contents: write
+  pull-requests: write
+  actions: write
+
+jobs:
+  update:
+    # The target event runs only base-branch workflow code, never PR code.
+    # Fail closed until independently enforced runner admission is available.
+    if: >-
+      github.repository == 'wbl-org/agent-context' &&
+      (github.event_name != 'pull_request_target' || (
+        github.event.pull_request.head.repo.full_name == github.repository &&
+        github.event.pull_request.draft == false &&
+        startsWith(github.event.pull_request.head.ref, 'worktree-cloud-') &&
+        (github.event.pull_request.user.login == 'WBLD4A' ||
+         github.event.pull_request.user.login == 'claude[bot]'))) &&
+      false
+    concurrency:
+      group: update-pr-branches
+      queue: max
+      cancel-in-progress: false
+    runs-on:
+      group: agent-context-trusted
+      labels: [self-hosted, Linux, trusted]
+    steps:
+      - name: Update behind pull request branches
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          EVENT_NAME: ${{ github.event_name }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          failed=0
+          if [ "$EVENT_NAME" = pull_request_target ]; then
+            if ! [[ "$PR_NUMBER" =~ ^[1-9][0-9]*$ ]]; then
+              echo "::error::Missing or invalid pull request number"
+              exit 1
+            fi
+            list="$PR_NUMBER"
+          else
+            list=$(gh api --paginate "repos/$REPO/pulls?state=open&base=main&per_page=100" \
+              --jq '.[] | select(.head.repo.full_name == .base.repo.full_name) | .number')
+          fi
+          read_snapshot() {
+            main_sha=$(gh api "repos/$REPO/git/ref/heads/main" --jq .object.sha) || return 1
+            # Re-read eligibility and the exact head before every attempt.
+            # Dispatch only where the pull_request trigger would run checks.
+            snapshot=$(gh pr view "$number" --repo "$REPO" \
+              --json state,baseRefName,headRefName,headRefOid,isCrossRepository,isDraft,author,labels \
+              --jq 'select(.state == "OPEN" and .baseRefName == "main" and (.isCrossRepository | not))
+                | ((.isDraft | not) and (.author.login != "app/dependabot" or ([.labels[].name] | index("run-ci") != null))) as $dispatch
+                | "\(.headRefName) \(.headRefOid) \($dispatch)"') || return 1
+            [ -n "$snapshot" ] || return 0
+            read -r branch oid dispatch <<< "$snapshot" || return 1
+            behind=$(gh api "repos/$REPO/compare/$main_sha...$oid" --jq .behind_by) || return 1
+          }
+          while read -r number; do
+            [ -n "$number" ] || continue
+            put_attempts=0
+            integrated=0
+            max_attempts=3
+            reconciliation_polls=30
+            max_update_snapshots=$((max_attempts + reconciliation_polls - 1))
+            max_snapshots=$((max_update_snapshots + 1))
+            for ((snapshot_attempt=1; snapshot_attempt<=max_snapshots; snapshot_attempt++)); do
+              if ! read_snapshot; then
+                if [ "$put_attempts" -eq 0 ] || [ "$snapshot_attempt" -eq "$max_snapshots" ]; then
+                  echo "::error::#$number could not read a fresh branch snapshot (attempt $snapshot_attempt)"
+                  failed=1
+                  break
+                fi
+                # A failed read cannot discharge an outstanding update; retry
+                # a complete snapshot without issuing a PUT on partial data.
+                echo "::warning::#$number could not read a fresh branch snapshot; retrying reconciliation"
+                sleep 2
+                continue
+              fi
+              [ -n "$snapshot" ] || break
+              if [ "$behind" -eq 0 ]; then
+                # A server-side update may finish despite a lost PUT response.
+                # Use this fresh eligibility snapshot after any update attempt.
+                if [ "$put_attempts" -gt 0 ]; then integrated=1; fi
+                break
+              fi
+              if [ "$snapshot_attempt" -eq "$max_snapshots" ]; then
+                echo "::error::#$number ($branch) was not updated after $put_attempts attempts: $error"
+                failed=1
+                break
+              fi
+              if [ "$put_attempts" -ge "$max_attempts" ] || [ "$snapshot_attempt" -gt "$max_update_snapshots" ]; then
+                sleep 2
+                continue
+              fi
+              put_attempts=$((put_attempts + 1))
+              # Reserve a full reconciliation window after even a late PUT;
+              # extending the read deadline never extends the PUT deadline.
+              post_update_deadline=$((snapshot_attempt + reconciliation_polls))
+              if [ "$post_update_deadline" -gt "$max_snapshots" ]; then
+                max_snapshots="$post_update_deadline"
+              fi
+              if error=$(gh api -X PUT "repos/$REPO/pulls/$number/update-branch" -f expected_head_sha="$oid" --silent 2>&1); then
+                # The merge lands asynchronously; a changed head must also
+                # contain the base before we dispatch its checks.
+                head="$oid"
+                for _ in $(seq 1 30); do
+                  head=$(gh api "repos/$REPO/pulls/$number" --jq .head.sha) || head="$oid"
+                  [ "$head" = "$oid" ] || break
+                  sleep 2
+                done
+                if [ "$head" = "$oid" ]; then
+                  echo "::error::#$number ($branch) accepted the update, but its new head did not appear."
+                  failed=1
+                  break
+                fi
+                remaining=$(gh api "repos/$REPO/compare/$main_sha...$head" --jq .behind_by) || { failed=1; break; }
+                if [ "$remaining" -eq 0 ]; then
+                  integrated=1
+                  break
+                fi
+                error="new head still behind main"
+              fi
+              if [ "$put_attempts" -eq "$max_attempts" ] || [ "$snapshot_attempt" -eq "$max_update_snapshots" ]; then
+                echo "::warning::#$number ($branch) update attempt $put_attempts failed: $error; reconciling without another update"
+              else
+                echo "::warning::#$number ($branch) update attempt $put_attempts failed: $error; retrying with current head"
+              fi
+              sleep 2
+            done
+            if [ "$integrated" -eq 1 ]; then
+              if [ "$dispatch" = 'true' ]; then
+                for wf in check-agent-context.yml test-agent-context.yml; do
+                  gh workflow run "$wf" --repo "$REPO" --ref "$branch" -f base="$main_sha" || failed=1
+                done
+                echo "Updated #$number ($branch)"
+              else
+                echo "Updated #$number ($branch); checks not dispatched (draft, or Dependabot without run-ci)"
+              fi
+            fi
+          done <<< "$list"
+          exit "$failed"

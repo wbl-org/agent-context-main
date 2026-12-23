@@ -1,0 +1,164 @@
+name: Publish Agent Context Release
+
+"on":
+  push:
+    branches: [main]
+    paths-ignore:
+      - 'logs/**'
+  workflow_dispatch:
+    inputs:
+      expected_sha:
+        description: Optional exact main SHA to release; the run fails closed if main differs.
+        required: false
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: agent-context-release
+  cancel-in-progress: false
+
+env:
+  SOURCE_REF: main
+
+jobs:
+  publish-release:
+    # Fail closed until independently enforced runner admission is available.
+    if: >-
+      github.repository == 'wbl-org/agent-context' &&
+      false
+    runs-on:
+      group: agent-context-trusted
+      labels: [self-hosted, Linux, trusted]
+    timeout-minutes: 10
+
+    steps:
+      - name: Resolve release source SHA
+        id: source
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9
+        env:
+          DISPATCH_EXPECTED_SHA: ${{ inputs.expected_sha }}
+        with:
+          script: |
+            const requested = String(process.env.DISPATCH_EXPECTED_SHA || '').trim();
+            if (requested && !/^[0-9a-f]{40}$/.test(requested)) {
+              core.setFailed('workflow_dispatch expected_sha must be a lowercase 40-character SHA when supplied.');
+              return;
+            }
+
+            // A push releases exactly the pushed head so that a later log-only push cannot hide it.
+            let sourceSha = context.sha;
+            if (context.eventName === 'workflow_dispatch') {
+              const branch = await github.rest.repos.getBranch({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                branch: process.env.SOURCE_REF,
+              });
+              sourceSha = branch.data.commit.sha;
+              if (requested && requested !== sourceSha) {
+                core.setFailed(`Source SHA mismatch: expected ${requested}, current ${process.env.SOURCE_REF} is ${sourceSha}.`);
+                return;
+              }
+            }
+            if (!/^[0-9a-f]{40}$/.test(sourceSha)) {
+              core.setFailed(`Resolved source is not a full SHA: ${sourceSha}`);
+              return;
+            }
+            core.setOutput('sha', sourceSha);
+
+      - name: Checkout release source with history and tags
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ steps.source.outputs.sha }}
+          fetch-depth: 0
+          fetch-tags: true
+          persist-credentials: false
+
+      - name: Verify source snapshot
+        shell: bash
+        env:
+          EXPECTED_SHA: ${{ steps.source.outputs.sha }}
+        run: |
+          set -euo pipefail
+          actual="$(git rev-parse HEAD)"
+          if [[ "$actual" != "$EXPECTED_SHA" ]]; then
+            echo "Source SHA mismatch: expected $EXPECTED_SHA, got $actual." >&2
+            exit 1
+          fi
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
+        with:
+          python-version: '3.14'
+
+      - name: Plan release
+        shell: bash
+        env:
+          SOURCE_SHA: ${{ steps.source.outputs.sha }}
+        run: |
+          set -euo pipefail
+          PYTHONDONTWRITEBYTECODE=1 python scripts/agent_context_release.py \
+            --repository-root . \
+            --target "$SOURCE_SHA" \
+            --repository "$GITHUB_REPOSITORY" \
+            --output "$RUNNER_TEMP/release-plan.json" \
+            --notes-output "$RUNNER_TEMP/release-notes.md" \
+            --archive-output "$RUNNER_TEMP/release-archive.zip"
+
+      - name: Create tag and GitHub Release
+        id: release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOURCE_SHA: ${{ steps.source.outputs.sha }}
+        run: |
+          set -euo pipefail
+          PYTHONDONTWRITEBYTECODE=1 python scripts/publish_release.py \
+            --repository "$GITHUB_REPOSITORY" \
+            --github-output "$GITHUB_OUTPUT" \
+            publish \
+            --plan "$RUNNER_TEMP/release-plan.json" \
+            --notes "$RUNNER_TEMP/release-notes.md" \
+            --archive "$RUNNER_TEMP/release-archive.zip" \
+            --source-sha "$SOURCE_SHA"
+
+      - name: Verify tag and GitHub Release
+        if: steps.release.outputs.published == 'true'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOURCE_SHA: ${{ steps.source.outputs.sha }}
+          RELEASE_TAG: ${{ steps.release.outputs.tag }}
+          RELEASE_ARCHIVE: ${{ steps.release.outputs.archive }}
+        run: |
+          set -euo pipefail
+          PYTHONDONTWRITEBYTECODE=1 python scripts/publish_release.py \
+            --repository "$GITHUB_REPOSITORY" \
+            verify \
+            --tag "$RELEASE_TAG" \
+            --archive-name "$RELEASE_ARCHIVE" \
+            --source-sha "$SOURCE_SHA"
+
+      - name: Publish workflow summary
+        if: always() && steps.source.outputs.sha != ''
+        shell: bash
+        env:
+          SOURCE_SHA: ${{ steps.source.outputs.sha }}
+          PUBLISHED: ${{ steps.release.outputs.published }}
+          REASON: ${{ steps.release.outputs.reason }}
+          RELEASE_TAG: ${{ steps.release.outputs.tag }}
+          RELEASE_BUMP: ${{ steps.release.outputs.bump }}
+          RELEASE_ARCHIVE: ${{ steps.release.outputs.archive }}
+        run: |
+          {
+            echo '### Agent Context release'
+            echo
+            echo "- Source SHA: \`${SOURCE_SHA}\`"
+            if [[ "${PUBLISHED}" == 'true' ]]; then
+              echo "- Release: \`${RELEASE_TAG}\` (${RELEASE_BUMP})"
+              echo "- Archive: \`${RELEASE_ARCHIVE}\`"
+            else
+              echo "- No release published (${REASON:-planning did not complete})."
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"

@@ -1,0 +1,19 @@
+{
+  "schemaVersion": 1,
+  "snapshotId": "<snapshot-id>",
+  "lastUpdatedRunId": "<run-id>",
+  "requirements": [
+    {
+      "id": "<jira-key>:<requirement-slug>",
+      "description": "<requirement or acceptance criterion>",
+      "source": "jira",
+      "implementationPaths": [],
+      "symbols": [],
+      "verificationEvidence": [],
+      "status": "missing",
+      "lastVerifiedHead": "<sha>",
+      "jiraUpdatedAt": "<ISO-8601>",
+      "statusReason": "<concise reason>"
+    }
+  ]
+}

@@ -1,0 +1,97 @@
+name: Publish Derived Repository Releases
+
+# Mirrors each source release tag on wbl-org/agent-context-main once both the
+# source release and the projection of its commit exist; whichever of the two
+# workflows finishes last triggers the mirror (docs/repository-projections.md).
+"on":
+  workflow_run:
+    workflows:
+      - Publish Agent Context Release
+      - Publish Derived Agent Context Repositories
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Optional source release tag (vX.Y.Z) to mirror; the run fails if its projection is not published.
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: derived-repository-release-wbl-org/agent-context-main
+  cancel-in-progress: false
+
+jobs:
+  publish-derived-releases:
+    # Fail closed until independently enforced runner admission is available.
+    if: >-
+      github.repository == 'wbl-org/agent-context' &&
+      github.ref == 'refs/heads/main' &&
+      (github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success') &&
+      false
+    runs-on: [self-hosted, Linux, trusted]
+    timeout-minutes: 20
+
+    steps:
+      - name: Checkout source with history and tags
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: main
+          fetch-depth: 0
+          fetch-tags: true
+          persist-credentials: false
+
+      - name: Create derived-repository installation token
+        id: app-token
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3
+        with:
+          app-id: ${{ secrets.PROJECTION_APP_ID }}
+          private-key: ${{ secrets.PROJECTION_APP_PRIVATE_KEY }}
+          owner: wbl-org
+          repositories: agent-context-main
+          permission-contents: write
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
+        with:
+          python-version: '3.14'
+
+      - name: Mirror source releases
+        id: mirror
+        shell: bash
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          AGENT_CONTEXT_PROJECTION_TOKEN: ${{ steps.app-token.outputs.token }}
+          DISPATCH_TAG: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+          tag_arguments=()
+          if [[ -n "${DISPATCH_TAG:-}" ]]; then
+            tag_arguments=(--tag "$DISPATCH_TAG")
+          fi
+          PYTHONDONTWRITEBYTECODE=1 python scripts/publish_projection_release.py \
+            --source-root . \
+            --target-repository wbl-org/agent-context-main \
+            --profile public \
+            --github-output "$GITHUB_OUTPUT" \
+            "${tag_arguments[@]}"
+
+      - name: Publish workflow summary
+        if: always()
+        shell: bash
+        env:
+          MIRRORED: ${{ steps.mirror.outputs.mirrored }}
+          PENDING: ${{ steps.mirror.outputs.pending }}
+          FAILED: ${{ steps.mirror.outputs.failed }}
+        run: |
+          {
+            echo '### Derived repository releases'
+            echo
+            echo "- Repository: \`wbl-org/agent-context-main\`"
+            echo "- Mirrored or verified: ${MIRRORED:-none}"
+            echo "- Waiting for their projection: ${PENDING:-none}"
+            echo "- Failed: ${FAILED:-none}"
+          } >> "$GITHUB_STEP_SUMMARY"

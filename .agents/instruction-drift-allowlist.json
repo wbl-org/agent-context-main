@@ -1,0 +1,215 @@
+{
+  "schemaVersion": 1,
+  "accepted": [
+    {
+      "kind": "dead-path",
+      "id": ".agents/skills/mod-publisher/SKILL.md|.github/workflows/release.yml",
+      "reason": "The file the release-workflow command writes into an external mod repository, not a path of this one."
+    },
+    {
+      "kind": "dead-skill",
+      "id": ".agents/skills/mod-publisher/SKILL.md|plugin-authoring",
+      "reason": "A skill that Claude Code ships, not an Agent Context skill."
+    },
+    {
+      "kind": "divergent-copy",
+      "id": "a3d2dca53774f165+de72472b53746988",
+      "reason": "task-resolver and bug-fixer state the same regression-finder gate for their own result, a change or a fix, each skill self-contained."
+    },
+    {
+      "kind": "divergent-copy",
+      "id": "36e6d4be15b0fc62+9982e5d4dd8f210a",
+      "reason": "The client bootstraps' scope-resolution line differs only by runtime profile, Python placeholder or client pointer, intended runtime-specific wording."
+    },
+    {
+      "kind": "divergent-copy",
+      "id": "36e6d4be15b0fc62+a9bc3542b6b5e8ba",
+      "reason": "The client bootstraps' scope-resolution line differs only by runtime profile, Python placeholder or client pointer, intended runtime-specific wording."
+    },
+    {
+      "kind": "divergent-copy",
+      "id": "9982e5d4dd8f210a+a9bc3542b6b5e8ba",
+      "reason": "The client bootstraps' scope-resolution line differs only by runtime profile, Python placeholder or client pointer, intended runtime-specific wording."
+    },
+    {
+      "kind": "divergent-copy",
+      "id": "2099a33fafd214b4+eab18840214319cd",
+      "reason": "Each skill points to the privacy rule of section 12 of docs/development-workflows.md for its own artifact, a self-contained pointer that varies only by that artifact."
+    },
+    {
+      "kind": "divergent-copy",
+      "id": "5fa7fb9ee7d8cf0d+c188e1e897144b95",
+      "reason": "Each skill points to the privacy rule of section 12 of docs/development-workflows.md for its own artifact, a self-contained pointer that varies only by that artifact."
+    },
+    {
+      "kind": "divergent-copy",
+      "id": "2099a33fafd214b4+5fa7fb9ee7d8cf0d",
+      "reason": "Each skill points to the privacy rule of section 12 of docs/development-workflows.md for its own artifact, a self-contained pointer that varies only by that artifact."
+    },
+    {
+      "kind": "divergent-copy",
+      "id": "3e1e45c80d350b84+fc6750ea8cc45dc0",
+      "reason": "Each test writer returns a contract it cannot honor to its own planner, unit-test-planner or e2e-test-planner, each skill self-contained."
+    },
+    {
+      "kind": "divergent-copy",
+      "id": "36e6d4be15b0fc62+c95fb39847f67137",
+      "reason": "The client bootstraps' scope-resolution line differs only by runtime profile, Python placeholder or client pointer, intended runtime-specific wording."
+    },
+    {
+      "kind": "divergent-copy",
+      "id": "9982e5d4dd8f210a+c95fb39847f67137",
+      "reason": "The client bootstraps' scope-resolution line differs only by runtime profile, Python placeholder or client pointer, intended runtime-specific wording."
+    },
+    {
+      "kind": "divergent-copy",
+      "id": "a9bc3542b6b5e8ba+c95fb39847f67137",
+      "reason": "The client bootstraps' scope-resolution line differs only by runtime profile, Python placeholder or client pointer, intended runtime-specific wording."
+    },
+    {
+      "kind": "duplicate",
+      "id": "f8995c2f69139f72",
+      "reason": "task-resolver and bug-fixer each restate the GitHub comment prohibition that .agents/development-comment-policy.md owns, so each skill runs self-contained."
+    },
+    {
+      "kind": "divergent-copy",
+      "id": "2099a33fafd214b4+c188e1e897144b95",
+      "reason": "Each skill points to the privacy rule of section 12 of docs/development-workflows.md for its own artifact, a self-contained pointer that varies only by that artifact."
+    },
+    {
+      "kind": "divergent-copy",
+      "id": "2b2ec478963da763+c5fe351654e10177",
+      "reason": "review-follow-up and gh-fix-ci route test work to the writer docs/test-authoring.md selects, worded to fit each skill's own delegation list."
+    },
+    {
+      "kind": "divergent-copy",
+      "id": "43c4f14154d13634+ea2f77c1c968d758",
+      "reason": "Each test writer consumes the contract of its own planner, unit-test-planner or e2e-test-planner, each skill self-contained."
+    },
+    {
+      "kind": "divergent-copy",
+      "id": "50e7c4f9046d65b5+53aa27177fa4ead6",
+      "reason": "Each test planner hands its contract to its own writer, unit-test-writer or e2e-test-writer, each skill self-contained."
+    },
+    {
+      "kind": "divergent-copy",
+      "id": "5fa7fb9ee7d8cf0d+eab18840214319cd",
+      "reason": "Each skill points to the privacy rule of section 12 of docs/development-workflows.md for its own artifact, a pointer whose shape test_skills_share_one_privacy_rule_pointer enforces."
+    },
+    {
+      "kind": "divergent-copy",
+      "id": "240abfd3baa9ed27+9dc96e8d46a49aba",
+      "reason": "Both skills cite the learning-loop rule; skill-updater names the Agent Context root because it also updates skills outside that checkout."
+    },
+    {
+      "kind": "divergent-copy",
+      "id": "c188e1e897144b95+eab18840214319cd",
+      "reason": "Each skill points to the privacy rule of section 12 of docs/development-workflows.md for its own artifact, a pointer whose shape test_skills_share_one_privacy_rule_pointer enforces."
+    },
+    {
+      "kind": "divergent-copy",
+      "id": "820c6ec899236114+b93335c0edd3a2e6",
+      "reason": "task-resolver and bug-fixer state the same author pre-review gate for their own result, a change or a fix, each skill self-contained."
+    },
+    {
+      "kind": "divergent-copy",
+      "id": "2e823b6b8baf29f6+3e80514445fa1211",
+      "reason": "Only the Claude bootstrap explains that its Bash tool keeps a cd, a runtime-specific reason for the same rule."
+    },
+    {
+      "kind": "divergent-copy",
+      "id": "0aa729035641da1a+eab18840214319cd",
+      "reason": "Each skill points to the privacy rule of section 12 of docs/development-workflows.md for its own artifact, a pointer whose shape test_skills_share_one_privacy_rule_pointer enforces."
+    },
+    {
+      "kind": "divergent-copy",
+      "id": "6a72e94b7bc6f7e2+6bcaba362cb17508",
+      "reason": "implementation-planner and review-planner persist their own plan at their own point, before source edits or before review passes, each skill self-contained."
+    },
+    {
+      "kind": "divergent-copy",
+      "id": "0aa729035641da1a+2099a33fafd214b4",
+      "reason": "Each skill points to the privacy rule of section 12 of docs/development-workflows.md for its own artifact, a pointer whose shape test_skills_share_one_privacy_rule_pointer enforces."
+    },
+    {
+      "kind": "divergent-copy",
+      "id": "791bcf6e1d2910e2+c9689ebbe2b7bcdb",
+      "reason": "Only the Claude bootstrap replaces the /graphify rule that the graphify installer writes for Claude, a runtime-specific difference."
+    },
+    {
+      "kind": "divergent-copy",
+      "id": "6a2161f414df047a+8c7135f4db60e6bb",
+      "reason": "implementation-planner names Agent Context by its reference role and the later planners omit the word, the same rule with no difference of meaning."
+    },
+    {
+      "kind": "divergent-copy",
+      "id": "1830a192efd656b5+d832af7433072975",
+      "reason": "The Claude bootstrap leaves out the file-reading sentence that its client and the shell-guard mod already enforce, while Antigravity keeps it."
+    },
+    {
+      "kind": "divergent-copy",
+      "id": "0aa729035641da1a+5fa7fb9ee7d8cf0d",
+      "reason": "Each skill points to the privacy rule of section 12 of docs/development-workflows.md for its own artifact, a pointer whose shape test_skills_share_one_privacy_rule_pointer enforces."
+    },
+    {
+      "kind": "divergent-copy",
+      "id": "4f626be9861ab4a0+77b9b9bbde33c036",
+      "reason": "The Claude bootstrap omits the Agent Context checkout from its freshness line because Claude's managed session-sync hook, when enabled, already fast-forwards that checkout, intended runtime-specific wording."
+    },
+    {
+      "kind": "divergent-copy",
+      "id": "9be17a4921c3950f+d4380dd0369ca546",
+      "reason": "e2e-test-writer adds the publish-review-then-run rule that only end-to-end tests have to the authoring-check step both test writers share."
+    },
+    {
+      "kind": "duplicate",
+      "id": "08c3b157b68e2650",
+      "reason": "unit-test-planner and unit-test-writer each state the unit and integration pair's layer rule, each skill of the pair self-contained, as the allowlist accepts for the sibling lines; the divergent-copy check keeps both copies aligned."
+    },
+    {
+      "kind": "duplicate",
+      "id": "379e64b2edd787db",
+      "reason": "implementation-planner, implementation-tester, review-planner and test-planner each state the missing-context stop rule, each skill self-contained, pointing to docs/runtime-profiles/local-agent-workspace.md that owns it."
+    },
+    {
+      "kind": "duplicate",
+      "id": "4095554b5017aa71",
+      "reason": "implementation-planner and review-planner each point to docs/evidence-store.md for their own plan persistence, each skill self-contained."
+    },
+    {
+      "kind": "duplicate",
+      "id": "5c65c44785969883",
+      "reason": "unit-test-writer and e2e-test-writer each state the shared test-implementation step, each skill of the pair self-contained, as the allowlist accepts for the sibling lines; the divergent-copy check keeps both copies aligned."
+    },
+    {
+      "kind": "duplicate",
+      "id": "8c7135f4db60e6bb",
+      "reason": "review-planner and test-planner each accept the caller's verified contexts, each skill self-contained."
+    },
+    {
+      "kind": "duplicate",
+      "id": "9c173b2f70f77e46",
+      "reason": "unit-test-planner and e2e-test-planner each state the shared case-specification step, each skill of the pair self-contained, as the allowlist accepts for the sibling lines; the divergent-copy check keeps both copies aligned."
+    },
+    {
+      "kind": "duplicate",
+      "id": "bc0931be09034ff0",
+      "reason": "unit-test-writer and e2e-test-writer each state the shared test-writer boundaries, each skill of the pair self-contained, as the allowlist accepts for the sibling lines; the divergent-copy check keeps both copies aligned."
+    },
+    {
+      "kind": "duplicate",
+      "id": "a61ec44703cf4299",
+      "reason": "unit-test-writer and e2e-test-writer each state the shared failing-test reproduction step, each skill of the pair self-contained, as the allowlist accepts for the sibling lines; the divergent-copy check keeps both copies aligned."
+    },
+    {
+      "kind": "duplicate",
+      "id": "ac6d13e5cae82613",
+      "reason": "Each development skill ends with the same maintenance pointer to .agents/skill-maintenance.md and skill-updater, a self-contained footer that names the owner instead of copying its rules."
+    },
+    {
+      "kind": "duplicate",
+      "id": "ad6d299e168e2cf8",
+      "reason": "unit-test-planner and e2e-test-planner each state the shared contract-validation step, each skill of the pair self-contained, as the allowlist accepts for the sibling lines; the divergent-copy check keeps both copies aligned."
+    }
+  ]
+}

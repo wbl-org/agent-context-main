@@ -1,0 +1,12 @@
+interface:
+  display_name: Agent Context Maintainer
+  short_description: Finalize Agent Context state or validate local-agent handoffs.
+  icon_small: assets/icon.svg
+  icon_large: assets/icon.svg
+policy:
+  products:
+  - chatgpt
+  - codex
+  - api
+  - atlas
+  allow_implicit_invocation: true

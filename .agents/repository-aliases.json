@@ -1,0 +1,23 @@
+{
+  "schemaVersion": 1,
+  "transfers": [
+    {
+      "from": "WBLD4A/agent-context",
+      "to": "wbl-org/agent-context",
+      "evidenceDirectory": "WBLD4A__agent-context"
+    },
+    {
+      "from": "WBLD4A/agent-context-logs",
+      "to": "wbl-org/agent-context-logs"
+    },
+    {
+      "from": "WBLD4A/agent-context-main",
+      "to": "wbl-org/agent-context-main"
+    },
+    {
+      "from": "WBLD4A/agent-context-ui",
+      "to": "wbl-org/agent-context-ui",
+      "evidenceDirectory": "WBLD4A__agent-context-ui"
+    }
+  ]
+}

@@ -1,0 +1,23 @@
+{
+  "schemaVersion": 2,
+  "projectionVersion": 3,
+  "generatedFromRunId": "<run-id>",
+  "target": {
+    "repository": "<owner>/<repository>",
+    "pullRequest": null,
+    "jiraKey": null,
+    "headBranch": "<branch>",
+    "baseBranch": null,
+    "aliases": []
+  },
+  "latest": {
+    "runId": "<run-id>",
+    "completedAt": "<ISO-8601>",
+    "workflow": "<owner-skill>",
+    "result": "<completed|partial|blocked>",
+    "repositoryStatus": "<repository-complete|partial|blocked|legacy-unknown>",
+    "processedHead": "<sha-or-null>",
+    "planPath": "plans/<run-id>/implementation-plan.md",
+    "runPath": "runs/<run-id>.json"
+  }
+}

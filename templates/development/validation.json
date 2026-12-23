@@ -1,0 +1,16 @@
+{
+  "schemaVersion": 2,
+  "runId": "<owning-run-id>",
+  "validatedHead": "<sha-or-null>",
+  "environment": "<environment summary>",
+  "checks": [
+    {
+      "command": "<exact command or check>",
+      "status": "not-run",
+      "startedAt": null,
+      "completedAt": null,
+      "evidence": null,
+      "limitation": "<exact reason when not run>"
+    }
+  ]
+}

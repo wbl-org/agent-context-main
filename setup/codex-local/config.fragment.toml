@@ -1,0 +1,21 @@
+# Portable Codex preferences merged into <CodexHome>\config.toml by
+# `-CodexConfigSync Enable`. Only plain `key = value` lines belong here.
+# Never add machine-specific keys (notify, [projects.*], absolute paths) or
+# secrets. `{{codexHome}}`, `{{agentsPath}}` and `{{repositoryPath}}` are
+# resolved from the installer parameters.
+
+model = "gpt-6.2-sol"
+model_reasoning_effort = "medium"
+personality = "pragmatic"
+model_verbosity = "low"
+web_search = "live"
+
+[agents]
+max_concurrent_threads_per_session = 3
+default_subagent_model = "gpt-5.6-luna"
+default_subagent_reasoning_effort = "medium"
+
+[features]
+memories = true
+network_proxy = true
+goals = true

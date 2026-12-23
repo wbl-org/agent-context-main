@@ -1,0 +1,14 @@
+#!/bin/sh
+# Agent Context push gate (see setup/README.md): every pushed commit that changes
+# a path outside logs/** needs a recorded independent review approval. The
+# repository checks and tests run in GitHub Actions (check-agent-context.yml and
+# test-agent-context.yml), not here.
+repository_root=$(git rev-parse --show-toplevel) || exit 1
+checker="$repository_root/scripts/review_approval.py"
+for python in python3 python py; do
+    if command -v "$python" >/dev/null 2>&1 && "$python" --version >/dev/null 2>&1; then
+        exec "$python" "$checker" check-push "$1" "$2"
+    fi
+done
+echo "Agent Context push gate: Python 3 is required to verify review approvals; push refused." >&2
+exit 1

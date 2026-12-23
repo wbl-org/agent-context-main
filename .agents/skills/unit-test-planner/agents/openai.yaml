@@ -1,0 +1,9 @@
+interface:
+  display_name: Unit Test Planner
+  short_description: Specify focused unit and integration test cases.
+  default_prompt: Use $unit-test-planner to specify the applicable unit or integration test cases while preserving the verified expected-result contract.
+  icon_small: assets/icon.svg
+  icon_large: assets/icon.svg
+policy:
+  products: [chatgpt, codex, api, atlas]
+  allow_implicit_invocation: true

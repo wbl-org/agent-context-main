@@ -1,0 +1,13 @@
+interface:
+  display_name: "Test Planner"
+  short_description: "Plan the minimal sufficient remaining tests after implementation"
+  icon_small: "assets/icon.svg"
+  icon_large: "assets/icon.svg"
+  default_prompt: "Use $test-planner to determine every remaining test case for this implementation before testing."
+policy:
+  products:
+    - chatgpt
+    - codex
+    - api
+    - atlas
+  allow_implicit_invocation: true

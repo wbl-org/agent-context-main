@@ -1,0 +1,275 @@
+{
+  "schemaVersion": 1,
+  "owner": "wbl-org/agent-context",
+  "purpose": "Central routing registry for development intent. Individual skills retain only the delegation edges required by their own responsibility boundaries.",
+  "routes": [
+    {
+      "id": "review-planning",
+      "ownerSkill": "review-planner",
+      "claudeEffort": "high",
+      "intent": [
+        "advisory review plan",
+        "code review planning",
+        "pull request review plan",
+        "branch review plan",
+        "re-review plan",
+        "pre-review coverage planning"
+      ]
+    },
+    {
+      "id": "fresh-review",
+      "ownerSkill": "pr-reviewer",
+      "claudeEffort": "high",
+      "intent": [
+        "fresh advisory review",
+        "pull request review",
+        "branch review",
+        "commit-range review",
+        "code re-review",
+        "later-commit code review",
+        "prior-review comparison for advisory verdict",
+        "verify prior feedback within a new review verdict on the current head"
+      ]
+    },
+    {
+      "id": "review-follow-up",
+      "ownerSkill": "review-follow-up",
+      "claudeEffort": "medium",
+      "intent": [
+        "existing review feedback triage",
+        "unresolved review feedback handling",
+        "check whether existing review threads were addressed, with no new review verdict",
+        "fix review feedback",
+        "resolve review feedback",
+        "review-feedback implementation",
+        "address pull request review comments",
+        "fix selected review threads",
+        "Codex prompt from review feedback"
+      ]
+    },
+    {
+      "id": "bug-fix",
+      "ownerSkill": "bug-fixer",
+      "claudeEffort": "high",
+      "intent": [
+        "software defect",
+        "regression",
+        "runtime error",
+        "broken behavior",
+        "data issue"
+      ]
+    },
+    {
+      "id": "ci-repair",
+      "ownerSkill": "gh-fix-ci",
+      "claudeEffort": "high",
+      "intent": [
+        "GitHub Actions failure",
+        "failing pull request check",
+        "CI log diagnosis"
+      ]
+    },
+    {
+      "id": "test-planning",
+      "ownerSkill": "test-planner",
+      "claudeEffort": "high",
+      "intent": [
+        "post-implementation test planning",
+        "remaining test cases",
+        "implementation test coverage plan",
+        "branch test coverage plan",
+        "implementation tester handoff"
+      ]
+    },
+    {
+      "id": "implementation-testing",
+      "ownerSkill": "implementation-tester",
+      "claudeEffort": "medium",
+      "intent": [
+        "post-implementation test execution",
+        "implementation test execution",
+        "execute test planner handoff",
+        "implementation test verdict",
+        "implementation validation ledger"
+      ]
+    },
+    {
+      "id": "unit-test-planning",
+      "ownerSkill": "unit-test-planner",
+      "claudeEffort": "medium",
+      "testLayer": "unit",
+      "testRole": "planner",
+      "intent": [
+        "unit test case planning",
+        "unit expected-result specification",
+        "unit coverage case review",
+        "integration test case planning",
+        "integration expected-result specification",
+        "integration coverage case review"
+      ]
+    },
+    {
+      "id": "unit-test-writing",
+      "ownerSkill": "unit-test-writer",
+      "claudeEffort": "medium",
+      "testLayer": "unit",
+      "testRole": "writer",
+      "intent": [
+        "create unit tests",
+        "repair unit tests",
+        "unit test review",
+        "unit change-scoped regression coverage",
+        "create integration tests",
+        "repair integration tests",
+        "integration test review",
+        "integration change-scoped regression coverage"
+      ]
+    },
+    {
+      "id": "e2e-test-planning",
+      "ownerSkill": "e2e-test-planner",
+      "claudeEffort": "high",
+      "testLayer": "e2e",
+      "testRole": "planner",
+      "intent": [
+        "e2e test case planning",
+        "e2e expected-result specification",
+        "e2e coverage case review"
+      ]
+    },
+    {
+      "id": "e2e-test-writing",
+      "ownerSkill": "e2e-test-writer",
+      "claudeEffort": "medium",
+      "testLayer": "e2e",
+      "testRole": "writer",
+      "intent": [
+        "create e2e tests",
+        "repair e2e tests",
+        "e2e test review",
+        "e2e change-scoped regression coverage"
+      ]
+    },
+    {
+      "id": "jira-task-planning",
+      "ownerSkill": "jira-task-planner",
+      "claudeEffort": "medium",
+      "intent": [
+        "plan new Jira task",
+        "plan Jira issue creation",
+        "draft new Jira task",
+        "Jira task creation plan",
+        "new Jira task planning",
+        "create new Jira task without approved plan"
+      ]
+    },
+    {
+      "id": "jira-task-creation",
+      "ownerSkill": "jira-task-creator",
+      "claudeEffort": "low",
+      "intent": [
+        "create Jira issue from approved plan",
+        "submit approved Jira task",
+        "create Jira work item from approved draft",
+        "write approved Jira task"
+      ]
+    },
+    {
+      "id": "regression-analysis",
+      "ownerSkill": "regression-finder",
+      "claudeEffort": "high",
+      "intent": [
+        "post-implementation regression check",
+        "changed-code usage impact analysis",
+        "breaking change detection in callers",
+        "regression gate before test planning",
+        "reference impact of a local configuration or Docker change outside a repository"
+      ]
+    },
+    {
+      "id": "general-implementation",
+      "ownerSkill": "task-resolver",
+      "claudeEffort": "medium",
+      "intent": [
+        "repository task",
+        "Jira implementation",
+        "refactor",
+        "migration",
+        "configuration change",
+        "documentation-backed implementation",
+        "merge the base branch into a pull request branch and resolve conflicts"
+      ]
+    },
+    {
+      "id": "planning",
+      "ownerSkill": "implementation-planner",
+      "claudeEffort": "high",
+      "intent": [
+        "implementation plan",
+        "mutation pre-edit planning",
+        "plan refresh",
+        "plan-only request for a fix, CI repair or review feedback"
+      ]
+    },
+    {
+      "id": "skill-update",
+      "ownerSkill": "skill-updater",
+      "claudeEffort": "medium",
+      "intent": [
+        "update existing skill",
+        "repair existing skill",
+        "validate existing skill",
+        "package existing skill"
+      ]
+    },
+    {
+      "id": "skill-create",
+      "ownerSkill": "skill-builder",
+      "claudeEffort": "high",
+      "intent": [
+        "create skill",
+        "design skill",
+        "skill architecture",
+        "new skill package"
+      ]
+    },
+    {
+      "id": "agent-context-maintenance",
+      "ownerSkill": "agent-context-maintainer",
+      "claudeEffort": "high",
+      "intent": [
+        "Agent Context maintenance",
+        "process governance",
+        "cross-category Agent Context update",
+        "mutation finalization"
+      ]
+    },
+    {
+      "id": "mod-publication",
+      "ownerSkill": "mod-publisher",
+      "claudeEffort": "medium",
+      "intent": [
+        "publish Claude Code mod",
+        "install Agent Context mods",
+        "update published mod",
+        "Claude Code plugin marketplace"
+      ]
+    },
+    {
+      "id": "github-issue-report",
+      "ownerSkill": "github-issue-reporter",
+      "claudeEffort": "low",
+      "intent": [
+        "file GitHub issue for Agent Context problem",
+        "report failing Agent Context script or command",
+        "record unrelated Agent Context defect",
+        "Agent Context issue tracking"
+      ]
+    }
+  ],
+  "skillEfforts": {},
+  "skillModels": {
+    "bug-fixer": "opus",
+    "task-resolver": "opus"
+  }
+}

@@ -1,0 +1,41 @@
+name: Bug
+description: A script, command, hook, check, setup step or rule that fails or gives a wrong result.
+type: Bug
+labels: ["status:needs-triage"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem
+      description: What is wrong, in one or two sentences.
+    validations:
+      required: true
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Reproduction
+      description: Exact command, observed result with a short error excerpt, and expected result. Remove secrets and personal paths.
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options: [scripts, skills, instructions, setup, ci, evidence, ui, mods]
+    validations:
+      required: true
+  - type: dropdown
+    id: priority
+    attributes:
+      label: Priority
+      options:
+        - "high: blocks a workflow, loses data or exposes a secret"
+        - "medium: wrong behavior with a workaround"
+        - "low: cosmetic, wording or minor inefficiency"
+    validations:
+      required: true
+  - type: textarea
+    id: context
+    attributes:
+      label: Context
+      description: Revision, runtime profile and client, and what you were doing.

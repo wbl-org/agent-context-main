@@ -1,0 +1,19 @@
+{
+  "schemaVersion": 1,
+  "modes": {
+    "local-agent-handoff": {}
+  },
+  "runtimeProfiles": {
+    "chatgpt-local": "local-agent-handoff",
+    "claude-app": "local-agent-handoff",
+    "claude-local": "local-agent-handoff",
+    "codex-local": "local-agent-handoff",
+    "copilot-local": "local-agent-handoff",
+    "antigravity-local": "local-agent-handoff"
+  },
+  "stateProjection": {
+    "mode": "derived",
+    "untrackedPattern": "logs/Development/**/state.json",
+    "owner": "scripts/project_development_state.py"
+  }
+}

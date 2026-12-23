@@ -1,0 +1,66 @@
+name: Automation gate
+
+# Decides with scripts/automation_gate.py, without a model and read-only, whether the agent
+# job of a hosted scheduled task starts. A caller runs it first, starts its agent job only when
+# `start` is 'true' and puts `candidate` in that job's name, which is how the next gate knows
+# what was already attempted. When GitHub cannot be read the job fails and no agent starts.
+
+'on':
+  workflow_call:
+    inputs:
+      task:
+        description: Task ID known to scripts/automation_gate.py
+        required: true
+        type: string
+      issue_number:
+        description: Number of the one issue the task works on (agent-context-new-issue-fixer)
+        required: false
+        type: string
+        default: ''
+    outputs:
+      start:
+        description: "'true' when the agent has work"
+        value: ${{ jobs.decide.outputs.start }}
+      candidate:
+        description: What the agent works on, or empty
+        value: ${{ jobs.decide.outputs.candidate }}
+
+permissions:
+  contents: read
+  actions: read
+  checks: read
+  issues: read
+  pull-requests: read
+
+jobs:
+  decide:
+    # Keep the last condition in step with run-agent-task.yml: while no agent may start, a gate
+    # run is wasted work.
+    if: >-
+      github.repository == 'wbl-org/agent-context' && github.ref == 'refs/heads/main' &&
+      false
+    runs-on: [self-hosted, Linux, ci]
+    timeout-minutes: 10
+    outputs:
+      start: ${{ steps.gate.outputs.start }}
+      candidate: ${{ steps.gate.outputs.candidate }}
+    steps:
+      - name: Check out main
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
+        with:
+          python-version: '3.14'
+
+      - name: Decide whether the agent has work
+        id: gate
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TASK_ID: ${{ inputs.task }}
+          ISSUE_NUMBER: ${{ inputs.issue_number }}
+          MANUAL: ${{ github.event_name == 'workflow_dispatch' && '--manual' || '' }}
+        shell: bash
+        run: python scripts/automation_gate.py decide "$TASK_ID" --repository "$GITHUB_REPOSITORY" --issue "$ISSUE_NUMBER" ${MANUAL:+"$MANUAL"}

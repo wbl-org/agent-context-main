@@ -1,0 +1,27 @@
+{
+  "schemaVersion": 1,
+  "layer": "unit",
+  "mode": "implementation",
+  "status": "ready",
+  "source": {"repository": "owner/repository", "ref": "branch", "head": "current-head", "scope": "exact behavior or change range"},
+  "cases": [
+    {
+      "id": "CASE-1",
+      "required": true,
+      "evidence": "verified contract source and location",
+      "scenario": "behavior under test",
+      "preconditions": ["initial state"],
+      "input": "trigger or input",
+      "expectedResult": "observable outcome",
+      "assertionTarget": "public result or effect",
+      "testTarget": "test path or suite",
+      "testData": ["fixture requirements"],
+      "mockBoundaries": ["controlled collaborator or none"],
+      "command": "repository-native focused command",
+      "prerequisites": ["runtime/service needs or none"],
+      "cleanup": ["state to reset or none"]
+    }
+  ],
+  "blockers": [],
+  "amendment": null
+}

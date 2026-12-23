@@ -1,0 +1,106 @@
+{
+  "name": "Publish Derived Agent Context Repositories",
+  "on": {
+    "push": {
+      "branches": [
+        "main"
+      ],
+      "paths": [
+        "**",
+        "!logs/Development/**",
+        "!logs/PR_Reviewer/**",
+        "!docs/audits/**",
+        "**/README",
+        "**/README.*"
+      ]
+    },
+    "workflow_dispatch": {}
+  },
+  "permissions": {
+    "contents": "read"
+  },
+  "jobs": {
+    "publish": {
+      "name": "Publish ${{ matrix.target_repository }}",
+      "if": "github.repository == 'wbl-org/agent-context' && false",
+      "runs-on": [
+        "self-hosted",
+        "Linux",
+        "trusted"
+      ],
+      "timeout-minutes": 20,
+      "strategy": {
+        "fail-fast": false,
+        "matrix": {
+          "include": [
+            {
+              "target_repository": "wbl-org/agent-context-main",
+              "profile": "public"
+            }
+          ]
+        }
+      },
+      "concurrency": {
+        "group": "derived-repository-${{ matrix.target_repository }}",
+        "cancel-in-progress": false
+      },
+      "steps": [
+        {
+          "name": "Refuse a run outside main",
+          "shell": "bash",
+          "run": "if [ \"$GITHUB_REF\" != 'refs/heads/main' ]; then\n  echo '::error::The projection App key is only for runs of main.'\n  exit 1\nfi\n"
+        },
+        {
+          "name": "Checkout exact source revision",
+          "uses": "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+          "with": {
+            "ref": "${{ github.event_name == 'push' && github.sha || 'main' }}",
+            "fetch-depth": 0,
+            "persist-credentials": false
+          }
+        },
+        {
+          "name": "Resolve and verify source SHA",
+          "id": "source",
+          "shell": "bash",
+          "env": {
+            "EVENT_NAME": "${{ github.event_name }}",
+            "EVENT_SHA": "${{ github.sha }}"
+          },
+          "run": "set -euo pipefail\nsource_sha=\"$(git rev-parse HEAD)\"\nif [[ ! \"$source_sha\" =~ ^[0-9a-f]{40}$ ]]; then\n  echo \"Resolved source is not a full SHA: $source_sha\" >&2\n  exit 1\nfi\nif [[ \"$EVENT_NAME\" == \"push\" && \"$source_sha\" != \"$EVENT_SHA\" ]]; then\n  echo \"Push source mismatch: expected $EVENT_SHA, got $source_sha.\" >&2\n  exit 1\nfi\necho \"sha=$source_sha\" >> \"$GITHUB_OUTPUT\"\n"
+        },
+        {
+          "name": "Create derived-repository installation token",
+          "id": "app-token",
+          "uses": "actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc",
+          "with": {
+            "app-id": "${{ secrets.PROJECTION_APP_ID }}",
+            "private-key": "${{ secrets.PROJECTION_APP_PRIVATE_KEY }}",
+            "owner": "wbl-org",
+            "repositories": "agent-context-main",
+            "permission-contents": "write",
+            "permission-workflows": "write"
+          }
+        },
+        {
+          "name": "Set up Python",
+          "uses": "actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0",
+          "with": {
+            "python-version": "3.14"
+          }
+        },
+        {
+          "name": "Publish and verify complete filtered projection",
+          "shell": "bash",
+          "env": {
+            "AGENT_CONTEXT_PROJECTION_TOKEN": "${{ steps.app-token.outputs.token }}",
+            "SOURCE_SHA": "${{ steps.source.outputs.sha }}",
+            "TARGET_REPOSITORY": "${{ matrix.target_repository }}",
+            "TARGET_PROFILE": "${{ matrix.profile }}"
+          },
+          "run": "set -euo pipefail\npython scripts/publish_repository_projection.py \\\n  --source-root . \\\n  --source-sha \"$SOURCE_SHA\" \\\n  --target-repository \"$TARGET_REPOSITORY\" \\\n  --profile \"$TARGET_PROFILE\"\n"
+        }
+      ]
+    }
+  }
+}

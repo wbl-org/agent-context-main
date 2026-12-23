@@ -1,0 +1,6 @@
+# Code owners of the paths that run with the repository secrets or on maintainer workstations.
+# GitHub enforces them only once main has a ruleset that requires code-owner review
+# (setup/github/README.md, section 1); until then this file only names the owner.
+/.github/ @WBLD4A
+/.agents/scheduled-tasks/ @WBLD4A
+/setup/ @WBLD4A

@@ -1,0 +1,24 @@
+name: Feature
+description: A new capability or a material improvement of an existing one.
+type: Feature
+labels: ["status:needs-triage"]
+body:
+  - type: textarea
+    id: need
+    attributes:
+      label: Need
+      description: The problem or opportunity, and who benefits.
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposal
+      description: The behavior you want, and the alternatives considered.
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options: [scripts, skills, instructions, setup, ci, evidence, ui, mods]
+    validations:
+      required: true

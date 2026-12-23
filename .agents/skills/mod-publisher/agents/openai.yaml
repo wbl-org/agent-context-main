@@ -1,0 +1,8 @@
+interface:
+  display_name: "Mod Publisher"
+  short_description: "Publish and install Claude Code mods via Agent Context"
+  icon_small: "assets/icon.svg"
+  icon_large: "assets/icon.svg"
+  default_prompt: "Use $mod-publisher to publish the mod I just wrote to Agent Context and install it."
+policy:
+  allow_implicit_invocation: true

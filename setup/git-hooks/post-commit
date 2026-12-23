@@ -1,0 +1,16 @@
+#!/bin/sh
+# Agent Context knowledge-base index (see setup/README.md): after a commit limited
+# to paths (git commit -- <paths>), set the real index entry of each README that
+# the pre-commit hook regenerated to the committed file.
+marker=$(git rev-parse --git-path agent-context-knowledge-index.json) || exit 0
+[ -f "$marker" ] || exit 0
+repository_root=$(git rev-parse --show-toplevel) || exit 0
+script="$repository_root/scripts/refresh_knowledge_index.py"
+[ -f "$script" ] || exit 0
+for python in python3 python py; do
+    if command -v "$python" >/dev/null 2>&1 && "$python" --version >/dev/null 2>&1; then
+        "$python" "$script" realign
+        exit 0
+    fi
+done
+exit 0

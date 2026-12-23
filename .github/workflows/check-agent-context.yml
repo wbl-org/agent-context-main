@@ -1,0 +1,86 @@
+name: Check Agent Context
+
+# Runs the repository checks other than the tests, on the triggers stated in
+# docs/runtime-profiles/local-agent-baseline.md (the `on:` block below), on the
+# self-hosted runner so it spends no hosted Actions minutes; Test Agent Context runs the unit, mod, and JavaScript tests, also
+# when either workflow is dispatched with a base.
+# The pre-push hook only checks review approvals, whose records live in each
+# clone and cannot be read here.
+
+on:
+  # Other branches are checked through their pull request, so a branch with
+  # one does not run twice.
+  push:
+    branches: [main]
+  pull_request:
+    # Run when a ready pull request opens or reopens, or when it leaves draft.
+    # Adding `run-ci` requests CI even on drafts. Remove and re-add it to
+    # rerun. Dependabot pull requests require this explicit label event.
+    types: [opened, reopened, ready_for_review, labeled]
+  schedule:
+    - cron: '17 6 * * *'
+  workflow_dispatch:
+    inputs:
+      base:
+        description: Optional commit before the commits to check; empty runs only the repository-wide checks. The tests run in Test Agent Context.
+        required: false
+        default: ''
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  # Manual dispatches replace older runs of this workflow on the same ref
+  # with the same base. Generated-file refreshes dispatch distinct ranges on
+  # main. Explicit reruns retain their original SHA and get their own group,
+  # as do pushes, schedules and unrelated PR labels.
+  group: ${{ github.workflow }}-${{ github.event_name }}${{ github.event_name == 'workflow_dispatch' && (github.run_attempt > 1 && '-rerun' || '-fresh') || '' }}-${{ github.ref }}${{ ((github.event_name != 'pull_request' && github.event_name != 'workflow_dispatch') || (github.event.action == 'labeled' && github.event.label.name != 'run-ci') || github.run_attempt > 1) && format('-{0}', github.run_id) || '' }}${{ github.event_name == 'workflow_dispatch' && format(':{0}', inputs.base) || '' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch' }}
+
+jobs:
+  checks:
+    # A self-hosted runner never runs a pull request from a fork.
+    if: >-
+      github.repository == 'wbl-org/agent-context' &&
+      (github.event_name != 'pull_request' || (
+        github.event.pull_request.head.repo.full_name == github.repository &&
+        (github.event.pull_request.draft == false || (github.event.action == 'labeled' && github.event.label.name == 'run-ci')) &&
+        (github.event.pull_request.user.login != 'dependabot[bot]' || (github.event.action == 'labeled' && github.event.label.name == 'run-ci')) &&
+        (github.event.action != 'labeled' || github.event.label.name == 'run-ci')))
+    runs-on: [self-hosted, Linux, ci]
+    # A full local run is killed after 90 minutes.
+    timeout-minutes: 100
+    steps:
+      - name: Check out the commits to check
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
+        with:
+          python-version: '3.14'
+
+      - name: Install the test dependencies
+        run: python -m pip install --disable-pip-version-check --quiet -r requirements-dev.txt
+
+      # Never make the evidence-repository token available on a runner that also
+      # executes pull-request code. The optional private-reference check stays
+      # skipped here until it can run in a separately isolated trusted job.
+
+      # The range starts at the commit before the push, the pull request's base,
+      # or the dispatched base; a new branch, or a force push whose previous
+      # commit is gone, starts at its merge base with main.
+      - name: Run the repository checks
+        shell: bash
+        env:
+          BASE: ${{ github.event_name == 'push' && github.event.before || github.event_name == 'pull_request' && github.event.pull_request.base.sha || inputs.base }}
+        run: |
+          if [[ "$BASE" =~ ^0+$ ]] || { [[ -n "$BASE" ]] && ! git cat-file -e "$BASE^{commit}" 2>/dev/null; }; then
+            BASE="$(git merge-base origin/main HEAD || true)"
+          fi
+          # Each runner's .env sets AGENT_CONTEXT_CHECK_JOBS to its share of the host's processors.
+          python scripts/run_checks.py --base "$BASE" --skip unit-tests --jobs "${AGENT_CONTEXT_CHECK_JOBS:-auto}"
