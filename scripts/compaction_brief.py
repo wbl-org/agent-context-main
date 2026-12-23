@@ -131,6 +131,9 @@ def collect(transcript: Path) -> dict[str, Any]:
     cwd = ""
     for event in events(transcript):
         cwd = str(event.get("cwd") or cwd)
+        attached = event.get("attachment")
+        if isinstance(attached, dict) and attached.get("type") == "queued_command":
+            ended.update(task for task, _status in NOTIFICATION.findall(str(attached.get("prompt", ""))))
         said = human_text(event)
         if said:
             humans.append(said)

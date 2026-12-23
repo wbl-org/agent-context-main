@@ -109,6 +109,19 @@ class CollectTests(TranscriptCase):
         )
         self.assertEqual(facts["background"], {"bg-2": "python build.py"})
 
+    def test_a_notification_delivered_mid_turn_ends_its_task(self):
+        facts = self.collected(
+            tool_use("a", "Bash", {"command": "python slow.py", "run_in_background": True}),
+            tool_result("a", "Command running in background with ID: bg-1."),
+            tool_use("b", "Bash", {"command": "python other.py", "run_in_background": True}),
+            tool_result("b", "Command running in background with ID: bg-2."),
+            json.dumps({"type": "attachment", "attachment": {
+                "type": "queued_command", "commandMode": "task-notification",
+                "prompt": "<task-notification>\n<task-id>bg-1</task-id>\n<status>completed</status>\n</task-notification>",
+            }}),
+        )
+        self.assertEqual(facts["background"], {"bg-2": "python other.py"})
+
     def test_a_command_the_client_moved_to_the_background_is_listed(self):
         facts = self.collected(
             tool_use("a", "Bash", {"command": "python -m pytest", "timeout": 400000}),
