@@ -377,6 +377,8 @@ class PublicationPolicy:
     # Whether a blob's text matches the denylist, by object id: a replay reads each
     # blob once instead of once per replayed commit.
     blob_denials: dict[str, bool] = field(default_factory=dict, compare=False)
+    # Markdown blob bytes by object id, for the link reduction of each replayed tree.
+    markdown_blobs: dict[str, bytes] = field(default_factory=dict, compare=False)
 
 
 def _content_exclusion_unit(path: str) -> str | None:
@@ -446,6 +448,7 @@ def _apply_content_exclusions(
     patterns: tuple[re.Pattern[str], ...],
     exempt_paths: frozenset[str] = frozenset(),
     blob_denials: dict[str, bool] | None = None,
+    markdown_blobs: dict[str, bytes] | None = None,
 ) -> ProjectionSnapshot:
     """Drop every included file whose path or text matches the denylist.
 
@@ -455,7 +458,9 @@ def _apply_content_exclusions(
     binary file is denied only when a pattern matches one of those readings.
     Exempt paths (the registries pruned afterwards) are left for the pruning
     step. A `blob_denials` cache, valid for these patterns only, holds each
-    blob's text verdict by object id, so only blobs missing from it are read.
+    blob's text verdict by object id, so only blobs missing from it are read; a
+    `markdown_blobs` cache receives the bytes of each Markdown blob read, for the
+    link reduction.
     """
 
     if not patterns or not snapshot.entries:
@@ -466,6 +471,8 @@ def _apply_content_exclusions(
     unread_ids = {entry.path: object_id for object_id, entry in unread.items()}
     for path, blob in _read_blobs(source_root, unread.values()).items():
         denials[unread_ids[path]] = _blob_matches_any(blob, patterns)
+        if markdown_blobs is not None and path.casefold().endswith(".md"):
+            markdown_blobs[unread_ids[path]] = blob
     denied_paths = {
         entry.path
         for entry in scanned
@@ -718,6 +725,7 @@ def _unlink_withheld_targets(
     source_root: Path,
     snapshot: ProjectionSnapshot,
     patterns: tuple[re.Pattern[str], ...],
+    blob_cache: dict[str, bytes] | None = None,
 ) -> ProjectionSnapshot:
     """Publish each Markdown file with its links to withheld paths reduced to their text.
 
@@ -725,24 +733,31 @@ def _unlink_withheld_targets(
     in the published tree, so its text stays and its target goes. A file whose
     rewritten text matches the denylist (read as the content exclusions read a
     blob) is withheld with its unit, like any other denied file; the reduction then
-    runs again against the smaller tree, until no file is newly withheld.
+    runs again against the smaller tree, until no file is newly withheld. A
+    `blob_cache` holds each Markdown blob's bytes by object id, so a replay reads
+    each blob once across its commits.
     """
 
     if not patterns:
         return snapshot
     registries = dict(snapshot.rewritten)
-    markdown_paths = {
-        entry.path
+    markdown = [
+        entry
         for entry in snapshot.entries
-        if entry.path.casefold().endswith(".md") and entry.mode != "120000"
+        if entry.path.casefold().endswith(".md")
+        and entry.mode != "120000"
+        and entry.path not in registries
+    ]
+    markdown_paths = {entry.path for entry in markdown} | {
+        path for path in registries if path.casefold().endswith(".md")
     }
+    cache = {} if blob_cache is None else blob_cache
+    unread = {entry.object_id: entry for entry in markdown if entry.object_id not in cache}
+    unread_ids = {entry.path: object_id for object_id, entry in unread.items()}
+    for path, blob in _read_blobs(source_root, unread.values()).items():
+        cache[unread_ids[path]] = blob
     sources = dict(registries)
-    sources.update(
-        _read_blobs(
-            source_root,
-            (entry for entry in snapshot.entries if entry.path in markdown_paths and entry.path not in registries),
-        )
-    )
+    sources.update((entry.path, cache[entry.object_id]) for entry in markdown)
     entries = snapshot.entries
     excluded = set(snapshot.excluded_paths)
     while True:
@@ -1356,9 +1371,12 @@ def _filtered_replay_tree(
         policy.patterns,
         exempt_paths=policy.registries,
         blob_denials=policy.blob_denials,
+        markdown_blobs=policy.markdown_blobs,
     )
     snapshot = _prune_registries(repository_root, snapshot, policy.patterns, policy.registries)
-    snapshot = _unlink_withheld_targets(repository_root, snapshot, policy.patterns)
+    snapshot = _unlink_withheld_targets(
+        repository_root, snapshot, policy.patterns, blob_cache=policy.markdown_blobs
+    )
     snapshot = _store_rewritten_blobs(repository_root, snapshot)
     return _write_projection_tree(repository_root, snapshot, index_name="filtered.index")
 
@@ -1650,14 +1668,16 @@ def _prepare_projection(
     rules = _load_rules_at_commit(source_root, source_sha, profile)
     patterns = _load_denylist_at_commit(source_root, source_sha, profile)
     registries = frozenset(PROFILE_PRUNED_REGISTRIES.get(profile, ()))
+    markdown_blobs: dict[str, bytes] = {}
     snapshot = _apply_content_exclusions(
         source_root,
         _build_snapshot(source_root, source_sha, rules),
         patterns,
         exempt_paths=registries,
+        markdown_blobs=markdown_blobs,
     )
     snapshot = _prune_registries(source_root, snapshot, patterns, registries)
-    snapshot = _unlink_withheld_targets(source_root, snapshot, patterns)
+    snapshot = _unlink_withheld_targets(source_root, snapshot, patterns, blob_cache=markdown_blobs)
     _initialize_projection_repository(repository_root)
     _import_source_objects(repository_root, source_root, source_sha)
     snapshot = _store_rewritten_blobs(repository_root, snapshot)
