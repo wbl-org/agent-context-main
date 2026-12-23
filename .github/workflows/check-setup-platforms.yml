@@ -1,10 +1,13 @@
 name: Check Setup Platforms
 
-# Runs only when dispatched by hand: Actions minutes are limited, and macOS
-# minutes count ten times. Test Agent Context runs unit, mod, and JavaScript
-# tests on Linux for every push and dispatches nothing. Dispatch the Windows run
-# after a change to a setup-platform input (affects_setup_platforms in
-# scripts/classify_changed_paths.py), and the macOS run for its unit coverage.
+# Disabled on purpose since 2026-12-17 (#685): it runs on GitHub-hosted
+# runners, whose Actions minutes are limited, and macOS minutes count ten
+# times. Never dispatch it. After a change to a setup-platform input
+# (affects_setup_platforms in scripts/classify_changed_paths.py), run the
+# PowerShell setup suites on a Windows machine instead, as a required step:
+#   python scripts/run_checks.py --check powershell-tests
+# Test Agent Context runs unit, mod, and JavaScript tests on Linux for every
+# push and dispatches nothing.
 
 on:
   workflow_dispatch:

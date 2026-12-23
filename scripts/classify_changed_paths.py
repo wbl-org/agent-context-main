@@ -79,7 +79,8 @@ UPSTREAM_SENSITIVE_PATHS = frozenset(
     }
 )
 # Inputs of the Windows setup and PowerShell tests: a change to one of them makes the
-# local checks add the PowerShell tests, which `check-setup-platforms.yml` runs on demand.
+# local checks add the PowerShell tests, which run only locally on Windows
+# (`run_checks.py --check powershell-tests`): `check-setup-platforms.yml` stays disabled.
 SETUP_PLATFORM_PREFIXES = ("setup/",)
 SETUP_PLATFORM_PATHS = frozenset(
     {

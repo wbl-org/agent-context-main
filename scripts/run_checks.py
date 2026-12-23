@@ -6,8 +6,8 @@ started by hand, the `check-agent-context.yml` workflow, which runs every
 check but the tests on every push to `main` and on a pull request when it
 opens, reopens, leaves draft or gets the `run-ci` label, the `test-agent-context.yml`
 workflow, which runs the unit, mod, and JavaScript tests that cover them, and
-the `check-setup-platforms.yml` workflow, which only runs when dispatched by
-hand:
+the `check-setup-platforms.yml` workflow, which stays disabled to spare the
+Actions quota (its PowerShell tests run locally on Windows instead):
 
 - `unit-tests`: `scripts/tests`, every skill `scripts/` directory that holds
   `test_*.py`, and every `.agents/repository/**` directory that holds the
