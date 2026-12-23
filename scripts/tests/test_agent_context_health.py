@@ -498,7 +498,7 @@ class ReportTests(unittest.TestCase):
         self.assertEqual(report["status"], "warn")
 
     def test_follow_ups_of_agent_context_open_14_days_point_to_triage(self):
-        runs = self.root / "logs" / "Development" / "wbl-org__agent-context" / "branches" / "main" / "runs"
+        runs = self.root / "logs" / "Development" / "WBLD4A__agent-context" / "branches" / "main" / "runs"
         runs.mkdir(parents=True)
         record = {"runId": "20261002T100000Z-y", "followUps": [{"id": "old", "summary": "Old note"}]}
         (runs / "20261002T100000Z-y.json").write_text(json.dumps(record), encoding="utf-8")
