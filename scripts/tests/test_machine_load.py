@@ -17,7 +17,7 @@ DESKTOP = r"C:\Users\u\AppData\Local\AnthropicClaude\app-1.0\claude.exe"
 PROCESSES = [
     (1, 0, "T3 Code.exe", ""),
     (10, 1, "claude.exe", CLI),
-    (11, 10, "claude.exe", CLI),  # the session's own rg search server
+    (11, 10, "claude.exe", CLI),
     (12, 1, "claude.exe", CLI),
     (13, 12, "node.exe", ""),
     (20, 1, "codex.exe", CODEX),
