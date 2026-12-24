@@ -5,8 +5,8 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python3 \"{{repositoryPath}}/scripts/finisher_check.py\" --client codex",
-            "commandWindows": "python \"{{repositoryPath}}/scripts/finisher_check.py\" --client codex",
+            "command": "python3 \"{{repositoryPath}}/scripts/run_optional_hook.py\" finisher_check.py --client codex",
+            "commandWindows": "python \"{{repositoryPath}}/scripts/run_optional_hook.py\" finisher_check.py --client codex",
             "timeout": 30,
             "statusMessage": "Agent Context finisher check"
           }

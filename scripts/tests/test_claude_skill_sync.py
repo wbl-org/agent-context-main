@@ -590,7 +590,7 @@ class SettingsFragmentTests(unittest.TestCase):
         self.assertIn("sys.argv[1] + '/scripts/plan_guard.py'", wrapper[1])
         self.assertEqual(wrapper[2], "{{repositoryPath}}")
         stop = data["hooks"]["Stop"][0]["hooks"][0]
-        self.assertEqual(stop["args"], ["{{repositoryPath}}/scripts/finisher_check.py"])
+        self.assertEqual(stop["args"], ["{{repositoryPath}}/scripts/run_optional_hook.py", "finisher_check.py"])
         brief = data["hooks"]["PreCompact"][0]["hooks"][0]
         self.assertEqual(brief["args"], ["{{repositoryPath}}/scripts/compaction_brief.py", "save"])
         self.assertNotRegex(text, r"[A-Za-z]:[\\/]|/Users/|/home/", "no absolute machine path")
@@ -603,7 +603,7 @@ class SettingsFragmentTests(unittest.TestCase):
             self.assertEqual(self.fragment("install", settings, FRAGMENT_FILE, repository).returncode, 0)
             self.assertEqual(self.fragment("check", settings, FRAGMENT_FILE, repository).returncode, 0)
             hooks = json.loads(settings.read_text(encoding="utf-8"))["hooks"]
-            self.assertEqual(hooks["Stop"][0]["hooks"][0]["args"], ["D:/checkout/scripts/finisher_check.py"])
+            self.assertEqual(hooks["Stop"][0]["hooks"][0]["args"], ["D:/checkout/scripts/run_optional_hook.py", "finisher_check.py"])
             self.assertEqual(hooks["PreCompact"][0]["hooks"][0]["args"], ["D:/checkout/scripts/compaction_brief.py", "save"])
             self.assertEqual(hooks["PreToolUse"][0]["hooks"][0]["args"][2], "D:/checkout")
 

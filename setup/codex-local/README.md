@@ -91,7 +91,7 @@ The portable subagent default uses `medium` reasoning effort; select a higher ef
 
 ### Stop hook
 
-The same switch installs the `Stop` hook of [`hooks.fragment.json`](hooks.fragment.json) in `<CodexHome>\hooks.json`. The hook runs `finisher_check.py` at the end of each Codex turn, as the Claude `Stop` hook does. The check reads the Codex rollout through `codex_transcript.py`. A turn whose rollout is missing, unreadable or of an unknown format always ends (`--client codex`), and so does a subagent's turn.
+The same switch installs the `Stop` hook of [`hooks.fragment.json`](hooks.fragment.json) in `<CodexHome>\hooks.json`. The hook runs `finisher_check.py` at the end of each Codex turn, as the Claude `Stop` hook does, through [`run_optional_hook.py`](../../scripts/run_optional_hook.py): a checkout without the finisher check, such as the public projection, ends the turn. The check reads the Codex rollout through `codex_transcript.py`. A turn whose rollout is missing, unreadable or of an unknown format always ends (`--client codex`), and so does a subagent's turn.
 
 The handler whose `statusMessage` is `Agent Context finisher check` is the managed entry. Setup and `Disable` change only that handler and keep every other hook. A `hooks.json` that holds more than that handler is backed up before it is rewritten. A file that is not valid JSON stops setup before any change, and validation fails when the managed handler drifted.
 

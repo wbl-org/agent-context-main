@@ -432,8 +432,8 @@ class StopHookTests(CodexConfigTestCase):
         self.assertEqual(data["hooks"]["PreToolUse"], self.USER_HOOKS["hooks"]["PreToolUse"])
         self.assertEqual(data["hooks"]["Stop"][0], self.USER_HOOKS["hooks"]["Stop"][0])
         [handler] = self.managed(data)
-        self.assertEqual(handler["commandWindows"], 'python "D:/checkout/agent-context/scripts/finisher_check.py" --client codex')
-        self.assertEqual(handler["command"], 'python3 "D:/checkout/agent-context/scripts/finisher_check.py" --client codex')
+        self.assertEqual(handler["commandWindows"], 'python "D:/checkout/agent-context/scripts/run_optional_hook.py" finisher_check.py --client codex')
+        self.assertEqual(handler["command"], 'python3 "D:/checkout/agent-context/scripts/run_optional_hook.py" finisher_check.py --client codex')
 
         written = self.hooks.read_bytes()
         again, _ = self.apply(placeholders=REPOSITORY)
@@ -516,8 +516,8 @@ class StopHookTests(CodexConfigTestCase):
         hooks = codex_sync.load_hooks_fragment(FRAGMENT_FILE, REPOSITORY)
         [group] = hooks["Stop"]
         [handler] = group["hooks"]
-        self.assertTrue(handler["command"].endswith('/scripts/finisher_check.py" --client codex'))
-        self.assertTrue((ROOT / "scripts" / "finisher_check.py").is_file())
+        self.assertTrue(handler["command"].endswith('/scripts/run_optional_hook.py" finisher_check.py --client codex'))
+        self.assertTrue((ROOT / "scripts" / "run_optional_hook.py").is_file())
         self.assertEqual(set(hooks), {"Stop"})
 
 
