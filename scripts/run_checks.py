@@ -684,6 +684,9 @@ def run_test_unit(root: Path, directory: Path, pattern: str, slots: Path | None 
     there; its duration and timeout start once it has one. The subprocess gets
     its own temporary machine-state directory, so the gates and checks that its
     tests start never wait for the slots, push queue, or cache of real runs.
+    Its global Git configuration is `UNIT_GIT_CONFIG`, written there, so the
+    repositories its fixtures build never sign commits, tags or pushes, whatever
+    the user's own global configuration says (#861); the system one still applies.
 
     Its output goes to a temporary file, not to pipes: each captured pipe takes
     a reader thread, and `Thread.start()` waits forever when the new thread dies
@@ -696,7 +699,7 @@ def run_test_unit(root: Path, directory: Path, pattern: str, slots: Path | None 
         git_config = Path(state) / "unit-gitconfig"
         git_config.write_text(UNIT_GIT_CONFIG, encoding="utf-8")
         environment = {**child_environment(), "PYTHONDONTWRITEBYTECODE": "1", machine_lock.STATE_VARIABLE: state,
-                       "GIT_CONFIG_GLOBAL": str(git_config), "GIT_CONFIG_NOSYSTEM": "1"}
+                       "GIT_CONFIG_GLOBAL": str(git_config)}
         try:
             completed = run_bounded(
                 [sys.executable, "-B", "-m", "unittest", "discover", "-s", str(directory), "-p", pattern],
