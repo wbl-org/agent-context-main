@@ -1,0 +1,198 @@
+from __future__ import annotations
+
+import contextlib
+import io
+import os
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+sys.dont_write_bytecode = True
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "scripts"))
+
+import projection_schedule
+
+TARGET = "wbl-org/agent-context-main"
+WORKFLOW = "publish-derived-repositories.yml"
+RUNS = f"actions/workflows/{WORKFLOW}/runs?branch=main&status=success&per_page=1"
+HEAD = "a" * 40
+OTHER = "b" * 40
+
+
+class FakeApi:
+    def __init__(self, responses):
+        self.responses = responses
+        self.calls = []
+
+    def get(self, endpoint):
+        self.calls.append(endpoint)
+        return self.responses[endpoint]
+
+
+def target_with(message):
+    return FakeApi({"commits/main": {"commit": {"message": message}}})
+
+
+def recorded(sha, profile="public"):
+    return f"Project\n\nProjection-Source: {sha}\nProjection-Profile: {profile}\n"
+
+
+def source_with(*heads):
+    return FakeApi({RUNS: {"workflow_runs": [{"head_sha": head} for head in heads]}})
+
+
+class GateTests(unittest.TestCase):
+    def decide(self, target, source):
+        return projection_schedule.gate(target, source, source_sha=HEAD, profile="public", workflow=WORKFLOW)
+
+    def test_skips_when_the_target_already_records_the_source(self):
+        source = source_with()
+        answer = self.decide(target_with(recorded(HEAD)), source)
+        self.assertEqual(answer["publish"], False)
+        self.assertEqual(answer["last"], HEAD)
+        self.assertEqual(source.calls, [])
+
+    def test_skips_when_the_last_successful_run_checked_the_source(self):
+        answer = self.decide(target_with(recorded(OTHER)), source_with(HEAD))
+        self.assertEqual(answer["publish"], False)
+        self.assertEqual(answer["last"], OTHER)
+
+    def test_publishes_when_main_changed_since_the_last_publication(self):
+        answer = self.decide(target_with(recorded(OTHER)), source_with(OTHER))
+        self.assertEqual(answer["publish"], True)
+        self.assertEqual(answer["last"], OTHER)
+
+    def test_publishes_when_no_run_succeeded_and_the_target_records_nothing(self):
+        answer = self.decide(target_with("Initial commit\n"), source_with())
+        self.assertEqual(answer["publish"], True)
+        self.assertEqual(answer["last"], "")
+
+    def test_a_projection_of_another_profile_records_no_source(self):
+        answer = self.decide(target_with(recorded(HEAD, "company-internal")), source_with())
+        self.assertEqual(answer["publish"], True)
+        self.assertEqual(answer["last"], "")
+
+    def test_main_writes_step_outputs(self):
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory) / "output"
+            with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+                status = projection_schedule.main(
+                    ["gate", "--source-sha", HEAD, "--target-repository", TARGET, "--profile", "public", "--workflow", WORKFLOW, "--github-output", os.fspath(output)],
+                    target=target_with(recorded(HEAD)),
+                    source=source_with(),
+                )
+            self.assertEqual(status, 0)
+            self.assertIn("publish=false", output.read_text(encoding="utf-8"))
+
+    def test_main_fails_closed_on_an_unexpected_response(self):
+        with contextlib.redirect_stderr(io.StringIO()), contextlib.redirect_stdout(io.StringIO()):
+            status = projection_schedule.main(
+                ["gate", "--source-sha", HEAD, "--target-repository", TARGET, "--profile", "public", "--workflow", WORKFLOW],
+                target=FakeApi({"commits/main": {}}),
+                source=source_with(),
+            )
+        self.assertEqual(status, 2)
+
+    def test_refuses_an_abbreviated_source(self):
+        with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+            projection_schedule.build_parser().parse_args(
+                ["gate", "--source-sha", "abc123", "--target-repository", TARGET, "--profile", "public", "--workflow", WORKFLOW]
+            )
+
+
+class PlanTests(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory(prefix="projection-schedule-")
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name)
+        self.git("init", "-q", "-b", "main")
+        self.git("config", "user.email", "test@example.invalid")
+        self.git("config", "user.name", "Test")
+
+    def git(self, *arguments):
+        return subprocess.run(["git", "-C", os.fspath(self.root), *arguments], capture_output=True, text=True, check=True).stdout.strip()
+
+    def commit(self, name):
+        self.git("commit", "-q", "--allow-empty", "-m", name)
+        return self.git("rev-parse", "HEAD")
+
+    def plan(self, source, last):
+        return projection_schedule.plan(self.root, source_sha=source, last=last)
+
+    def test_release_commits_after_the_last_source_end_their_own_chain(self):
+        last = self.commit("base")
+        self.commit("one")
+        first = self.commit("release one")
+        self.git("tag", "v1.0.0")
+        second = self.commit("release two")
+        self.git("tag", "-a", "v1.1.0", "-m", "v1.1.0")
+        self.git("tag", "not-a-release")
+        head = self.commit("head")
+        self.assertEqual(self.plan(head, last), {"sources": f"{first} {second} {head}", "tags": "v1.0.0 v1.1.0"})
+
+    def test_a_tagged_head_is_listed_once(self):
+        last = self.commit("base")
+        head = self.commit("release")
+        self.git("tag", "v2.0.0")
+        self.assertEqual(self.plan(head, last), {"sources": head, "tags": "v2.0.0"})
+
+    def test_releases_at_or_before_the_last_source_are_not_published_again(self):
+        self.commit("old release")
+        self.git("tag", "v1.0.0")
+        last = self.commit("base")
+        self.git("tag", "v1.1.0")
+        head = self.commit("head")
+        self.assertEqual(self.plan(head, last), {"sources": head, "tags": ""})
+
+    def test_without_a_recorded_source_only_main_is_published(self):
+        self.commit("release")
+        self.git("tag", "v1.0.0")
+        head = self.commit("head")
+        self.assertEqual(self.plan(head, ""), {"sources": head, "tags": ""})
+
+    def merge_branch(self, name, commits):
+        self.git("checkout", "-q", "-b", name)
+        for index in range(commits):
+            self.commit(f"{name} {index}")
+        self.git("checkout", "-q", "main")
+        self.git("merge", "-q", "--no-ff", "-m", f"merge {name}", name)
+        return self.git("rev-parse", "HEAD")
+
+    def test_a_long_history_is_cut_at_first_parent_commits(self):
+        last = self.commit("base")
+        first = self.merge_branch("one", 2)
+        second = self.merge_branch("two", 2)
+        third = self.merge_branch("three", 2)
+        head = self.commit("head")
+        self.assertEqual(self.plan(head, last)["sources"], head)
+        cut = projection_schedule.plan(self.root, source_sha=head, last=last, max_replay=6)
+        self.assertEqual(cut, {"sources": f"{second} {head}", "tags": ""})
+        cut = projection_schedule.plan(self.root, source_sha=head, last=last, max_replay=1)
+        self.assertEqual(cut["sources"], f"{first} {second} {third} {head}")
+
+    def test_a_release_restarts_the_replay_count(self):
+        last = self.commit("base")
+        release = self.merge_branch("one", 2)
+        self.git("tag", "v1.0.0")
+        self.merge_branch("two", 2)
+        head = self.commit("head")
+        cut = projection_schedule.plan(self.root, source_sha=head, last=last, max_replay=5)
+        self.assertEqual(cut, {"sources": f"{release} {head}", "tags": "v1.0.0"})
+
+    def test_a_last_source_off_the_main_history_publishes_only_main(self):
+        self.commit("base")
+        self.git("checkout", "-q", "-b", "side")
+        last = self.commit("side")
+        self.git("checkout", "-q", "main")
+        self.commit("release")
+        self.git("tag", "v1.0.0")
+        head = self.commit("head")
+        self.assertEqual(self.plan(head, last), {"sources": head, "tags": ""})
+
+
+if __name__ == "__main__":
+    unittest.main()

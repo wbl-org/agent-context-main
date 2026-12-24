@@ -1,34 +1,23 @@
 {
   "name": "Publish Derived Agent Context Repositories",
   "on": {
-    "push": {
-      "branches": [
-        "main"
-      ],
-      "paths": [
-        "**",
-        "!logs/Development/**",
-        "!logs/PR_Reviewer/**",
-        "!docs/audits/**",
-        "**/README",
-        "**/README.*"
-      ]
-    },
+    "schedule": [
+      {
+        "cron": "17 6 * * *"
+      }
+    ],
     "workflow_dispatch": {}
   },
   "permissions": {
+    "actions": "read",
     "contents": "read"
   },
   "jobs": {
     "publish": {
       "name": "Publish ${{ matrix.target_repository }}",
-      "if": "github.repository == 'wbl-org/agent-context' && false",
-      "runs-on": [
-        "self-hosted",
-        "Linux",
-        "trusted"
-      ],
-      "timeout-minutes": 20,
+      "if": "github.repository == 'wbl-org/agent-context' && github.ref == 'refs/heads/main'",
+      "runs-on": "ubuntu-24.04",
+      "timeout-minutes": 15,
       "strategy": {
         "fail-fast": false,
         "matrix": {
@@ -51,27 +40,59 @@
           "run": "if [ \"$GITHUB_REF\" != 'refs/heads/main' ]; then\n  echo '::error::The projection App key is only for runs of main.'\n  exit 1\nfi\n"
         },
         {
-          "name": "Checkout exact source revision",
+          "name": "Checkout the source revision without history",
           "uses": "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
           "with": {
-            "ref": "${{ github.event_name == 'push' && github.sha || 'main' }}",
-            "fetch-depth": 0,
+            "ref": "${{ github.sha }}",
+            "fetch-depth": 1,
             "persist-credentials": false
           }
         },
         {
-          "name": "Resolve and verify source SHA",
-          "id": "source",
+          "name": "Set up Python",
+          "uses": "actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0",
+          "with": {
+            "python-version": "3.14"
+          }
+        },
+        {
+          "name": "Stop when main is unchanged since the last publication",
+          "id": "gate",
           "shell": "bash",
           "env": {
-            "EVENT_NAME": "${{ github.event_name }}",
-            "EVENT_SHA": "${{ github.sha }}"
+            "GH_TOKEN": "${{ github.token }}",
+            "EVENT_SHA": "${{ github.sha }}",
+            "TARGET_REPOSITORY": "${{ matrix.target_repository }}",
+            "TARGET_PROFILE": "${{ matrix.profile }}"
           },
-          "run": "set -euo pipefail\nsource_sha=\"$(git rev-parse HEAD)\"\nif [[ ! \"$source_sha\" =~ ^[0-9a-f]{40}$ ]]; then\n  echo \"Resolved source is not a full SHA: $source_sha\" >&2\n  exit 1\nfi\nif [[ \"$EVENT_NAME\" == \"push\" && \"$source_sha\" != \"$EVENT_SHA\" ]]; then\n  echo \"Push source mismatch: expected $EVENT_SHA, got $source_sha.\" >&2\n  exit 1\nfi\necho \"sha=$source_sha\" >> \"$GITHUB_OUTPUT\"\n"
+          "run": "set -euo pipefail\nsource_sha=\"$(git rev-parse HEAD)\"\nif [[ ! \"$source_sha\" =~ ^[0-9a-f]{40}$ || \"$source_sha\" != \"$EVENT_SHA\" ]]; then\n  echo \"Source mismatch: expected $EVENT_SHA, got $source_sha.\" >&2\n  exit 1\nfi\necho \"sha=$source_sha\" >> \"$GITHUB_OUTPUT\"\npython scripts/projection_schedule.py gate \\\n  --source-sha \"$source_sha\" \\\n  --target-repository \"$TARGET_REPOSITORY\" \\\n  --profile \"$TARGET_PROFILE\" \\\n  --workflow publish-derived-repositories.yml \\\n  --github-output \"$GITHUB_OUTPUT\"\n"
+        },
+        {
+          "name": "Checkout the source history and tags",
+          "if": "steps.gate.outputs.publish == 'true'",
+          "uses": "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+          "with": {
+            "ref": "${{ steps.gate.outputs.sha }}",
+            "fetch-depth": 0,
+            "fetch-tags": true,
+            "persist-credentials": false
+          }
+        },
+        {
+          "name": "List the source commits to publish",
+          "id": "plan",
+          "if": "steps.gate.outputs.publish == 'true'",
+          "shell": "bash",
+          "env": {
+            "SOURCE_SHA": "${{ steps.gate.outputs.sha }}",
+            "LAST_SOURCE": "${{ steps.gate.outputs.last }}"
+          },
+          "run": "set -euo pipefail\npython scripts/projection_schedule.py plan \\\n  --source-root . \\\n  --source-sha \"$SOURCE_SHA\" \\\n  --last \"$LAST_SOURCE\" \\\n  --github-output \"$GITHUB_OUTPUT\"\n"
         },
         {
           "name": "Create derived-repository installation token",
           "id": "app-token",
+          "if": "steps.gate.outputs.publish == 'true'",
           "uses": "actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc",
           "with": {
             "app-id": "${{ secrets.PROJECTION_APP_ID }}",
@@ -83,22 +104,29 @@
           }
         },
         {
-          "name": "Set up Python",
-          "uses": "actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0",
-          "with": {
-            "python-version": "3.14"
-          }
-        },
-        {
           "name": "Publish and verify complete filtered projection",
+          "if": "steps.gate.outputs.publish == 'true'",
           "shell": "bash",
           "env": {
             "AGENT_CONTEXT_PROJECTION_TOKEN": "${{ steps.app-token.outputs.token }}",
-            "SOURCE_SHA": "${{ steps.source.outputs.sha }}",
+            "SOURCES": "${{ steps.plan.outputs.sources }}",
             "TARGET_REPOSITORY": "${{ matrix.target_repository }}",
             "TARGET_PROFILE": "${{ matrix.profile }}"
           },
-          "run": "set -euo pipefail\npython scripts/publish_repository_projection.py \\\n  --source-root . \\\n  --source-sha \"$SOURCE_SHA\" \\\n  --target-repository \"$TARGET_REPOSITORY\" \\\n  --profile \"$TARGET_PROFILE\"\n"
+          "run": "set -euo pipefail\nfor source_sha in $SOURCES; do\n  python scripts/publish_repository_projection.py \\\n    --source-root . \\\n    --source-sha \"$source_sha\" \\\n    --target-repository \"$TARGET_REPOSITORY\" \\\n    --profile \"$TARGET_PROFILE\"\ndone\n"
+        },
+        {
+          "name": "Mirror the releases published in this run",
+          "if": "steps.gate.outputs.publish == 'true' && steps.plan.outputs.tags != ''",
+          "shell": "bash",
+          "env": {
+            "GH_TOKEN": "${{ steps.app-token.outputs.token }}",
+            "AGENT_CONTEXT_PROJECTION_TOKEN": "${{ steps.app-token.outputs.token }}",
+            "TAGS": "${{ steps.plan.outputs.tags }}",
+            "TARGET_REPOSITORY": "${{ matrix.target_repository }}",
+            "TARGET_PROFILE": "${{ matrix.profile }}"
+          },
+          "run": "set -euo pipefail\ntag_arguments=()\nfor tag in $TAGS; do\n  tag_arguments+=(--tag \"$tag\")\ndone\nPYTHONDONTWRITEBYTECODE=1 python scripts/publish_projection_release.py \\\n  --source-root . \\\n  --target-repository \"$TARGET_REPOSITORY\" \\\n  --profile \"$TARGET_PROFILE\" \\\n  \"${tag_arguments[@]}\"\n"
         }
       ]
     }
