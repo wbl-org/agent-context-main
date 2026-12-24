@@ -38,7 +38,7 @@ re-invokes the agent when a command ends) and resumes when it exits 0, instead o
 ending its turn.
 
 Usage:
-  python scripts/env_preflight.py --needs docker,sqlserver --workspace <checkout>
+  python scripts/env_preflight.py --repository <repository folder> --needs docker,sqlserver --workspace <checkout>
   python scripts/env_preflight.py --repository <repository folder> --needs jira --repair
   python scripts/env_preflight.py --repository <repository folder> --wait-seconds 1800
 

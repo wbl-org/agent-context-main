@@ -666,7 +666,7 @@ _MARKDOWN_FENCE_PATTERN = re.compile(
 )
 _MARKDOWN_QUOTE_PREFIX_PATTERN = re.compile(r"(?:[ \t]*>)*")
 _MARKDOWN_LIST_MARKER_PATTERN = re.compile(r"(?:^|[ \t>])(?:[-*+]|\d+[.)])[ \t]")
-_MARKDOWN_CODE_SPAN_PATTERN =re.compile(r"(?<!`)(?P<ticks>`+)(?!`).*?(?<!`)(?P=ticks)(?!`)")
+_MARKDOWN_CODE_SPAN_PATTERN = re.compile(r"(?<!`)(?P<ticks>`+)(?!`).*?(?<!`)(?P=ticks)(?!`)")
 _URL_SCHEME_PATTERN = re.compile(r"^[A-Za-z][A-Za-z0-9+.-]*:")
 
 
@@ -712,6 +712,13 @@ def _unlink_line(source_path: str, line: str, published: "Callable[[str], bool]"
     return line
 
 
+def _indent_width(line: str) -> int:
+    """Return the width of the leading whitespace of `line`, a tab stopping every four columns."""
+
+    expanded = line.expandtabs(4)
+    return len(expanded) - len(expanded.lstrip(" "))
+
+
 def _unlink_withheld_targets_text(source_path: str, text: str, published: "Callable[[str], bool]") -> str:
     """Replace each Markdown image or link to a withheld path by its text, outside code.
 
@@ -729,7 +736,7 @@ def _unlink_withheld_targets_text(source_path: str, text: str, published: "Calla
         if fence and line.strip():
             prefix = _MARKDOWN_QUOTE_PREFIX_PATTERN.match(line).group(0)
             if prefix.count(">") < quotes or (
-                not quotes and len(line) - len(line.lstrip(" \t")) < content_indent
+                not quotes and _indent_width(line) < content_indent
             ):
                 fence = ""
         match = _MARKDOWN_FENCE_PATTERN.match(line)
@@ -737,7 +744,7 @@ def _unlink_withheld_targets_text(source_path: str, text: str, published: "Calla
             container = line[: match.start("fence")]
             quotes = container.count(">")
             listed = _MARKDOWN_LIST_MARKER_PATTERN.search(container) is not None
-            content_indent = len(container) if listed and not quotes else 0
+            content_indent = len(container.expandtabs(4)) if listed and not quotes else 0
         if match:
             marker = match.group("fence")
             if not fence:
