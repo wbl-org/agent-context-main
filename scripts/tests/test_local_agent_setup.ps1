@@ -40,7 +40,8 @@ function Get-JsonLeafPointers {
     foreach ($property in @($Value.PSObject.Properties)) {
         $pointer = $Prefix + '/' + $property.Name.Replace('~', '~0').Replace('/', '~1')
         $child = $property.Value
-        if (($child -is [System.Management.Automation.PSCustomObject]) -and @($child.PSObject.Properties).Count -gt 0) {
+        $marketplaceEntry = $Prefix -eq '/extraKnownMarketplaces'
+        if (($child -is [System.Management.Automation.PSCustomObject]) -and @($child.PSObject.Properties).Count -gt 0 -and -not $marketplaceEntry) {
             Get-JsonLeafPointers -Value $child -Prefix $pointer
         }
         else {

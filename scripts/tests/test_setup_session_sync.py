@@ -9,7 +9,6 @@ import shutil
 import subprocess
 import sys
 import tempfile
-import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -361,14 +360,13 @@ class SyncLockTests(unittest.TestCase):
 
     def test_an_error_that_is_not_contention_is_raised_at_once(self):
         lock = SyncLock(self.lock_path, 60)
-        started = time.monotonic()
 
-        with mock.patch.object(SyncLock, "_try_lock", side_effect=OSError(errno.ENOLCK, "No locks available")):
+        with mock.patch.object(SyncLock, "_try_lock", side_effect=OSError(errno.ENOLCK, "No locks available")) as try_lock:
             with self.assertRaises(OSError) as raised:
                 lock.acquire()
 
         self.assertEqual(raised.exception.errno, errno.ENOLCK)
-        self.assertLess(time.monotonic() - started, 10)
+        self.assertEqual(try_lock.call_count, 1)
         retaken = SyncLock(self.lock_path, 0)
         self.assertTrue(retaken.acquire())
         retaken.release()

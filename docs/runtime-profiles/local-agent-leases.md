@@ -49,7 +49,7 @@ The Git-driven integration fixture in `scripts/tests/test_push_lease_gate.py` ex
 
 ## Holder liveness
 
-A lease names its holder's long-lived process: the nearest ancestor of the command that is not a shell or a Python launcher, normally the agent client (in Claude desktop, the session's own `claude.exe`); `holder` shows it, and `--pid` names another one. The holder is dead, and the lease free, when:
+A lease names its holder's long-lived process: the nearest ancestor of the command that is not a shell, a wrapper such as `timeout`, or a Python launcher, normally the agent client (in Claude desktop, the session's own `claude.exe`); `holder` shows it, and `--pid` names another one. A Claude Code background command on Windows runs behind Git Bash's `timeout`, whose chain ends at a parent that no longer runs; when only shells and wrappers lie below that cut, the holder is the `claude` process that `CLAUDE_PID` names, so a lease taken in the foreground and a push run in the background name the same holder. That holder comes from the environment, so a process that copies both `AGENT_CONTEXT_SESSION_ID` and `CLAUDE_PID` from another session passes the push gate: leases coordinate cooperating local sessions and are no security boundary. The holder is dead, and the lease free, when:
 
 - the lease expired: `--ttl` seconds after its last `acquire`, eight hours by default, `0` for none; or
 - its process no longer runs, or its PID now names a process started later, and the Claude desktop session store holds no open (not archived) session with that id.
