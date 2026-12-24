@@ -155,7 +155,7 @@ class RecordValidationTests(unittest.TestCase):
                 self.assertIn(error, self.errors(valid_record(**changes)))
 
     def test_workflow_starts_with_a_known_skill(self):
-        for workflow in ("bug-fixer -> regression-finder", "review-follow-up/pr-reviewer", "task-resolver→yeet", "yeet, pr-reviewer"):
+        for workflow in ("bug-fixer -> regression-finder", "review-follow-up/pr-reviewer", "task-resolver→pr-reviewer", "regression-finder, pr-reviewer"):
             with self.subTest(workflow=workflow):
                 self.assertEqual(self.errors(valid_record(workflow=workflow)), [])
         error = "workflow must start with a route owner or skill of .agents/routing.json or .agents/skills, not 'repo-test-writer'"
