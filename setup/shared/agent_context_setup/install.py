@@ -37,7 +37,7 @@ from .paths import (
     same_path,
     write_bytes_atomic,
 )
-from . import claude_agents, repository_skills, scheduled_tasks
+from . import claude_agents, next_playwright, repository_skills, scheduled_tasks
 from .repository import (
     DEFAULT_REPOSITORY_URL,
     assert_no_ignored_skill_files,
@@ -530,6 +530,7 @@ def run_install(options: InstallOptions) -> dict[str, object]:
         if task_result["errors"]:
             raise SetupError("Scheduled task installation failed:\n - " + "\n - ".join(task_result["errors"]))
         warnings += task_result["warnings"]
+        warnings += next_playwright.install(repository_path, agents_path)["warnings"]
 
     state = build_state(
         identity,
