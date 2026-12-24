@@ -61,7 +61,8 @@ def gate(
 ) -> dict[str, str | bool]:
     """Return whether the run publishes `source_sha`, why, and the source the target head records."""
     head = target.get(f"commits/{DEFAULT_BRANCH}")
-    last = projection_source_sha(str(head["commit"]["message"]), profile) or ""
+    message = str(head["commit"]["message"]).rstrip("\n") + "\n"
+    last = projection_source_sha(message, profile) or ""
     if last == source_sha:
         return {"publish": False, "reason": "the target already holds this source", "last": last}
     runs = source.get(f"actions/workflows/{workflow}/runs?branch={DEFAULT_BRANCH}&status=success&per_page=1")

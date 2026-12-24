@@ -56,6 +56,13 @@ class GateTests(unittest.TestCase):
         self.assertEqual(answer["last"], HEAD)
         self.assertEqual(source.calls, [])
 
+    def test_reads_the_message_as_the_api_returns_it_without_a_final_newline(self):
+        source = source_with()
+        answer = self.decide(target_with(recorded(HEAD).rstrip("\n")), source)
+        self.assertEqual(answer["publish"], False)
+        self.assertEqual(answer["last"], HEAD)
+        self.assertEqual(source.calls, [])
+
     def test_skips_when_the_last_successful_run_checked_the_source(self):
         answer = self.decide(target_with(recorded(OTHER)), source_with(HEAD))
         self.assertEqual(answer["publish"], False)
