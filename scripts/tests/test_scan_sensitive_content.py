@@ -465,6 +465,13 @@ class RedactionTests(unittest.TestCase):
         self.assertNotIn(BODY[:24], json.dumps(findings))
 
 
+class GateDiffSettingsTests(unittest.TestCase):
+    def test_the_scan_and_the_gate_pin_the_same_diff_settings(self):
+        import review_approval
+
+        self.assertEqual(scanner.DIFF_CONFIG, review_approval.DIFF_CONFIG)
+
+
 class CommandLineTests(unittest.TestCase):
     def setUp(self):
         self.temporary = tempfile.TemporaryDirectory()
