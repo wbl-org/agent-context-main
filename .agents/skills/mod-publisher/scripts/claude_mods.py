@@ -59,7 +59,7 @@ from typing import Callable, Mapping, Sequence
 
 # The skill carries a generated copy of the canonical bounded runner.
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from agent_context_command_helpers import run_captured  # noqa: E402
+from agent_context_command_helpers import is_link_or_junction, run_captured  # noqa: E402
 
 
 MARKETPLACE_NAME = "agent-context"
@@ -138,19 +138,27 @@ def is_generated(relative: Path) -> bool:
 def mod_files(folder: Path) -> list[Path]:
     """The mod's source files relative to its folder, sorted, without generated ones.
 
-    A symbolic link among the source is refused: copying it would publish the
-    file or folder it points to, which may lie outside the mod.
+    A symbolic link or a Windows junction among the source is refused before the
+    walk enters it: copying it would publish the file or folder it points to,
+    which may lie outside the mod. A generated folder is not entered either.
     """
     files = []
-    for path in sorted(folder.rglob("*")):
-        relative = path.relative_to(folder)
-        if is_generated(relative):
-            continue
-        if path.is_symlink():
-            raise Refused(f"{path} is a symbolic link; replace it with the file it points to before publishing")
-        if path.is_file():
-            files.append(relative)
-    return files
+    pending = [folder]
+    while pending:
+        current = pending.pop()
+        with os.scandir(current) as entries:
+            for entry in entries:
+                path = Path(entry.path)
+                relative = path.relative_to(folder)
+                if is_generated(relative):
+                    continue
+                if path.is_symlink() or is_link_or_junction(path):
+                    raise Refused(f"{path} is a symbolic link or junction; replace it with the file or folder it points to before publishing")
+                if entry.is_dir(follow_symlinks=False):
+                    pending.append(path)
+                elif entry.is_file(follow_symlinks=False):
+                    files.append(relative)
+    return sorted(files)
 
 
 def read_json(path: Path) -> object:

@@ -3,6 +3,7 @@ from __future__ import annotations
 import contextlib
 import io
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -197,6 +198,32 @@ class StageTests(unittest.TestCase):
         self.assertIn("symbolic link", str(refusal.exception))
         self.assertTrue((target / "hooks" / "register.tsx").is_file())
         self.assertFalse((target / "hooks" / "link.txt").exists())
+
+    @unittest.skipUnless(os.name == "nt", "Windows junction")
+    def test_a_junction_is_refused_before_it_is_entered(self) -> None:
+        import _winapi
+
+        cm.stage(self.source, self.root)
+        target = self.root / "claude-mods" / "steps-band"
+        outside = Path(self.temp.name) / "private"
+        outside.mkdir()
+        (outside / "private.txt").write_text("private", encoding="utf-8")
+        _winapi.CreateJunction(str(outside), str(self.source / "data"))
+        entered = []
+        scandir = os.scandir
+
+        def recording_scandir(path):
+            entered.append(Path(path))
+            return scandir(path)
+
+        with mock.patch.object(cm.os, "scandir", recording_scandir), self.assertRaises(cm.Refused) as refusal:
+            cm.mod_files(self.source)
+        self.assertIn("junction", str(refusal.exception))
+        self.assertNotIn(self.source / "data", entered)
+        with self.assertRaises(cm.Refused):
+            cm.stage(self.source, self.root)
+        self.assertFalse((target / "data").exists())
+        self.assertTrue((outside / "private.txt").is_file())
 
     def test_a_failed_copy_leaves_the_published_mod_intact(self) -> None:
         cm.stage(self.source, self.root)
