@@ -245,6 +245,19 @@ CLI_CLEAN = (
 PNG_HEADER =b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR"
 
 
+ALGORITHM_OLD = [
+    "#include <stdio.h>", "", "// Frobs foo heartily", "int frobnitz(int foo)", "{", "    int i;", "    for(i = 0; i < 10; i++)",
+    "    {", '        printf("Your answer is: ");', '        printf("%d\\n", foo);', "    }", "}", "", "int fact(int n)", "{",
+    "    if(n > 1)", "    {", "        return fact(n-1) * n;", "    }", "    return 1;", "}", "",
+    "int main(int argc, char **argv)", "{", "    frobnitz(fact(10));", "}",
+]
+ALGORITHM_NEW = [
+    "#include <stdio.h>", "", "int fib(int n)", "{", "    if(n > 2)", "    {", "        return fib(n-1) + fib(n-2);", "    }",
+    "    return 1;", "}", "", "// Frobs foo heartily", "int frobnitz(int foo)", "{", "    int i;", "    for(i = 0; i < 10; i++)",
+    "    {", '        printf("%d\\n", foo);', "    }", "}", "", "int main(int argc, char **argv)", "{", "    frobnitz(fib(10));", "}",
+]
+
+
 def utf16(text: str) -> bytes:
     return codecs.BOM_UTF16_LE + text.encode("utf-16-le")
 
@@ -782,6 +795,7 @@ class CommandLineTests(unittest.TestCase):
         self.write("indent.txt", "1\n2\na\n\nb\n3\n4\n")
         self.write("moved.txt", "a\nb\nc\n")
         self.write("docs/wide.ps1", utf16("first\r\n"))
+        self.write("algorithm.c", "".join(f"{line}\n" for line in ALGORITHM_OLD))
         base = self.commit_all("docs: base")
         lines = [f"line {number}\n" for number in range(10)]
         lines[2] = SAMPLES["github-token"] + "\n"
@@ -790,6 +804,7 @@ class CommandLineTests(unittest.TestCase):
         self.write("indent.txt", "1\n2\na\n\nb\na\n\nb\n3\n4\n")
         self.write("moved.txt", "c\na\nb\n")
         self.write("docs/wide.ps1", utf16("first\r\n" + SAMPLES["secret-assignment"] + "\r\n"))
+        self.write("algorithm.c", "".join(f"{line}\n" for line in ALGORITHM_NEW))
         git(self.root, "add", "--all")
         git(self.root, "update-index", "--add", "--cacheinfo", f"160000,{base},vendor")
         git(self.root, "commit", "--quiet", "-m", "docs: change the notes")
@@ -798,6 +813,7 @@ class CommandLineTests(unittest.TestCase):
         self.assertEqual(
             {
                 "docs/notes.txt": [(3, SAMPLES["github-token"]), (6, "changed")],
+                "algorithm.c": [(3, "int fib(int n)"), (5, "    if(n > 2)"), (7, "        return fib(n-1) + fib(n-2);"), (9, "    return 1;"), (12, "// Frobs foo heartily"), (13, "int frobnitz(int foo)"), (15, "    int i;"), (16, "    for(i = 0; i < 10; i++)"), (18, "        printf(\"%d\\n\", foo);"), (24, "    frobnitz(fib(10));")],
                 "docs/wide.ps1": [(2, SAMPLES["secret-assignment"])],
                 "indent.txt": [(5, "b"), (6, "a"), (7, "")],
                 "moved.txt": [(1, "c")],

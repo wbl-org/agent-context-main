@@ -512,7 +512,6 @@ def _binary_added_lines(root: Path, base: str, head: str | None) -> dict[str, li
             "--no-ext-diff",
             "--no-textconv",
             "--no-relative",
-            "--ignore-submodules=none",
             "-O/dev/null",
             "--diff-filter=d",
             "--end-of-options",
