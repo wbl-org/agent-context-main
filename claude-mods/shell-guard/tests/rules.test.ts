@@ -373,10 +373,13 @@ describe('git worktree remove through a link', () => {
     expect(removedWorktrees('pushd /c/repo && git worktree remove ../wt', 'bash')).toEqual(['/c/repo/../wt'])
     expect(removedWorktrees('pushd C:/repo; popd; git worktree remove wt', 'powershell')).toEqual(['wt'])
     expect(removedWorktrees('cd C:/a; Push-Location C:/b; Pop-Location; git worktree remove wt', 'powershell')).toEqual(['C:/a/wt'])
+    expect(removedWorktrees('Set-Location C:/repo -ErrorAction Stop -PassThru; git worktree remove wt', 'powershell')).toEqual(['C:/repo/wt'])
+    expect(removedWorktrees('cd C:/a; Push-Location; cd C:/b; Pop-Location; git worktree remove wt', 'powershell')).toEqual(['C:/a/wt'])
+    expect(removedWorktrees('cd /c/a && pushd && git worktree remove wt', 'bash')).toEqual([])
   })
 
   test('a folder change these rules cannot follow leaves the folder unknown, but an absolute path is still named', () => {
-    for (const move of ['Set-Location -Stack x C:/repo', 'Set-Location', 'Set-Location -', 'popd', 'Pop-Location -StackName s', 'pushd C:/repo; popd; popd', 'Set-Location $env:R', 'Set-Location C:/repo -ErrorAction Stop', 'Set-Location -Path:C:/repo']) {
+    for (const move of ['Set-Location -Stack x C:/repo', 'Set-Location', 'Set-Location -', 'popd', 'Pop-Location -StackName s', 'pushd C:/repo; popd; popd', 'Set-Location $env:R', 'Set-Location -Path:C:/repo']) {
       expect(removedWorktrees(`${move}; git worktree remove wt`, 'powershell')).toEqual([])
       expect(removedWorktrees(`${move}; git worktree remove C:/wt/a`, 'powershell')).toEqual(['C:/wt/a'])
       expect(removedWorktrees(`${move}; git -C C:/repo worktree remove wt`, 'powershell')).toEqual(['C:/repo/wt'])

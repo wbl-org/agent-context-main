@@ -645,10 +645,10 @@ const sedLines = (stage: Stage, shell: Shell): number => {
     .reduce((total, [from = 0, to = 0]) => total + Math.max(0, to - from + 1), 0)
 }
 
-/** The path of a printed file, joined to the directory that a `cd` earlier in the command moved to. */
 /** A path that names its folder from a root or a drive, so the current folder does not change it. */
 const ABSOLUTE_PATH = /^([\\/]|[A-Za-z]:)/
 
+/** The path of a printed file, joined to the directory that a `cd` earlier in the command moved to. */
 const located = (file: string, directory: string | undefined): string =>
   !directory || ABSOLUTE_PATH.test(file) ? file : `${directory}/${file}`
 
@@ -683,6 +683,22 @@ const LOCATION_COMMANDS: Record<Shell, Map<string, 'set' | 'push' | 'pop'>> = {
     ['cd', 'set'], ['chdir', 'set'], ['sl', 'set'], ['set-location', 'set'],
     ['pushd', 'push'], ['push-location', 'push'], ['popd', 'pop'], ['pop-location', 'pop'],
   ]),
+}
+
+/** PowerShell common parameters that leave a location command's folder unchanged: switches, then those taking a value. */
+const LOCATION_SWITCH = /^-(passthru|verbose|debug)$/i
+const LOCATION_VALUED = /^-(erroraction|ea|warningaction|wa|informationaction|infa)$/i
+
+/** The arguments of a location command without the PowerShell common parameters that do not choose its folder. */
+const locationArgs = (args: string[], shell: Shell): string[] => {
+  if (shell !== 'powershell') return args
+  const kept: string[] = []
+  for (let k = 0; k < args.length; k++) {
+    const arg = args[k] ?? ''
+    if (LOCATION_VALUED.test(arg)) k++
+    else if (!LOCATION_SWITCH.test(arg)) kept.push(arg)
+  }
+  return kept
 }
 
 /** The folder a `set` or `push` location command names, or undefined for any form these rules do not parse (no folder, `-`, another parameter). */
@@ -722,7 +738,7 @@ export const removedWorktrees = (command: string, shell: Shell): string[] => {
       if (at < 0) continue
       const location = LOCATION_COMMANDS[shell].get(name)
       if (location) {
-        const args = stage.words.slice(at + 1).map(w => unquote(w.text))
+        const args = locationArgs(stage.words.slice(at + 1).map(w => unquote(w.text)), shell)
         if (location === 'pop') {
           const previous = args.length === 0 ? pushed.pop() : undefined
           if (previous) ({ directory, unknown } = previous)
@@ -730,6 +746,8 @@ export const removedWorktrees = (command: string, shell: Shell): string[] => {
           continue
         }
         if (location === 'push') pushed.push({ directory, unknown })
+        // A bare PowerShell `Push-Location` only saves the folder; a bare Bash `pushd` swaps the top two, which stays unknown.
+        if (location === 'push' && shell === 'powershell' && args.length === 0) continue
         moveTo(locationTarget(args))
         continue
       }
