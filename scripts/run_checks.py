@@ -115,8 +115,8 @@ has a separate bounded 900-second preparation phase with its own progress
 message. The execution worker repeats discovery, so its computed workload
 budget includes an additional 900 seconds for that work. --check-timeout
 bypasses deadline discovery and overrides the per-check limit without that
-allowance, not the total run duration. A timeout is an error, not a skipped
-check.
+allowance, not the total run duration nor the 3600 or 800 seconds after which
+each script or suite is stopped. A timeout is an error, not a skipped check.
 
 A `--base` that is empty or all zeros (a new branch) skips the range checks with
 a warning; a `--base` that is not a known commit (a rewritten branch or a shallow
