@@ -87,7 +87,9 @@ Subcommands:
   `run_checks.py` resumes the replay from a checkpoint that an earlier run
   saved for the same code and the same first commits (`ReplayCache`), with
   the same result as a replay from the anchor. A long replay also saves its
-  progress, so the next run continues one that was killed.
+  progress, so the next run continues one that was killed. The replay keeps
+  only its recent models, trees and units in memory, since some CI runners
+  have 1 GB.
 - `links` checks every relative link and heading anchor of the tracked and
   untracked Markdown files outside `logs/`.
 - `report` writes the review packet of every disposition.
@@ -146,6 +148,8 @@ import tempfile
 import time
 import unicodedata
 import zlib
+from collections import OrderedDict
+from collections.abc import Callable
 from fnmatch import fnmatchcase
 from functools import lru_cache
 from pathlib import Path
@@ -314,14 +318,38 @@ def linked_paths(path: str, data: bytes) -> set[str]:
     return found
 
 
+class Recent(OrderedDict):
+    """A cache of its `limit` most recently used entries, for values that can be built again."""
+
+    def __init__(self, limit: int):
+        super().__init__()
+        self.limit = limit
+
+    def __getitem__(self, key):
+        value = super().__getitem__(key)
+        self.move_to_end(key)
+        return value
+
+    def __setitem__(self, key, value) -> None:
+        super().__setitem__(key, value)
+        self.move_to_end(key)
+        if len(self) > self.limit:
+            self.popitem(last=False)
+
+
 class Git:
     """Run git in one repository and read objects through one `cat-file --batch` process."""
+
+    TREES = 4000
+    LISTINGS = 1000
 
     def __init__(self, root: Path):
         self.root = root
         self.process: BoundedPipeProcess | None = None
-        self.trees: dict[str, list[tuple[str, str, bool]]] = {}
+        self.trees: Recent = Recent(self.TREES)  # tree SHA to its entries
+        self.listings: Recent = Recent(self.LISTINGS)  # subtree SHA and prefix to its blobs by path
         self.identities: dict[str, str] = {}
+        self.roots: dict[str, str] = {}
 
     def run(self, *arguments: str, input_data: str | None = None) -> str:
         try:
@@ -387,6 +415,15 @@ class Git:
             self.identities[sha] = sha if canonical == data else hashlib.sha1(b"blob %d\0" % len(canonical) + canonical).hexdigest()
         return self.identities[sha]
 
+    def commit_root(self, commit: str) -> str:
+        """The SHA of a commit's root tree, cached by commit SHA."""
+        if commit not in self.roots:
+            header = self.read_object(commit, "commit").split(b"\n", 1)[0].split()
+            if len(header) != 2 or header[0] != b"tree":
+                raise LedgerError(f"git cat-file cannot read the tree of commit {commit}")
+            self.roots[commit] = header[1].decode("ascii")
+        return self.roots[commit]
+
     def tree_entries(self, sha: str) -> list[tuple[str, str, bool]]:
         """The entries of one tree object, as `(name, sha, is_tree)` in stored order, cached by tree SHA.
 
@@ -405,13 +442,17 @@ class Git:
         return self.trees[sha]
 
     def tree_blobs(self, sha: str, prefix: str = "") -> dict[str, str]:
-        """The blobs under a tree by path, in the order of `git ls-tree -r`."""
+        """The blobs under a tree by path, in the order of `git ls-tree -r`; the listings of subtrees are cached."""
+        if (sha, prefix) in self.listings:
+            return self.listings[sha, prefix]
         found: dict[str, str] = {}
         for name, entry, is_tree in self.tree_entries(sha):
             if is_tree:
                 found.update(self.tree_blobs(entry, f"{prefix}{name}/"))
             else:
                 found[prefix + name] = entry
+        if prefix:
+            self.listings[sha, prefix] = found
         return found
 
     def close(self) -> None:
@@ -428,10 +469,7 @@ class CommitTree:
 
     def __init__(self, git: Git, commit: str):
         self.git, self.name = git, commit[:12]
-        header = git.read_object(commit, "commit").split(b"\n", 1)[0].split()
-        if len(header) != 2 or header[0] != b"tree":
-            raise LedgerError(f"git cat-file cannot read the tree of commit {commit}")
-        self.blobs = git.tree_blobs(header[1].decode("ascii"))
+        self.blobs = git.tree_blobs(git.commit_root(commit))
 
     def paths(self) -> list[str]:
         return list(self.blobs)
@@ -451,10 +489,7 @@ class PathTree:
 
     def __init__(self, git: Git, commit: str):
         self.git, self.name = git, commit[:12]
-        header = git.read_object(commit, "commit").split(b"\n", 1)[0].split()
-        if len(header) != 2 or header[0] != b"tree":
-            raise LedgerError(f"git cat-file cannot read the tree of commit {commit}")
-        self.root = header[1].decode("ascii")
+        self.root = git.commit_root(commit)
 
     def blob(self, path: str) -> str | None:
         sha, parts = self.root, path.split("/")
@@ -532,18 +567,26 @@ class Universe:
 
 
 class Ledger:
-    """Build per-tree reach models, sharing caches across the trees of one run."""
+    """Build per-tree reach models, sharing caches across the trees of one run.
+
+    A model holds a record for each unit, so keeping one per replayed commit
+    takes close to 1 GB. The replay reads the models of a commit and of its
+    parent, so `MODELS` covers it; an older one is built again.
+    """
+
+    MODELS = 24
+    UNITS = 1500
 
     def __init__(self, root: Path):
         self.root = root
         self.git = Git(root)
         self.universe = Universe()
-        self.units: dict[tuple[str, str], list[dict]] = {}
+        self.units: Recent = Recent(self.UNITS)  # path and blob to the units of the file
         self.links: dict[tuple[str, str], set[str]] = {}
         self.indexes: dict[str, tuple[dict, str | None]] = {}
         self.registries: dict[tuple, dict] = {}
         self.texts: dict[str, str] = {}
-        self.models: dict[str, dict] = {}
+        self.models: Recent = Recent(self.MODELS)  # commit to its model
         self.sources: dict[str, str] = {}
         self.recorded: dict[str, dict[str, dict]] = {}
 
@@ -608,21 +651,35 @@ class Ledger:
             mode_sets = fallback_mode_sets
         else:
             raise LedgerError(f"{tree.name} has no {BUDGET_PATH}")
-        universe, inline, pointers = 0, {}, {}
+        universe = 0
+        # Many combinations resolve to the same lists, so each distinct list is spread over its paths once.
+        inline_lists: dict[tuple, int] = {}
+        pointer_lists: dict[tuple, int] = {}
+        selected: dict[str | None, list[dict]] = {}
         try:
             combinations = enumerate_combinations(index, scopes, {"modeSets": mode_sets})
             for combination in combinations:
                 bit = self.universe.bit(combination)
                 universe |= bit
-                arguments = (index, combination["modes"], combination["project"], combination["runtimeProfile"], combination["repository"], scopes)
-                paths = resolver.resolve(*arguments)
-                for path in paths:
-                    inline[path] = inline.get(path, 0) | bit
-                for entry in resolver.resolve_on_demand(*arguments, inline=paths):
-                    owner = resolver.pointer_owner(entry)
-                    pointers[(entry["path"], owner)] = pointers.get((entry["path"], owner), 0) | bit
+                repository = combination["repository"]
+                if repository not in selected:
+                    scope = resolver.select_repository_scope(scopes, repository)[1]
+                    selected[repository] = [] if scope is None else [scope]
+                arguments = (index, combination["modes"], combination["project"], combination["runtimeProfile"], repository, selected[repository])
+                paths = tuple(resolver.resolve(*arguments))
+                inline_lists[paths] = inline_lists.get(paths, 0) | bit
+                entries = tuple((entry["path"], resolver.pointer_owner(entry)) for entry in resolver.resolve_on_demand(*arguments, inline=paths))
+                pointer_lists[entries] = pointer_lists.get(entries, 0) | bit
         except (resolver.ScopeError, BudgetError) as error:
             raise LedgerError(f"{tree.name}: {error}") from error
+        inline: dict[str, int] = {}
+        for paths, mask in inline_lists.items():
+            for path in paths:
+                inline[path] = inline.get(path, 0) | mask
+        pointers: dict[tuple[str, str], int] = {}
+        for entries, mask in pointer_lists.items():
+            for entry in entries:
+                pointers[entry] = pointers.get(entry, 0) | mask
         registry = {
             "index": index,
             "scopes": scopes,
@@ -643,8 +700,8 @@ class Ledger:
         if key not in self.units:
             units = segment(path, tree.read(path))
             for unit in units:
-                unit["hash"] = unit_hash(unit["text"])
-                self.texts.setdefault(unit["hash"], unit["text"])
+                unit["hash"] = sys.intern(unit_hash(unit["text"]))
+                unit["text"] = self.texts.setdefault(unit["hash"], unit["text"])
             self.units[key] = units
         return self.units[key]
 
@@ -669,16 +726,18 @@ class Ledger:
         inline, pointers = registry["inline"], registry["pointers"]
         files = dict(inline)
         skills = {path.split("/")[-2]: path for path in tree.paths() if path.startswith(".agents/skills/") and path.endswith("/SKILL.md")}
+        staged = {path for path, owner in pointers if owner.startswith("stage:")}
+        linking: dict[str, int] = {}
+        if staged:
+            for source, mask in inline.items():
+                for path in staged & self.file_links(tree, source):
+                    linking[path] = linking.get(path, 0) | mask
         for (path, owner), mask in pointers.items():
             if owner.startswith("skill:"):
                 skill = skills.get(owner.removeprefix("skill:"))
                 mandatory = mask if skill is not None and path in self.file_links(tree, skill) else 0
             elif owner.startswith("stage:"):
-                linking = 0
-                for source, source_mask in inline.items():
-                    if path in self.file_links(tree, source):
-                        linking |= source_mask
-                mandatory = mask & linking
+                mandatory = mask & linking.get(path, 0)
             else:
                 mandatory = 0
             files[path] = files.get(path, 0) | mandatory
@@ -1249,14 +1308,19 @@ def resolve_merged_rewrites(ledger: Ledger, merge: dict, rewrites: dict[str, lis
 
 
 def unresolve(ledger: Ledger, commit: dict, masks: dict[str, int], resolved: dict) -> None:
-    """Drop each resolution whose unit a commit that descends from its merge holds again in its file, or newly holds in another Markdown file it changes."""
+    """Drop each resolution whose unit a commit that descends from its merge holds again in its file, or newly holds in another Markdown file it changes.
+
+    The merge's file lacks the unit, and so does the file of each later commit
+    that kept the resolution, so a commit with one parent that leaves the file
+    alone is not read.
+    """
     sha = commit["sha"]
     parent = commit["parents"][0] if len(commit["parents"]) == 1 else None
     changed = [path for path in commit["paths"] if path.endswith(".md")] if parent else []
     for unit, record in list(resolved.items()):
         if sha != record["merge"] and masks[sha] & own_bit(masks, record["merge"]):
             home = record["chain"].split("\0", 1)[0]
-            if holds(ledger, sha, home, unit) or any(
+            if (parent is None or home in commit["paths"]) and holds(ledger, sha, home, unit) or any(
                 holds(ledger, sha, path, unit) and not holds(ledger, parent, path, unit) for path in changed if path != home
             ):
                 del resolved[unit]
@@ -1333,8 +1397,8 @@ def history(git: Git, base: str) -> tuple[list[dict], str]:
     """The commits of `base..HEAD`, oldest first, and HEAD.
 
     Each commit carries its parents, its migration trailer flag, and, for a
-    non-merge commit, the paths it changes. In topological order HEAD, the only
-    tip of the range, comes last; an empty range means HEAD is `base`.
+    non-merge commit, the paths it changes. `first_parent_order` sorts them, so
+    HEAD, the only tip of the range, comes last; an empty range means HEAD is `base`.
     """
     # A free-form message can hold any byte except NUL, so each field is read by its own NUL-separated call, never delimited inside the message.
     selection = ("log", "--no-show-signature", "-z", "--reverse", "--topo-order", f"{base}..HEAD")
@@ -1350,7 +1414,49 @@ def history(git: Git, base: str) -> tuple[list[dict], str]:
             "migration": MIGRATION_TRAILER.search(body) is not None,
             "paths": changed.get(identities[0], []),
         })
-    return commits, commits[-1]["sha"] if commits else base
+    return first_parent_order(commits), commits[-1]["sha"] if commits else base
+
+
+def first_parent_order(commits: list[dict]) -> list[dict]:
+    """Sort a range whose last commit is its only tip: the history of a commit's first parent, then of its other parents, then the commit.
+
+    Parents still come before their children, and the history of a commit starts
+    with the whole history of its first parent. A merge into main or a pull
+    request on it thus extends the list of main, where `git log --topo-order`
+    can place the merged commits before older ones.
+    """
+    by_sha = {commit["sha"]: commit for commit in commits}
+    ordered: dict[str, dict] = {}
+    pending = [commits[-1]["sha"]] if commits else []
+    while pending:
+        sha = pending[-1]
+        waiting = [parent for parent in by_sha[sha]["parents"] if parent in by_sha and parent not in ordered]
+        if waiting:
+            pending.append(waiting[0])
+            continue
+        ordered.setdefault(sha, by_sha[sha])
+        pending.pop()
+    return list(ordered.values())
+
+
+def shared_positions(commits: list[dict]) -> set[int]:
+    """How many commits precede and include each commit whose history later runs are likely to extend.
+
+    These are the parents of HEAD when it is a merge: the base and the head of a
+    pull request, whose checked merge commit is temporary. Otherwise it is the
+    nearest merge on HEAD's first-parent line, the commit of main that a branch
+    started from when main advances by merges.
+    """
+    position = {commit["sha"]: count for count, commit in enumerate(commits, 1)}
+    commit = commits[-1] if commits else None
+    if commit is None:
+        return set()
+    if len(commit["parents"]) > 1:
+        return {position[parent] for parent in commit["parents"] if parent in position}
+    while commit is not None and len(commit["parents"]) == 1:
+        parent = commit["parents"][0]
+        commit = commits[position[parent] - 1] if parent in position else None
+    return {position[commit["sha"]]} if commit is not None and commit["parents"] else set()
 
 
 def baseline_anchor(git: Git, path: str) -> tuple[str, list[str]]:
@@ -1447,6 +1553,7 @@ class ReplayCache:
     ignored; saving one that cannot be written is skipped. A replay longer than
     `SAVE_SECONDS` saves its progress at that interval, each checkpoint
     replacing its previous one, so a killed run is continued, not repeated.
+    The checkpoints of `shared_positions` are kept beside the last one.
     """
 
     SCHEMA = 2
@@ -1519,21 +1626,24 @@ class ReplayCache:
             pass
 
 
-def coverage(root: Path, migration: bool = False, cache: bool = False) -> dict:
+def coverage(root: Path, migration: bool = False, cache: bool = False, log: Callable[[str], None] | None = None) -> dict:
     """Verify the frozen baseline, replay upstream history, and report every unjustified loss.
 
-    With `cache`, the replay resumes from the longest checkpoint of `ReplayCache` and saves a new one.
+    With `cache`, the replay resumes from the longest checkpoint of `ReplayCache` and saves new ones.
+    `log` receives how many commits the replay has to read.
     """
     budget = load_ledger_budget(root)
     config = coverage_config(budget)
     ledger = Ledger(root)
     try:
-        return run_coverage(root, ledger, config, migration, cache)
+        return run_coverage(root, ledger, config, migration, cache, log)
     finally:
         ledger.close()
 
 
-def run_coverage(root: Path, ledger: Ledger, config: dict, migration: bool, cache: bool = False) -> dict:
+def run_coverage(
+    root: Path, ledger: Ledger, config: dict, migration: bool, cache: bool = False, log: Callable[[str], None] | None = None
+) -> dict:
     git, baseline_path = ledger.git, config["baseline"]
     added, errors = baseline_anchor(git, baseline_path)
     commits, head = history(git, added)
@@ -1552,6 +1662,8 @@ def run_coverage(root: Path, ledger: Ledger, config: dict, migration: bool, cach
     checkpoints = ReplayCache(git, baseline_path, added) if cache else None
     names = checkpoints.names([commit["sha"] for commit in commits]) if checkpoints else []
     restored, state = checkpoints.load(names) if checkpoints else (0, None)
+    if log is not None:
+        log(f"replaying {len(commits) - restored} of {len(commits)} commits since {added[:12]}")
     if state is not None:
         for combination in state["combinations"]:
             ledger.universe.bit(combination)
@@ -1596,10 +1708,13 @@ def run_coverage(root: Path, ledger: Ledger, config: dict, migration: bool, cach
         })
 
     masks = ancestry(commits)
+    shared = shared_positions(commits) if checkpoints else set()
     saved_at = time.monotonic()
     for position, commit in enumerate(commits[restored:], restored):
-        if checkpoints and position > restored and time.monotonic() - saved_at >= checkpoints.SAVE_SECONDS:
+        if checkpoints and position > restored and (position in shared or time.monotonic() - saved_at >= checkpoints.SAVE_SECONDS):
             save_replay(position)
+            if position in shared:
+                checkpoints.progress = None  # the next checkpoint does not replace this one
             saved_at = time.monotonic()
         if resolved:
             unresolve(ledger, commit, masks, resolved)

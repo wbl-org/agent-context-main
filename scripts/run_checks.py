@@ -104,9 +104,10 @@ With `--base`, the commits of `<base>..HEAD` are checked too:
   the commit convention; a logs-only commit that does not is a warning.
 
 On the command line, checks run in isolated, bounded worker processes. Start
-and completion messages go to stderr immediately; the JSON report on stdout
-keeps selection order. With more than one job, non-unit checks run concurrently
-with the unit tests. The default per-check limit is 900 seconds. Unit checks
+and completion messages go to stderr immediately, the latter with the duration
+of the check, after a line that names the runner, its CPUs and its memory; the
+JSON report on stdout keeps selection order. With more than one job, non-unit
+checks run concurrently with the unit tests. The default per-check limit is 900 seconds. Unit checks
 get at least 1500 seconds for a partial selection or 5400 for a full selection,
 increased for the selected modules and effective worker count. Native checks
 get 3600 seconds per selected PowerShell script, or 800 per mod or JavaScript
@@ -161,8 +162,9 @@ import tempfile
 import time
 import traceback
 from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from types import ModuleType
+from typing import Iterable
 
 sys.dont_write_bytecode = True
 
@@ -196,7 +198,7 @@ from measure_instruction_budget import label as combination_label
 from measure_instruction_budget import measure as measure_budget
 from permission_profiles import PermissionRegistryError, check_registry, registry_path
 from scan_sensitive_content import ScanError, commit_added_lines, scan_lines
-from validate_commit_message import CommitMessageError, inspect_commit, read_commits
+from validate_commit_message import CommitMessageError, message_findings, read_commits
 from validate_development_records import RecordsError, TreeCheck
 from script_helpers import git_output, run_bounded
 
@@ -222,7 +224,9 @@ NODE_TEST_GLOB = ".agents/skills/*/scripts/*.test.mjs"
 # naming it, so any changed file other than Python selects them; those of
 # PYTHON_SWEEPING_TESTS read every script, so any changed Python file does;
 # those of SKILL_SWEEPING_TESTS read every skill's files, so any changed path
-# under SKILL_PREFIX does.
+# under SKILL_PREFIX does; those of JOB_LIMIT_TESTS depend on the number of mods
+# and of node suites, so any changed path under MODS_ROOT or that matches
+# NODE_TEST_GLOB does.
 TEST_HELPER_PREFIX = "scripts/tests/"
 # Inputs every test depends on without naming them, so a change to one runs every unit.
 FULL_TEST_INPUTS = frozenset(
@@ -231,6 +235,7 @@ FULL_TEST_INPUTS = frozenset(
 REPOSITORY_SWEEPING_TESTS = ("test_instruction_scope.py", "test_test_specialty_architecture.py", "test_check_governance_registry.py")
 PYTHON_SWEEPING_TESTS = ("test_git_log_signature.py",)
 SKILL_SWEEPING_TESTS = ("test_skill_code_execution_guard.py",)
+JOB_LIMIT_TESTS = ("test_check_agent_context_workflow.py",)
 PYTHON_FILE_MENTION = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_-]*\.py\b")
 # Calls whose string arguments name path segments, as `Path("docs")` or `root.glob("docs/*.md")`.
 PATH_CALLS = frozenset({
@@ -331,6 +336,16 @@ EXPECTED_ERRORS = (
 
 def log(text: str) -> None:
     print(text, file=sys.stderr, flush=True)
+
+
+def machine_label() -> str:
+    """The GitHub runner that runs the checks, else `local`, with its CPUs and, where the system reports it, its memory."""
+    details = [f"{os.cpu_count() or 1} CPUs"]
+    try:
+        details.append(f"{os.sysconf('SC_PAGE_SIZE') * os.sysconf('SC_PHYS_PAGES') // 1024**2} MB of memory")
+    except (AttributeError, OSError, ValueError):
+        pass
+    return f"{os.environ.get('RUNNER_NAME') or 'local'} ({', '.join(details)})"
 
 
 def describe(error: Exception) -> str:
@@ -539,6 +554,8 @@ def scoped_test_units(root: Path, units: list[tuple[Path, str]], paths: list[str
     - a file it reaches quotes the name of the skill that holds the path;
     - for a Python file, it is one of `PYTHON_SWEEPING_TESTS`;
     - for any path under `.agents/skills/`, it is one of `SKILL_SWEEPING_TESTS`;
+    - for any path under `claude-mods/` and any `*.test.mjs` suite of a skill,
+      it is one of `JOB_LIMIT_TESTS`;
     - for any other file than Python, a string literal of a file it reaches,
       outside docstrings, names the path's file name, or the file builds a
       path with its parent directory's name as a segment, through `/` or
@@ -633,6 +650,8 @@ def scoped_test_units(root: Path, units: list[tuple[Path, str]], paths: list[str
                 if pattern in (PYTHON_SWEEPING_TESTS if path.endswith(".py") else REPOSITORY_SWEEPING_TESTS):
                     break
                 if path.startswith(SKILL_PREFIX) and pattern in SKILL_SWEEPING_TESTS:
+                    break
+                if pattern in JOB_LIMIT_TESTS and (path.startswith(f"{MODS_ROOT}/") or PurePosixPath(path).match(NODE_TEST_GLOB)):
                     break
             elif relative.startswith(SKILL_PREFIX) and path.startswith(relative.rsplit("/", 1)[0] + "/"):
                 break
@@ -1162,7 +1181,7 @@ def check_instruction_budget(root: Path) -> dict:
 
 def check_instruction_coverage(root: Path) -> dict:
     try:
-        report = check_coverage(root, cache=True)
+        report = check_coverage(root, cache=True, log=lambda text: log(f"instruction-coverage: {text}"))
         links = link_findings(root)
     except LedgerError as error:
         raise CheckError(str(error)) from error
@@ -1215,16 +1234,7 @@ def check_authoring_rules(root: Path, base: str) -> dict:
 
 
 def check_commit_messages(commits: list[dict[str, object]]) -> dict:
-    errors, warnings = [], []
-    for commit in commits:
-        inspection = inspect_commit(commit, None)
-        if inspection.get("skipped") or not inspection["errors"]:
-            continue
-        entry = {"commit": inspection["source"], "subject": inspection["subject"], "errors": inspection["errors"]}
-        if any(requires_review(path) for path in commit["paths"]):
-            errors.append(entry)
-        else:
-            warnings.append(entry)
+    errors, warnings = message_findings(commits, requires_review)
     return result("commit-messages", f"{len(commits)} commits", errors, warnings)
 
 
@@ -1318,6 +1328,19 @@ def check_deadline(
     return CHECK_TIMEOUT_SECONDS
 
 
+def longest_check_seconds(root: Path, names: Iterable[str]) -> int:
+    """How long the longest check of `names` may run: its deadline, its preparation and its repeated selection.
+
+    The unit tests count for the minimum deadline of a full selection. Their
+    computed one adds the worst case of every module and reaches hours, too
+    long for a limit that must stop a run that hangs.
+    """
+    deadlines = (
+        FULL_UNIT_CHECK_TIMEOUT_SECONDS if name == "unit-tests" else check_deadline(root, name, False, None, None) for name in names
+    )
+    return max(deadlines) + 2 * CHECK_TIMEOUT_SECONDS
+
+
 def run_bounded_check(
     root: Path, name: str, base_sha: str | None, commits: list[dict[str, object]], jobs: int,
     scoped: bool, cache: bool, timeout_override: int | None,
@@ -1327,6 +1350,7 @@ def run_bounded_check(
     The shared runner owns the process tree, including nested bounded test
     subprocesses, so a deadline also stops their work rather than just a wait.
     """
+    started = time.perf_counter()
     try:
         with tempfile.TemporaryDirectory(prefix="ac-check-") as directory, tempfile.TemporaryFile() as diagnostics:
             report = Path(directory) / "report.json"
@@ -1381,7 +1405,7 @@ def run_bounded_check(
                     log(output)
     except Exception as error:
         check = {"name": name, "status": "error", "summary": describe(error)}
-    log(f"[{check['status']}] {name}: {check['summary']}")
+    log(f"[{check['status']}] {name}: {check['summary']} ({time.perf_counter() - started:.1f} s)")
     return check
 
 
@@ -1423,7 +1447,7 @@ def run_checks(
     existing execution and logging order.
     """
     if machine_state:
-        log("[running] preparing check range")
+        log(f"[running] preparing check range on {machine_label()}")
     head = _git(root, "rev-parse", "--verify", "HEAD").strip()
     base_sha, skip_reason = resolve_base(root, base) if base is not None else (None, None)
     commits = range_commits(root, base_sha) if base_sha else []

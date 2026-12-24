@@ -1758,6 +1758,73 @@ class LedgerTests(unittest.TestCase):
             path.write_bytes(gzip.compress(b"{}")[:10] + b"\xff" * 8)
         self.assertEqual(self.check(migration=False), ledger.coverage(self.root, False, cache=True))
 
+    def pull_request(self, base: str, name: str) -> None:
+        """Check out the temporary merge of a branch of one commit into `base`, as GitHub checks a pull request."""
+        git(self.root, "checkout", "--quiet", "-b", name, base)
+        self.write(f"{name}.txt", f"{name}\n")
+        self.commit(f"docs: {name}")
+        git(self.root, "checkout", "--quiet", "--detach", base)
+        git(self.root, "merge", "--quiet", "--no-ff", "-m", "temporary merge", name)
+
+    def test_a_later_pull_request_resumes_from_the_base_it_shares(self):
+        directory = self.checkpoints()
+        self.edit("docs/core.md", f"- {PUSH_RULE}\n", "")
+        self.migrate()
+        for name in ("one", "two"):
+            self.write(f"{name}.txt", f"{name}\n")
+            self.commit(f"docs: {name}")
+        base, said = self.head(), []
+        self.pull_request(base, "first")
+        ledger.coverage(self.root, False, cache=True, log=said.append)
+        self.pull_request(base, "second")
+        report = ledger.coverage(self.root, False, cache=True, log=said.append)
+        self.assertEqual(self.check(migration=False), report)
+        self.assertTrue(report["errors"])
+        self.assertEqual(["replaying 5 of 5", "replaying 2 of 5"], [line.split(" commits")[0] for line in said])
+        self.assertEqual(5, len(list(directory.glob("*.json.gz"))))
+
+    def test_a_replay_with_caches_of_one_entry_reports_what_a_full_replay_reports(self):
+        self.rewrite_push_rule_on_both_sides()
+        git(self.root, "merge", "--quiet", "--no-ff", "-s", "ours", "-m", "merge side", "side")
+        self.edit("docs/mutation.md", "- Record", "- Name every changed file.\n- Record")
+        self.commit("docs: name changed files")
+        cold = self.check(migration=False)
+        with mock.patch.object(ledger.Ledger, "MODELS", 1), mock.patch.object(ledger.Ledger, "UNITS", 1):
+            with mock.patch.object(ledger.Git, "TREES", 1), mock.patch.object(ledger.Git, "LISTINGS", 1):
+                self.assertEqual(cold, self.check(migration=False))
+
+
+class ReplayOrderTests(unittest.TestCase):
+    def commits(self, *specs: str) -> list[dict]:
+        """One commit per spec, its name then its parents, such as `M B S`."""
+        return [{"sha": names[0], "parents": names[1:]} for names in (spec.split() for spec in specs)]
+
+    def order(self, *specs: str) -> str:
+        return "".join(commit["sha"] for commit in ledger.first_parent_order(self.commits(*specs)))
+
+    def test_a_merge_extends_the_order_of_its_first_parent(self):
+        self.assertEqual("AB", self.order("A base", "B A"))
+        self.assertEqual("ABSM", self.order("A base", "S A", "B A", "M B S"))
+        self.assertEqual("ABSHT", self.order("A base", "S A", "B A", "H S B", "T B H"))
+        self.assertEqual("", self.order())
+
+    def test_shared_positions_are_the_parents_of_a_merge_or_the_nearest_merge(self):
+        for specs, expected in (
+            (("A base", "B A", "S A", "M B S"), {2, 3}),
+            (("A base", "B A", "S A", "M B S", "C M", "D C"), {4}),
+            (("A base", "B A"), set()),
+            ((), set()),
+        ):
+            with self.subTest(specs=specs):
+                self.assertEqual(expected, ledger.shared_positions(self.commits(*specs)))
+
+    def test_a_full_cache_drops_its_least_recently_used_entry(self):
+        cache = ledger.Recent(2)
+        cache["a"], cache["b"] = 1, 2
+        self.assertEqual(1, cache["a"])
+        cache["c"] = 3
+        self.assertEqual(["a", "c"], list(cache))
+
 
 if __name__ == "__main__":
     unittest.main()
