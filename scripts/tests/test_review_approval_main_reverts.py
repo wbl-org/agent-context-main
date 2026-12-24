@@ -138,7 +138,7 @@ class MainRevertTests(TrivialMergeTestCase):
         squashed = self.head(self.clone)
         stderr = self.refused()
         self.assertIn(f"{squashed[:12]} ", stderr)
-        self.assertIn(f"undoes scripts/security_fix.py of {fix[:12]}", stderr)
+        self.assertIn(f"deletes scripts/security_fix.py, last changed on the remote by {fix[:12]}", stderr)
         self.assertIsNone(self.record(squashed))
         self.assertEqual(self.remote_main(), fix)
 
@@ -155,13 +155,70 @@ class MainRevertTests(TrivialMergeTestCase):
         self.assertIsNone(self.record(squashed))
 
     def test_a_squash_names_every_remote_change_it_undoes_on_one_path(self):
+        lines = "".join(f"line {number}\n" for number in range(1, 31))
+        self.approve(self.commit(self.clone, "scripts/shared.py", lines, "feat: shared"))
+        self.assert_pushed()
+        first = self.publish_from_other("scripts/shared.py", lines.replace("line 5\n", "fixed 5\n"), "fix: line five")
+        second = self.publish_from_other(
+            "scripts/shared.py", lines.replace("line 5\n", "fixed 5\n").replace("line 25\n", "fixed 25\n"), "fix: line 25"
+        )
         self.commit(self.clone, "scripts/feature.py", "feature = 1\n", "feat: feature")
-        added = self.publish_from_other("scripts/security_fix.py", "fixed = True\n", "fix: add the check")
-        edited = self.publish_from_other("scripts/security_fix.py", "fixed = True\nstrict = True\n", "fix: tighten the check")
         self.squash_onto_remote()
         stderr = self.refused()
-        self.assertIn(f"undoes scripts/security_fix.py of {edited[:12]}", stderr)
-        self.assertIn(f"undoes scripts/security_fix.py of {added[:12]}", stderr)
+        self.assertIn(f"undoes scripts/shared.py of {second[:12]}", stderr)
+        self.assertIn(f"undoes scripts/shared.py of {first[:12]}", stderr)
+        self.assertEqual(stderr.count("undoes "), 2)
+
+    def test_a_documentation_deletion_or_rename_stays_light(self):
+        self.commit(self.clone, "docs/gone.md", "gone\n", "docs: gone")
+        self.commit(self.clone, "docs/moved.md", "moved\n", "docs: moved")
+        self.assertEqual(self.approve_with("--range", "origin/main..HEAD", "--review", "light").returncode, 0)
+        self.assert_pushed()
+        edited = self.publish_from_other("docs/gone.md", "gone, edited\n", "docs: edit gone")
+        self.git(self.clone, "pull", "-q", "--no-rebase", "origin", "main")
+        self.git(self.clone, "rm", "-q", "docs/gone.md")
+        self.git(self.clone, "mv", "docs/moved.md", "docs/renamed.md")
+        self.git(self.clone, "commit", "-q", "-m", "docs: drop and rename")
+        commit = self.head(self.clone)
+        self.assertEqual(self.status(commit)["tier"], "light")
+        self.assertIn(f"deletes docs/gone.md, last changed on the remote by {edited[:12]}", self.scope(commit))
+        self.assertEqual(self.approve_with(commit, "--review", "light").returncode, 0)
+        self.assert_pushed()
+
+    def test_a_change_the_remote_already_dropped_is_not_blamed_on_a_later_edit(self):
+        self.approve_with(self.commit(self.clone, NOTES, NUMBERED, "docs: notes"), "--review", "light")
+        self.assert_pushed()
+        self.git(self.other, "pull", "-q", "--no-rebase", "origin", "main")
+        self.git(self.other, "checkout", "-q", "-b", "side")
+        self.edit_notes(self.other, 5, "side edit", "docs: side edit")
+        self.git(self.other, "checkout", "-q", "main")
+        self.git(self.other, "merge", "-q", "-s", "ours", "--no-edit", "side")
+        self.git(self.other, "push", "-q", "origin", "main")
+        self.git(self.clone, "pull", "-q", "--no-rebase", "origin", "main")
+        edit = self.edit_notes(self.clone, 15, "own edit", "docs: own edit")
+        self.assertEqual(self.status(edit)["tier"], "light")
+        self.assertNotIn("undoes", self.refused())
+
+    def test_a_binary_revert_needs_the_full_review(self):
+        self.approve_with(self.commit(self.clone, "docs/image.png", "\0\1old", "docs: image"), "--review", "light")
+        self.assert_pushed()
+        remote = self.publish_from_other("docs/image.png", "\0\1new", "docs: new image")
+        self.git(self.clone, "pull", "-q", "--no-rebase", "origin", "main")
+        reverted = self.commit(self.clone, "docs/image.png", "\0\1old", "docs: old image again")
+        self.assertEqual(self.status(reverted)["tier"], "full")
+        self.assertIn(f"undoes docs/image.png of {remote[:12]}", self.refused())
+        self.assertNotEqual(self.approve_with(reverted, "--review", "light").returncode, 0)
+
+    def test_a_revert_of_a_change_a_merge_wrote_itself_is_named(self):
+        self.merge_stopped_on_both_edits_of_line_ten()
+        own = self.head(self.clone)
+        merge = self.commit(self.clone, NOTES, NUMBERED.replace("line 10\n", "merged ten\n"), "docs: merge")
+        self.assertEqual(self.approve_with("--range", "origin/main..HEAD").returncode, 0)
+        self.assert_pushed()
+        restored = (self.clone / NOTES).read_text(encoding="utf-8").replace("merged ten\n", "own edit\n")
+        self.assertEqual(restored, self.git(self.clone, "show", f"{own}:{NOTES}").stdout)
+        self.commit(self.clone, NOTES, restored, "docs: own edit again")
+        self.assertIn(f"undoes {NOTES} of {merge[:12]}", self.refused())
 
     def test_a_squash_that_also_edits_a_path_names_the_remote_change_it_loses(self):
         lines = "".join(f"line {number}\n" for number in range(1, 31))
@@ -175,10 +232,12 @@ class MainRevertTests(TrivialMergeTestCase):
         self.assertEqual(stderr.count("undoes "), 1)
 
     def test_a_documentation_squash_that_undoes_remote_work_needs_the_full_review(self):
+        self.approve_with(self.commit(self.clone, "docs/remote.md", "shared\n", "docs: shared"), "--review", "light")
+        self.assert_pushed()
         self.commit(self.clone, "docs/own.md", "own\n", "docs: own")
         remote = self.publish_from_other("docs/remote.md", "remote\n", "docs: remote")
         squashed = self.squash_onto_remote()
-        self.assertEqual(self.status(squashed)["tier"], "light")
+        self.assertEqual(self.status(squashed)["tier"], "full")
         stderr = self.refused()
         self.assertIn(f"undoes docs/remote.md of {remote[:12]}", stderr)
         self.assertIn("needs a full independent review", stderr)
