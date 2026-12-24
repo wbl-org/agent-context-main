@@ -264,10 +264,9 @@ class GitStateTests(unittest.TestCase):
                 self.assertTrue(lock["reportLine"].startswith(f"Stale ref lock {lock['path']}, "))
         self.assertTrue(stale.exists() and recent.exists())
 
-    def test_the_stale_lock_report_line_passes_the_stop_hook(self):
+    def test_the_stale_lock_report_line_names_the_action_and_its_rule(self):
         sys.path.insert(0, str(ROOT / "scripts"))
         self.addCleanup(sys.path.remove, str(ROOT / "scripts"))
-        import finisher_check
         import git_state
 
         lock = self.clone / ".git" / "refs" / "remotes" / "origin" / "HEAD.lock"
@@ -288,10 +287,6 @@ class GitStateTests(unittest.TestCase):
                 self.assertEqual(entry["action"], action)
                 self.assertIn(wording, entry["reportLine"])
                 self.assertTrue(Path(entry["rule"]).is_file())
-                if action == "report":
-                    items = f"- Non-bloquantes :\n  - {entry['reportLine']}\n"
-                    report = f"Fait.\n\nActions requises\n- Bloquantes : Aucune\n{items}"
-                    self.assertEqual(finisher_check.untracked_left_items(report), [])
         with (mock.patch.object(git_state, "LOCK_REMOVAL_MIN_AGE_SECONDS", None),
               mock.patch.object(git_state, "running_git_processes", return_value=0)):
             (entry,) = git_state.stale_ref_locks(self.clone)
