@@ -28,7 +28,7 @@ Hosted agent tasks share the `run-agent-task.yml` ceiling of 240 minutes and a c
 | `refresh-skill-sync-lock.yml` | Path-filtered main push, manual. Regenerate the skill lock. | Separate concurrency group and shared refresh bound. | Lock changed, no-op or failed. |
 | `publish-agent-context-release.yml` | Main push, manual. Publish the source release. | 10 minutes and release concurrency group. | Release and source SHA with successful publication evidence. |
 | `publish-derived-repositories.yml` | Daily at 06:17 UTC when `main` changed, manual; GitHub-hosted. Project source to derived repositories and mirror their new releases. | 30-minute job bound (60 for a manual dispatch), per-target concurrency, early stop when `main` is unchanged. | Projection state by target and source SHA. |
-| `publish-derived-repository-releases.yml` | Manual only; GitHub-hosted. Reconcile derived releases. | 10 minutes, shared release concurrency group. | Release published, already current or blocked. |
+| `publish-derived-repository-releases.yml` | Manual only; GitHub-hosted. Reconcile derived releases. | 10 minutes, concurrency group shared with the daily projection job. | Release published, already current or blocked. |
 | `skill-eval-bench.yml` | Nightly, selected PR events, manual. Evaluate skills. | 150 minutes. Run-specific concurrency. | Cases run, verdict and observed model usage. |
 | `update-pr-branches.yml` | Main push, PR opened/reopened/ready, manual. Bring eligible branches current. | Shared update group, fresh eligibility/head reads and at most three update attempts per PR. | Updates, already current, skipped eligibility and failures. |
 
