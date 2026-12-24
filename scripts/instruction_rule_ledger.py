@@ -1547,7 +1547,7 @@ class ReplayCache:
         return set(range(total - total % self.KEPT_STEP, 0, -self.KEPT_STEP)[: self.KEPT])
 
     def load(self, names: list[str]) -> tuple[int, dict | None]:
-        """The longest saved prefix, as its length and state, or `(0, None)`. It and the shorter ones count as used."""
+        """The longest saved prefix, as its length and state, or `(0, None)`. It and the shorter ones of `kept` count as used."""
         try:
             present = {path.name for path in self.directory.iterdir()}
         except OSError:
@@ -1561,12 +1561,11 @@ class ReplayCache:
             except (OSError, EOFError, ValueError, zlib.error):
                 continue
             if isinstance(state, dict) and all(key in state for key in self.FIELDS):
-                for name in names[1 : count + 1]:
-                    if f"{name}.json.gz" in present:
-                        try:
-                            os.utime(self.directory / f"{name}.json.gz")
-                        except OSError:
-                            pass
+                for used in {count} | {position for position in self.kept(len(names) - 1) if position < count}:
+                    try:
+                        os.utime(self.directory / f"{names[used]}.json.gz")
+                    except OSError:
+                        pass
                 return count, state
         return 0, None
 

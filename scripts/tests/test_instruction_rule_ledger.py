@@ -1823,6 +1823,21 @@ class LedgerTests(unittest.TestCase):
         self.assertEqual(3, len(times))
         self.assertGreater(min(times), 1)
 
+    def test_later_replays_do_not_push_out_a_kept_checkpoint(self):
+        directory = self.checkpoints()
+        with mock.patch.multiple(ledger.ReplayCache, KEEP=3, KEPT=1, KEPT_STEP=4):
+            for step in range(7):
+                self.write(f"{step}.txt", "text\n")
+                self.commit(f"docs: step {step}")
+                if step >= 3:
+                    ledger.coverage(self.root, False, cache=True)
+        repository = ledger.Git(self.root)
+        self.addCleanup(repository.close)
+        commits, _ = ledger.history(repository, self.baseline_commit)
+        names = ledger.ReplayCache(repository, BASELINE, self.baseline_commit).names([commit["sha"] for commit in commits])
+        saved = {path.name.partition(".")[0] for path in directory.glob("*.json.gz")}
+        self.assertEqual([4, 6, 7], [count for count, name in enumerate(names) if name in saved])
+
     def test_a_replay_with_caches_of_one_entry_reports_what_a_full_replay_reports(self):
         self.rewrite_push_rule_on_both_sides()
         git(self.root, "merge", "--quiet", "--no-ff", "-s", "ours", "-m", "merge side", "side")
