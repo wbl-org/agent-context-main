@@ -1598,19 +1598,8 @@ class LedgerTests(unittest.TestCase):
         self.assertEqual(self.check(migration=False), report)
         self.assertEqual(1, len(list(directory.glob("*.json.gz"))))
 
-    def test_a_replay_killed_after_any_commit_of_a_merged_history_is_continued(self):
-        directory = self.checkpoints()
-        recorded = "Never push without a recorded review."
-        self.rewrite_push_rule_on_both_sides()
-        git(self.root, "merge", "--quiet", "--no-ff", "-s", "ours", "-m", "merge side", "side")
-        self.edit("docs/core.md", "- Never push without two reviews.\n", f"- Never push without two reviews.\n- {recorded}\n")
-        self.commit("docs: restore the recorded review rule")
-        self.edit("docs/core.md", f"- {recorded}\n", "")
-        self.migrate()
-        self.edit("docs/mutation.md", "- Record", "- Name every changed file.\n- Record")
-        self.commit("docs: name changed files")
+    def resume_after_every_save(self, directory: Path) -> tuple[dict, int]:
         cold = self.check(migration=False)
-        self.assertTrue(cold["errors"])
         save, stops = ledger.ReplayCache.save, 0
         with mock.patch.object(ledger.ReplayCache, "SAVE_SECONDS", 0):
             while True:
@@ -1626,11 +1615,35 @@ class LedgerTests(unittest.TestCase):
                 with mock.patch.object(ledger.ReplayCache, "save", killed):
                     try:
                         ledger.coverage(self.root, False, cache=True)
-                        break
+                        return cold, stops
                     except KeyboardInterrupt:
                         stops += 1
                 with self.subTest(saves=stops):
                     self.assertEqual(cold, ledger.coverage(self.root, False, cache=True))
+
+    def test_a_replay_killed_after_any_commit_continues_with_the_merge_resolutions(self):
+        directory = self.checkpoints()
+        self.rewrite_push_rule_on_both_sides()
+        git(self.root, "merge", "--quiet", "--no-ff", "-s", "ours", "-m", "merge side", "side")
+        self.edit("docs/mutation.md", "- Record", "- Name every changed file.\n- Record")
+        self.commit("docs: name changed files")
+        cold, stops = self.resume_after_every_save(directory)
+        self.assertEqual([], cold["errors"])
+        self.assertEqual(1, len(cold["warnings"]))
+        self.assertIn("was dropped by merge", cold["warnings"][0])
+        self.assertGreater(stops, 2)
+
+    def test_a_replay_killed_after_any_commit_continues_with_the_migration_errors(self):
+        directory = self.checkpoints()
+        recorded = "Never push without a recorded review."
+        self.rewrite_push_rule_on_both_sides()
+        git(self.root, "merge", "--quiet", "--no-ff", "-s", "ours", "-m", "merge side", "side")
+        self.edit("docs/core.md", "- Never push without two reviews.\n", f"- Never push without two reviews.\n- {recorded}\n")
+        self.commit("docs: restore the recorded review rule")
+        self.edit("docs/core.md", f"- {recorded}\n", "")
+        self.migrate()
+        cold, stops = self.resume_after_every_save(directory)
+        self.assertTrue(cold["errors"])
         self.assertGreater(stops, 4)
 
     def test_a_progress_checkpoint_of_another_run_is_kept(self):
@@ -1638,6 +1651,7 @@ class LedgerTests(unittest.TestCase):
         first, second = (ledger.ReplayCache(ledger.Git(self.root), BASELINE, self.baseline_commit) for _ in range(2))
         first.save("a", {})
         second.save("a", {})
+        second.save("b", {})
         second.save("b", {})
         second.save("c", {})
         self.assertEqual(["a.json.gz", "c.json.gz"], sorted(path.name for path in directory.iterdir()))

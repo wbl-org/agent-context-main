@@ -1504,13 +1504,13 @@ class ReplayCache:
             with tempfile.NamedTemporaryFile(dir=self.directory, suffix=".tmp", delete=False) as stream:
                 temporary = Path(stream.name)
                 stream.write(data)
-            created = not target.exists()
+            created = target == self.progress or not target.exists()
             try:
                 os.replace(temporary, target)
             finally:
                 temporary.unlink(missing_ok=True)
             previous, self.progress = self.progress, target if created else None
-            if previous:
+            if previous not in (None, target):
                 previous.unlink(missing_ok=True)
             saved = sorted(self.directory.glob("*.json.gz"), key=lambda path: path.stat().st_mtime, reverse=True)
             for path in saved[self.KEEP :]:
