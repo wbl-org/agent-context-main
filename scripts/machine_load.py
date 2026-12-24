@@ -67,21 +67,23 @@ def _windows_memory_status():
     return status if ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(status)) else None
 
 
-def commit_gib() -> tuple[float | None, float | None] | None:
-    """(limit, available) Windows commit in GiB, each None when unknown; None when not on Windows."""
+def memory_reading() -> tuple[tuple[float | None, float | None], tuple[float | None, float | None] | None]:
+    """(memory_gib(), Windows (limit, available) commit in GiB) from one reading; the commit is None when not on Windows.
+
+    One reading keeps the two pairs consistent, so a commit equal to the available memory means the commit limit binds.
+    """
     if os.name != "nt":
-        return None
+        return memory_gib(), None
     status = _windows_memory_status()
-    return (status.totalPage / GIB, status.availablePage / GIB) if status else (None, None)
+    if not status:
+        return (None, None), (None, None)
+    return (status.total / GIB, min(status.available, status.availablePage) / GIB), (status.totalPage / GIB, status.availablePage / GIB)
 
 
 def memory_gib() -> tuple[float | None, float | None]:
     """(total physical, available) memory in GiB, None when unknown; available is capped by the Windows commit limit."""
     if os.name == "nt":
-        status = _windows_memory_status()
-        if status:
-            return status.total / GIB, min(status.available, status.availablePage) / GIB
-        return None, None
+        return memory_reading()[0]
     meminfo = Path("/proc/meminfo")
     if meminfo.is_file():
         values = {}
@@ -229,11 +231,12 @@ def check(kind: str, memory: tuple[float | None, float | None], disks: dict[str,
         unknown.append("available memory")
     elif available < floors["memory"]:
         reason = f"available memory {available:.1f} GiB is under {floors['memory']:g} GiB"
-        if committable is not None and committable <= available:
-            reason += ": the Windows commit limit is nearly reached" + (f" ({limit:.1f} GiB)" if limit else "")
-        elif commit is not None:
-            reason += ": physical memory is nearly used up"
+        if committable is not None:
+            reason += (": the Windows commit limit is nearly reached" + (f" ({limit:.1f} GiB)" if limit else "")
+                       if committable <= available else ": physical memory is nearly used up")
         low.append(reason)
+    if commit is not None and committable is None and available is not None:
+        unknown.append("available commit")
     for path, free in disks.items():
         if free is None:
             unknown.append(f"free disk of {path}")
@@ -274,7 +277,8 @@ def render(report: dict) -> str:
         f"  free disk {disks} (floor {report['floors']['disk']:g})",
     ]
     if "commitLimitGiB" in report:
-        lines.append(f"  Windows commit {report['commitAvailableGiB']} of {report['commitLimitGiB']} GiB available (caps the available memory)")
+        lines.append("  Windows commit unknown" if report["commitAvailableGiB"] is None else
+                     f"  Windows commit {report['commitAvailableGiB']} of {report['commitLimitGiB']} GiB available (caps the available memory)")
     lines += [
         f"  running agent sessions {report['runningSessions'] if report['runningSessions'] is not None else 'unknown'}"
         + (f" {report['runningByProgram']}" if report["runningByProgram"] else "")
@@ -296,8 +300,9 @@ def main(argv: list[str] | None = None) -> int:
     checker.add_argument("--json", action="store_true", help="Print JSON")
     arguments = parser.parse_args(argv)
     paths = arguments.path or [Path.home()]
-    report = check(arguments.kind, memory_gib(), {str(path): disk_free_gib(path) for path in paths},
-                   running_sessions(), os.cpu_count(), commit_gib())
+    memory, commit = memory_reading()
+    report = check(arguments.kind, memory, {str(path): disk_free_gib(path) for path in paths},
+                   running_sessions(), os.cpu_count(), commit)
     print(json.dumps(report, indent=2) if arguments.json else render(report))
     return 0 if report["room"] else 1
 
