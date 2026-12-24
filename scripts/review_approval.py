@@ -1372,7 +1372,7 @@ def build_brief(args: argparse.Namespace) -> tuple[str, dict[str, object]]:
         "context": context,
         "validation": validation_text(args.validation_file, args.no_validation),
     }
-    values["patches"], patch_paths, patches_left_out = write_patches(args.output, root, base, head, reviewed)
+    values["patches"], patch_dir, patch_paths, patches_left_out = write_patches(args.output, root, base, head, reviewed)
     _, separator, body = TEMPLATE.read_text(encoding="utf-8").partition("\n---\n")
     if not separator:
         raise GateError(f"{TEMPLATE.name} has no '---' line before the brief.")
@@ -1391,7 +1391,9 @@ def build_brief(args: argparse.Namespace) -> tuple[str, dict[str, object]]:
         "bundleCheckout": str(files_root),
         "changedInRange": in_range,
         "changedOutsideRange": outside,
-        "patches": patch_paths,
+        # Only the folder and a count: the brief lists every file, and a long summary may be cut where it is shown.
+        "patchFolder": patch_dir,
+        "patchFiles": len(patch_paths),
         "patchesLeftOut": patches_left_out,
     }
     selection = json.dumps({"range": summary["range"], "commits": commits}, separators=(",", ":"))
@@ -1400,7 +1402,10 @@ def build_brief(args: argparse.Namespace) -> tuple[str, dict[str, object]]:
 
 
 def patch_folder(output: Path, checkout: Path) -> Path:
-    """Return the folder that holds the patch files of a brief saved at `output`, outside the range's checkout."""
+    """Return the folder that holds the patch files of a brief saved at `output`.
+
+    A folder inside the range's checkout is refused unless Git ignores it, so no patch file can be committed.
+    """
     folder = (output.parent / f"{output.stem}.patches").resolve()
     root = checkout.resolve()
     try:
@@ -1408,10 +1413,12 @@ def patch_folder(output: Path, checkout: Path) -> Path:
     except ValueError:
         inside = False
     if inside:
-        raise GateError(
-            f"The patch files of the brief would go to {folder}, inside the checkout {checkout}; "
-            "save the brief with --output outside the checkout."
-        )
+        probe = Path(os.path.relpath(folder, root), "probe.patch").as_posix()
+        if git("-C", str(root), "check-ignore", "-q", probe, check=False).returncode != 0:
+            raise GateError(
+                f"The patch files of the brief would go to {folder}, inside the checkout {checkout} where Git does not "
+                "ignore them; save the brief with --output outside the checkout or in an ignored folder."
+            )
     return folder
 
 
@@ -1456,8 +1463,8 @@ def split_patch(content: bytes) -> list[bytes]:
     return [b"".join(part) for part in parts] or [b""]
 
 
-def write_patches(output: Path | None, checkout: Path, base: str, head: str, commits: list[str]) -> tuple[str, list[str], list[str]]:
-    """Write the patch files of a saved brief and return the brief's Patches text, the paths and what is left out.
+def write_patches(output: Path | None, checkout: Path, base: str, head: str, commits: list[str]) -> tuple[str, str | None, list[str], list[str]]:
+    """Write the patch files of a saved brief; return the brief's Patches text, the folder, the paths and what is left out.
 
     Each reviewed commit gets what `git show` prints for it (the combined diff of a merge), and the range gets
     `git diff <base> <head>`. A rewrite first removes every earlier `*.patch` file of the folder.
@@ -1466,7 +1473,7 @@ def write_patches(output: Path | None, checkout: Path, base: str, head: str, com
         return (
             "None written: the brief was printed, not saved with `--output`. "
             "A reviewer without a shell asks the parent for the diff of each listed commit.",
-            [], [],
+            None, [], [],
         )
     folder = patch_folder(output, checkout)
     folder.mkdir(parents=True, exist_ok=True)
@@ -1491,7 +1498,10 @@ def write_patches(output: Path | None, checkout: Path, base: str, head: str, com
     total = 0
     for stem, label, command in sources:
         shown = "git " + " ".join(command)
-        completed = COMMAND_HELPERS.run_bounded(["git", *command], binary=True)
+        try:
+            completed = COMMAND_HELPERS.run_bounded(["git", *command], binary=True)
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            raise GateError(f"{shown} failed: {exc}") from exc
         if completed.returncode != 0:
             raise GateError(f"{shown} failed: {completed.stderr.decode('utf-8', 'replace').strip()}")
         content = completed.stdout
@@ -1522,7 +1532,7 @@ def write_patches(output: Path | None, checkout: Path, base: str, head: str, com
                 "read those files at the reviewed commit."
             )
     lines.extend(notes or ["- Nothing is left out."])
-    return "\n".join(lines), paths, left_out
+    return "\n".join(lines), str(folder), paths, left_out
 
 
 def build_parser() -> argparse.ArgumentParser:
