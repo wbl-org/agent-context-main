@@ -31,6 +31,7 @@ class PushLeaseTests(unittest.TestCase):
             mock.patch.object(session_lease.machine_lock, "state_root", return_value=self.root),
             mock.patch.object(session_lease, "holder_process", return_value={"pid": os.getpid(), "name": "fixture"}),
             mock.patch.object(review_approval, "_load_sibling", return_value=session_lease),
+            mock.patch.object(review_approval, "check_commit_messages"),
             mock.patch.dict(os.environ, {session_lease.PUSH_SESSION_VARIABLE: ""}),
         ):
             patcher.start()

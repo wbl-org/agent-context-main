@@ -1070,13 +1070,11 @@ def check_commit_messages(url: str, lines: list[str]) -> None:
     """Refuse a push to Agent Context that adds a commit whose message the ``commit-messages`` check of ``run_checks.py`` refuses.
 
     Both use ``validate_commit_message.message_findings``. Only commits that no remote-tracking ref and no old remote
-    head already hold are judged, so history already on ``main`` is not; other destinations keep their checks.
+    head already hold are judged, so history already on ``main`` is not; other destinations keep their checks, and a
+    push that adds no such commit loads nothing.
     """
     repository = push_github_repository(url)
     if repository is None:
-        return
-    identity = _load_sibling("repository_identity.py", "review_gate_repository_identity")
-    if not identity.same_repository(repository, identity.AGENT_CONTEXT_REPOSITORY):
         return
     shas: list[str] = []
     for parts in (line.split() for line in lines):
@@ -1087,6 +1085,9 @@ def check_commit_messages(url: str, lines: list[str]) -> None:
             if commit not in shas:
                 shas.append(commit)
     if not shas:
+        return
+    identity = _load_sibling("repository_identity.py", "review_gate_repository_identity")
+    if not identity.same_repository(repository, identity.AGENT_CONTEXT_REPOSITORY):
         return
     messages = _load_sibling("validate_commit_message.py", "review_gate_commit_messages")
     root = Path.cwd()

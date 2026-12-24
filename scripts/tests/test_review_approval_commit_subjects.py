@@ -135,6 +135,14 @@ class CommitSubjectGateTests(unittest.TestCase):
                 self.assertEqual(code, 0, errors)
                 evaluate.assert_called_once()
 
+    def test_a_push_without_new_commits_loads_no_rule(self):
+        self.git("update-ref", "refs/remotes/origin/main", self.base)
+        with mock.patch.object(review_approval, "_load_sibling", side_effect=AssertionError("loaded")):
+            for url in (URL, "git@github.com:other/repository.git"):
+                with self.subTest(url=url):
+                    code, errors, _ = self.push(self.branch_update(self.base), url=url)
+                    self.assertEqual(code, 0, errors)
+
     def test_deleted_and_unchanged_refs_are_not_judged(self):
         bad = self.commit("scripts/tool.py", BAD_SUBJECT)
         for update in (f"(delete) {ZERO} refs/heads/task {bad}", self.branch_update(bad, bad)):
