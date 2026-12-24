@@ -14,7 +14,7 @@ Do not own workspace preparation, implementation-plan persistence, review-thread
 
 ## Source of truth
 
-Read `references/BUG_FIXING_GUIDE.md` and the modules in its reading table before editing. Apply the user's current request and the current repository instructions before this skill's general workflow. Treat current code, tests, issue requirements, CI, and runtime evidence as live facts; treat prior plans, reports, and memories as revalidatable context only.
+Read `references/BUG_FIXING_GUIDE.md` and the modules in its reading table before editing. Apply the user's current request and the current repository instructions before this skill's general workflow. Treat current code, tests, issue requirements, CI, and runtime evidence as live facts; treat prior plans, reports, and memories as revalidatable context only: a plan guides the implementation but never overrides newer user instructions or that evidence. Research an external technical fact publicly only when it could materially change the diagnosis or the implementation, with private context generalized.
 
 ## Routing
 
@@ -33,8 +33,8 @@ Continue here when the main objective is diagnosing and correcting the software 
 
 Use **resolve -> prepare -> diagnose -> implement -> validate -> report**:
 
-1. Resolve the exact repository, target, defect, expected behavior, and available evidence without substituting a different target.
-2. Obtain a verified workspace from the caller, or verify the configured checkout as `docs/runtime-profiles/local-agent-workspace.md` requires.
+1. Resolve the exact repository, target, defect, expected behavior, and available evidence without substituting a different target, such as a newer-looking branch, PR, or issue. Verify the available filesystem, repository, connector, runtime, test, and write capabilities before promising an action. When evidence is missing but a safe partial diagnosis is possible, continue and label the limitation.
+2. Obtain a verified workspace from the caller, accepted only with its repository identity, target revision, clean-state, and unfinished-operation evidence, or verify the configured checkout as `docs/runtime-profiles/local-agent-workspace.md` requires.
 3. Obtain and revalidate the current implementation plan through `implementation-planner` and the active `agent-context` protocol before source edits.
 4. Read applicable repository instructions and inspect the current code path, tests, configuration, history, issue context, CI, and runtime evidence needed to explain the failure.
 5. Identify the most likely root cause and distinguish verified facts, deductions, assumptions, and unreproduced behavior.
@@ -50,8 +50,8 @@ Use **resolve -> prepare -> diagnose -> implement -> validate -> report**:
 - Do not clone, switch, reset, clean, stash, or create worktrees in this skill.
 - Do not define storage paths, plan schemas, invalidation rules, or concurrency protocols; follow the current `agent-context` documentation through `implementation-planner`.
 - Do not create, edit, reply to, resolve, or delete GitHub comments, reviews, or review threads.
-- Do not change labels, PR state, issue state, repository settings, or unrelated metadata.
-- Do not rebase, reset, amend, squash, force-push, or rewrite existing history.
+- Do not change unrelated branches, labels, PR state, issue state, repository settings, or unrelated metadata.
+- Do not rebase, reset, amend, squash, force-push, move a branch backward, or rewrite existing history. If unresolved conflicts make the requested change unsafe, report the exact blocker instead.
 - Delegate normal commits and publication to `yeet`. Only create a local checkpoint commit when explicitly delegated by the delivery controller under the authorized level, as `docs/permission-profiles.md` (Commits, reviews, and follow-ups) defines; follow `yeet`'s commit-message contract and repository rules.
 - Under a local-agent profile, before committing to an open pull request's branch, take or check its `pr` and `branch` session leases (Agent Context `docs/runtime-profiles/local-agent-leases.md`, `python <Agent Context checkout>/scripts/session_lease.py`) and stop when another live session holds one.
 - Before asking for any review of the fix, and before each re-review, apply the Agent Context author pre-review gate (`docs/author-pre-review-gate.md`).

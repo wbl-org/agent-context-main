@@ -104,7 +104,7 @@
       "path": "docs/claude-local-session-budget-examples.md",
       "stage": 1,
       "runtimeProfiles": ["claude-local"],
-      "when": "Neither claude-local session budget counter is observable; apply the budget rule to a case, or change or review it"
+      "when": "Before the session's first claude-local session budget check, or when a budget counter is unobservable or the session must rotate; apply the budget rule to a case, or change or review it"
     },
     {
       "path": "templates/development/implementation-plan.md",

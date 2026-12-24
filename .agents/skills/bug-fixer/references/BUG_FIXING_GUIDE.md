@@ -10,12 +10,10 @@ Read every module, in table order, before repository edits. The last column says
 |---|---|---|
 | `BUG_FIXING_FOUNDATIONS.md` | execution sequence, specialist handoffs, and failure recovery | always, first |
 | `BUG_FIXING_SOURCE_HIERARCHY.md` | source priority and conflict handling | always, before edits |
-| `BUG_FIXING_PREPARATION.md` | target, workspace, plan, access, and branch preparation | always, before edits |
 | `BUG_FIXING_TARGET_AND_ROOT_CAUSE.md` | freshness, reproduction, and root-cause analysis | always, before edits |
 | `BUG_FIXING_RISK_AND_IMPLEMENTATION.md` | risk passes and minimal implementation rules | always, before edits |
 | `BUG_FIXING_TESTS_AND_COMMITS.md` | test delegation, validation, proof of the fix, and optional commit boundaries | always, before edits; apply again during validation |
 | `BUG_FIXING_PROPOSALS_AND_OUTPUT.md` | proposal fallback when repository writes are unavailable or only instructions are requested, CI and review evidence, and completion output | always, before edits; apply again before reporting |
-| `BUG_FIXING_COMPLETION.md` | final quality gate | always, before edits; apply again before reporting |
 
 ## Ownership
 
