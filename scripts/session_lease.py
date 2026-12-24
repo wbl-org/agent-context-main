@@ -241,7 +241,11 @@ def _is_relay(name: str) -> bool:
 
 
 class Chain(list):
-    """An ancestor chain; `cut` says it ended at a parent that no longer runs, not at the top of the tree."""
+    """An ancestor chain; `cut` says it ended at a parent that no longer runs or a reused PID.
+
+    On Windows the top of the tree can be cut too (`explorer.exe` outlives its parent), so only a chain of relays
+    that is cut means a lost client.
+    """
 
     cut = False
 
