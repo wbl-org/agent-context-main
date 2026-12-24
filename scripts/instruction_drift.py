@@ -614,11 +614,18 @@ def same_value(expected: object, actual: object) -> bool:
     return expected == actual
 
 
+def same_keys(expected: object, actual: object) -> bool:
+    """A whole object leaf (a marketplace entry) holds exactly the fragment's keys, at every depth."""
+    if isinstance(expected, dict) and isinstance(actual, dict):
+        return set(expected) == set(actual) and all(same_keys(value, actual[key]) for key, value in expected.items())
+    return True
+
+
 def leaves(data: dict, prefix: tuple[str, ...] = ()) -> list[tuple[tuple[str, ...], object]]:
-    """Fragment leaves as setup owns them: nested objects are walked; scalars, arrays and empty objects are whole."""
+    """Fragment leaves as setup owns them: nested objects are walked; scalars, arrays, empty objects and marketplace entries are whole."""
     found = []
     for key, value in data.items():
-        if isinstance(value, dict) and value:
+        if isinstance(value, dict) and value and prefix != ("extraKnownMarketplaces",):
             found.extend(leaves(value, prefix + (key,)))
         else:
             found.append((prefix + (key,), value))
@@ -647,7 +654,7 @@ def settings_findings(root: Path, claude_home: Path) -> list[dict]:
         actual: object = settings
         for key in path:
             actual = actual.get(key) if isinstance(actual, dict) else None
-        if actual is None or not same_value(expected, actual):
+        if actual is None or not same_value(expected, actual) or not same_keys(expected, actual):
             pointer = "/" + "/".join(path)
             findings.append({"kind": "settings-drift", "id": f"settings.json|{pointer}", "locations": [str(target)], "detail": f"{pointer} differs from the fragment"})
     for key in sorted(set(settings) - set(fragment) - MANAGED_ELSEWHERE):

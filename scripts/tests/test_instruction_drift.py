@@ -277,6 +277,24 @@ class LocalScanTest(DriftCase):
         self.assertEqual({"settings.json|/theme", "settings.json|/permissions/deny"}, {finding["id"] for finding in self.kinds(report, "settings-drift")})
         self.assertEqual({"settings.json|/custom", "settings.json|/env/MY_VAR"}, {finding["id"] for finding in self.kinds(report, "settings-unmanaged")})
 
+    def test_a_marketplace_entry_is_compared_whole(self) -> None:
+        entry = {"source": {"source": "directory", "path": "{{repositoryPath}}"}}
+        root = self.repository({instruction_drift.SETTINGS_FRAGMENT: json.dumps({"extraKnownMarketplaces": {"example": entry}})})
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        home = Path(temporary.name)
+        cases = (
+            ({"source": {"source": "directory", "path": str(root)}}, []),
+            ({"source": {"source": "directory", "path": str(root), "repo": "example-owner/example-repo"}}, ["settings.json|/extraKnownMarketplaces/example"]),
+            ({"source": {"source": "directory", "path": str(root)}, "autoUpdate": True}, ["settings.json|/extraKnownMarketplaces/example"]),
+            ({"source": {"source": "directory", "path": "D:/elsewhere"}}, ["settings.json|/extraKnownMarketplaces/example"]),
+        )
+        for installed, expected in cases:
+            with self.subTest(installed=installed):
+                (home / "settings.json").write_text(json.dumps({"extraKnownMarketplaces": {"example": installed}}), encoding="utf-8")
+                findings = instruction_drift.settings_findings(root, home)
+                self.assertEqual(expected, [finding["id"] for finding in findings if finding["kind"] == "settings-drift"])
+
     def test_per_model_value_of_a_fragment_key_is_shadowed(self) -> None:
         root, home, agents = self.workstation("", {**SETTINGS_FRAGMENT, "modelSettings": {"model-a": {"theme": "auto", "effortLevel": "high"}}})
         (home / "CLAUDE.md").write_text(self.managed(root, agents), encoding="utf-8")
