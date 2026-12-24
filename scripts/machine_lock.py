@@ -160,6 +160,57 @@ def read_holder(lock: Path) -> dict | None:
     return data if isinstance(data, dict) else None
 
 
+def read_json_object(path: Path, label: str, error: type[Exception]) -> dict | None:
+    """The JSON object at `path`, or None when there is none; raises `error` when it is unreadable.
+
+    `label` names the file in the messages. A file that Windows holds while another process replaces it is read again.
+    """
+    for _ in range(20):
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+        except FileNotFoundError:
+            return None
+        except PermissionError:
+            time.sleep(0.05)  # Windows, while the file is being replaced
+            continue
+        except (OSError, ValueError) as caught:
+            raise error(f"unreadable {label}: {caught}") from caught
+        if not isinstance(data, dict):
+            raise error(f"unreadable {label}: not an object")
+        return data
+    raise error(f"{label} stayed locked")
+
+
+def write_json_atomic(path: Path, data: dict, patience: float) -> None:
+    """Replace `path` with `data` as indented JSON through a temporary file, retrying a refused replace for `patience` s."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = path.with_name(f"{path.name}.{secrets.token_hex(6)}.tmp")
+    temporary.write_text(json.dumps(data, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    deadline = time.monotonic() + patience
+    while True:
+        try:
+            os.replace(temporary, path)
+            return
+        except PermissionError:
+            if time.monotonic() >= deadline:
+                temporary.unlink(missing_ok=True)
+                raise
+            time.sleep(0.05)
+
+
+def unlink_patiently(path: Path, patience: float) -> None:
+    """Delete `path` if it exists, retrying for `patience` seconds while another process holds it open."""
+    deadline = time.monotonic() + patience
+    while True:
+        try:
+            path.unlink(missing_ok=True)
+            return
+        except PermissionError:
+            if time.monotonic() >= deadline:
+                raise
+            time.sleep(0.05)
+
+
 def is_live(lock: Path, stale_seconds: float | None) -> bool:
     """Whether a lock is held: younger than `stale_seconds` (None: no age limit) and naming a running process.
 

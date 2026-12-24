@@ -132,6 +132,47 @@ class LockTests(unittest.TestCase):
         self.assertEqual(text, "pid 42 (C:/work/tree, main) since 2026-10-29T10:00:00Z")
 
 
+class JsonFileTests(unittest.TestCase):
+    def setUp(self):
+        self.temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temporary.cleanup)
+        self.path = Path(self.temporary.name) / "nested" / "record.json"
+
+    def test_a_written_object_reads_back_and_leaves_no_temporary_file(self):
+        machine_lock.write_json_atomic(self.path, {"b": 1, "a": [2]}, 1.0)
+        self.assertEqual(self.path.read_text(encoding="utf-8"), '{\n  "a": [\n    2\n  ],\n  "b": 1\n}\n')
+        self.assertEqual(machine_lock.read_json_object(self.path, "record", ValueError), {"a": [2], "b": 1})
+        self.assertEqual([item.name for item in self.path.parent.iterdir()], ["record.json"])
+
+    def test_a_missing_file_reads_as_none_and_unlinks_quietly(self):
+        self.assertIsNone(machine_lock.read_json_object(self.path, "record", ValueError))
+        machine_lock.unlink_patiently(self.path, 1.0)
+        self.assertFalse(self.path.exists())
+
+    def test_an_unreadable_or_non_object_file_raises_the_given_error_with_the_label(self):
+        self.path.parent.mkdir(parents=True)
+        self.path.write_text("[1]", encoding="utf-8")
+        with self.assertRaisesRegex(KeyError, "unreadable lease X: not an object"):
+            machine_lock.read_json_object(self.path, "lease X", KeyError)
+        self.path.write_text("{", encoding="utf-8")
+        with self.assertRaisesRegex(KeyError, "unreadable lease X: "):
+            machine_lock.read_json_object(self.path, "lease X", KeyError)
+
+    def test_a_file_that_stays_locked_raises_after_the_retries(self):
+        self.path.parent.mkdir(parents=True)
+        self.path.write_text("{}", encoding="utf-8")
+        with mock.patch.object(Path, "read_text", side_effect=PermissionError), mock.patch.object(machine_lock.time, "sleep"):
+            with self.assertRaisesRegex(KeyError, "lease X stayed locked"):
+                machine_lock.read_json_object(self.path, "lease X", KeyError)
+
+    def test_unlink_gives_up_after_its_patience_while_the_file_stays_held(self):
+        self.path.parent.mkdir(parents=True)
+        self.path.write_text("{}", encoding="utf-8")
+        with mock.patch.object(Path, "unlink", side_effect=PermissionError), mock.patch.object(machine_lock.time, "sleep"):
+            with self.assertRaises(PermissionError):
+                machine_lock.unlink_patiently(self.path, 0.0)
+
+
 class ProcessReuseTests(unittest.TestCase):
     """A POSIX PID that now names a process started after the token is a reused PID: the holder ended."""
 

@@ -169,48 +169,15 @@ def _digest(text: str) -> str:
 
 
 def _read_json(path: Path) -> dict | None:
-    for _ in range(20):
-        try:
-            data = json.loads(path.read_text(encoding="utf-8"))
-        except FileNotFoundError:
-            return None
-        except PermissionError:
-            time.sleep(0.05)
-            continue
-        except (OSError, ValueError) as error:
-            raise DelegationError(f"unreadable delegation file {path.name}: {error}") from error
-        if not isinstance(data, dict):
-            raise DelegationError(f"unreadable delegation file {path.name}: not an object")
-        return data
-    raise DelegationError(f"delegation file {path.name} stayed locked")
+    return machine_lock.read_json_object(path, f"delegation file {path.name}", DelegationError)
 
 
 def _write_json(path: Path, data: dict) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    temporary = path.with_name(f"{path.name}.{secrets.token_hex(6)}.tmp")
-    temporary.write_text(json.dumps(data, indent=2, sort_keys=True) + "\n", encoding="utf-8")
-    deadline = time.monotonic() + WRITE_PATIENCE_SECONDS
-    while True:
-        try:
-            os.replace(temporary, path)
-            return
-        except PermissionError:
-            if time.monotonic() >= deadline:
-                temporary.unlink(missing_ok=True)
-                raise
-            time.sleep(0.05)
+    machine_lock.write_json_atomic(path, data, WRITE_PATIENCE_SECONDS)
 
 
 def _unlink(path: Path) -> None:
-    deadline = time.monotonic() + WRITE_PATIENCE_SECONDS
-    while True:
-        try:
-            path.unlink(missing_ok=True)
-            return
-        except PermissionError:
-            if time.monotonic() >= deadline:
-                raise
-            time.sleep(0.05)
+    machine_lock.unlink_patiently(path, WRITE_PATIENCE_SECONDS)
 
 
 @contextmanager
@@ -308,14 +275,14 @@ def check_entry(aliases: list[str], *, run_id: str | None = None, session: str |
     return {"status": "reserved", "reason": "not-owner", "reservation": _summary(mine)}
 
 
-def _session_lease(root: Path | None):
+def _session_lease():
     module = _load_sibling("session_lease.py", "delegation_guard_session_lease")
     return module
 
 
 def _lease_blockers(reservation: dict, session: str, root: Path | None) -> dict | None:
     """The live lease of another session on the reservation's pull request or branch, if any."""
-    leases = _session_lease(root)
+    leases = _session_lease()
     for alias in reservation["aliases"]:
         kind, _, rest = alias.partition(":")
         if kind not in ("pr", "branch"):
