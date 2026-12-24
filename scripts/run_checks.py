@@ -686,7 +686,9 @@ def run_test_unit(root: Path, directory: Path, pattern: str, slots: Path | None 
     tests start never wait for the slots, push queue, or cache of real runs.
     Its global Git configuration is `UNIT_GIT_CONFIG`, written there, so the
     repositories its fixtures build never sign commits, tags or pushes, whatever
-    the user's own global configuration says (#861); the system one still applies.
+    the user's own global configuration says (#861). That file replaces the whole
+    global configuration: no other global setting (identity, `core.autocrlf`,
+    `safe.directory`) reaches the tests; the system configuration still applies.
 
     Its output goes to a temporary file, not to pipes: each captured pipe takes
     a reader thread, and `Thread.start()` waits forever when the new thread dies
