@@ -76,5 +76,5 @@ Do not report completion until:
 - changed files were reopened and the final diff was inspected;
 - targeted validation ran (static validation for an end-to-end test before its approved head) or its exact blocker was reported;
 - temporary artifacts were removed;
-- production changes, commits, pushes, and remote metadata were not performed by this skill;
+- production changes, commits (except a controller-delegated local checkpoint), pushes, and remote metadata were not performed by this skill;
 - every claim matches observed evidence.

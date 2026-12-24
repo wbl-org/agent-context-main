@@ -50,7 +50,7 @@ When a repository-owned manifest declares `sync.required: true` for the target s
 2. Treat the verified writable source as the editing source of truth and the Git mirror as a mandatory persisted copy.
 3. Compare the complete local and remote skill inventories. Add new files, replace changed files, and remove stale mirrored files so the directories match exactly.
 4. Preserve the current branch head and blob or tree state. Serialize writes to a shared repository and path.
-5. In an Agent Context checkout, after the last validated skill change and before the commit, run `python scripts/verify_skill_sync.py --repository-root . --write-lock` once and commit `.agents/skill-sync-lock.json` with the skill files. Run it again, and commit the lock, after a later skill correction or after a merge that brings other skill changes or a lock conflict. Never push a skill change whose lock `python scripts/verify_skill_sync.py --repository-root .` refuses.
+5. In an Agent Context checkout, after the last validated skill change and before the commit, run `python scripts/verify_skill_sync.py --repository-root . --write-lock` once and commit `.agents/skill-sync-lock.json` with the skill files. Run it again, and commit the lock, after a later skill correction or after a merge that brings other skill changes or a lock conflict.
 6. Prefer one atomic commit for the complete skill through local Git and the pre-push gate; a remote write through a contents API is not a persistence path of the local-agent profiles.
 7. Never force-update a branch or overwrite concurrent changes blindly.
 8. Use a concise commit message scoped to the skill. Use the authenticated user's configured commit identity when the tool supports it.

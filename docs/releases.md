@@ -7,6 +7,8 @@ Agent Context versions are Git tags named `vMAJOR.MINOR.PATCH`, each paired with
 
 ## When a release is published
 
+The release workflow is held disabled: the rules below apply once it runs again.
+
 - Every push to `main` publishes one release covering all unreleased commits up to the pushed head. Plans and logs live in the [evidence repository](evidence-store.md), so `main` receives no `logs/**` change; the workflow's `paths-ignore` still skips that path.
 - Runs are serialized. A queued run whose head is already covered by a newer release publishes nothing (`superseded`).
 - [`scripts/classify_changed_paths.py`](../scripts/classify_changed_paths.py) owns this path rule for the release planner and the pre-push review gate; `python scripts/classify_changed_paths.py --range <base>..<head>` reports `releaseRelevant` for the commits of a push, judged one commit at a time; it judges a merge by its first-parent diff, where the planner skips merges. A test keeps the workflow `paths-ignore` list equal to it.

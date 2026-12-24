@@ -50,7 +50,7 @@ Pass `--repository-root <worktree>` before the command, and `--claude <path>` wh
    - resolve the scope (project `Skills`, route `mod-publication`);
    - apply the Agent Context-only Jira exception;
    - create a temporary worktree detached at `origin/main`, never the shared checkout;
-   - save the run-scoped plan and publish it with `evidence_store.py publish` before the first source write.
+   - save the run-scoped plan and publish it with `dev_run.py publish` before the first source write.
 3. **Stage.** `python <skill>/scripts/claude_mods.py --repository-root <worktree> stage <mod-folder>`. Review the copied `files` list. The `version` of `plugin.json` is the mod's version; raise it for a behavior change to a published mod.
 4. **Clean the published copy.** Agent Context applies `code-quality/authoring-rules.md` to mods too:
    - no comments or TSDoc in test files, and no comments in rendered JSX or on nested functions;

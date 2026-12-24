@@ -32,7 +32,7 @@ Current user instructions, repository documentation, GitHub, Jira, source code, 
 4. Inspect only the requirements, changed-area inventory, repository rules, prior-feedback categories, tests, and cross-file contracts needed to define complete review coverage.
 5. Create the stable plan at `plans/<run-id>/review-plan.md` from the current template. Describe what must be inspected and why; never predict findings, severity, or verdict.
 6. Keep volatile head/base SHAs, Jira/source timestamps, comment/review/thread IDs, CI identities, artifact IDs, and temporary paths out of the plan. Return them as `review_planning_evidence`.
-7. Persist the new run-scoped review plan before `pr-reviewer` begins technical review passes. Save the verified review plan under the evidence root that `dev_run.py new` or `evidence_store.py sync` returns, then publish it right away with `evidence_store.py publish` under the profile's Agent Context publication rule, named in section 6 of `docs/runtime-profiles/local-agent-workspace.md`.
+7. Persist the new run-scoped review plan before `pr-reviewer` begins technical review passes. Save the verified review plan under the evidence root that `dev_run.py new` or `evidence_store.py sync` returns, then publish it right away with `dev_run.py publish` under the profile's Agent Context publication rule, named in section 6 of `docs/runtime-profiles/local-agent-workspace.md`.
 8. Return both contexts, run ID, plan path/status, review planning evidence, verified persistence identity, assumptions, limitations, and blockers.
 
 ## Downstream contract

@@ -134,7 +134,7 @@ The pre-edit plan write is intentionally separate from the final Agent Context t
 
 ### Local-agent persistence
 
-Under a local-agent profile, save the plan under the evidence root that `dev_run.py new` or `evidence_store.py sync` returns before source edits, then publish it right away with `evidence_store.py publish` under the profile's Agent Context publication rule, named in section 6 of `docs/runtime-profiles/local-agent-workspace.md`, whatever repository the planned work targets. Return the plan's persistence state as `local-uncommitted` and its remote publication as `complete`, or as `pending` with the exact cause when the publication is blocked. Preserve unrelated dirty paths and do not use GitHub repository-file mutations from this skill.
+Under a local-agent profile, save the plan under the evidence root that `dev_run.py new` or `evidence_store.py sync` returns before source edits, then publish it right away with `dev_run.py publish` under the profile's Agent Context publication rule, named in section 6 of `docs/runtime-profiles/local-agent-workspace.md`, whatever repository the planned work targets. Return the plan's persistence state as `local-uncommitted` and its remote publication as `complete`, or as `pending` with the exact cause when the publication is blocked. Preserve unrelated dirty paths and do not use GitHub repository-file mutations from this skill.
 
 ## Output
 

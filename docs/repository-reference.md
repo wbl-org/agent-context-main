@@ -27,7 +27,7 @@ Details: [repository projections](repository-projections.md).
 
 ## Versioning and releases
 
-Agent Context is versioned with `vMAJOR.MINOR.PATCH` tags and GitHub Releases, starting at `v1.0.0`. Every push to `main` publishes a release. The Conventional Commit types of the unreleased commits select the increment (`!` or `BREAKING CHANGE:` major, `feat` minor, anything else patch). The latest release's attached `agent-context-<tag>.zip` archive is the published Agent Context snapshot. See [`docs/releases.md`](releases.md).
+Agent Context is versioned with `vMAJOR.MINOR.PATCH` tags and GitHub Releases, starting at `v1.0.0`. The release workflow is held disabled: no push publishes a release for now, and nobody waits for one. Once it runs again, every push to `main` publishes a release. The Conventional Commit types of the unreleased commits select the increment (`!` or `BREAKING CHANGE:` major, `feat` minor, anything else patch). The latest release's attached `agent-context-<tag>.zip` archive is the published Agent Context snapshot. See [`docs/releases.md`](releases.md).
 
 ## Checks
 

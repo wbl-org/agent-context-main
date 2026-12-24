@@ -37,7 +37,7 @@ Apply these rules to every advisory code review or re-review.
 ## 5. Establish review scope
 
 - Inventory every changed file and determine whether it existed on the base branch. `pr_change_inventory.py inventory --repo <owner/repo> --pr <number>` lists each file's status, `existedOnBase`, and line counts; `--base <ref> --head <ref>` does the same for a range in a local checkout; add `--repository <checkout>` when the command runs from another directory, such as the Agent Context checkout.
-- Report only issues on changed lines or issues directly caused by the requested changes. Do not report unrelated pre-existing defects.
+- Report only issues on changed lines or issues directly caused by the requested changes. Do not report unrelated pre-existing defects. One exception: an untranslated string or missing translation key on a page the change affects is reported even when it predates the change (`REVIEW_PASSES.md`, Frontend string translation).
 - Read surrounding code for context, but keep findings tied to the requested range.
 - Determine repository-defined test, localization, formatting, version, security, and architecture requirements from current repository documentation and configuration. Do not use a hardcoded path or version matrix from this skill.
 - A cumulative integration pass may inspect the broader PR only when needed to validate contracts, persistence, or acceptance behavior introduced by the requested range.

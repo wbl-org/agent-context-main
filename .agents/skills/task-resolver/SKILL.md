@@ -52,10 +52,11 @@ Use **resolve -> prepare -> read -> implement -> validate -> report**:
 
 - Do not prepare or repair workspaces, author plan formats, maintain run-state protocols, debug GitHub Actions logs, conduct advisory reviews, resolve review threads, or publish commits in this skill. Delegate normal commits to `yeet`; only an explicitly delegated delivery-controller local checkpoint commit is allowed, following `docs/permission-profiles.md` (Commits, reviews, and follow-ups) and `yeet`'s commit-message contract.
 - Do not create, edit, reply to, resolve, or delete GitHub comments, reviews, or review threads.
-- Do not modify labels, assignees, milestones, PR state, issue state, merge state, repository settings, protected branches, or unrelated branches.
+- Do not modify labels, assignees, milestones, projects, PR state, issue state, merge state, repository settings, protected branches, or unrelated branches.
 - Do not rebase, reset, amend, squash, force-push, or rewrite existing history.
 - Do not add planning or logging-only files to the application repository.
 - Do not claim a file changed or a check passed without direct evidence.
+- When writes are blocked, give exact file and symbol instructions, with replacement snippets when useful, never a raw unified diff.
 
 ## Skill maintenance
 

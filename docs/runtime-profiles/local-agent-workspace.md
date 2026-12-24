@@ -18,7 +18,7 @@ Edit and validate locally. Never commit, push, publish, or write through GitHub 
 
 ## 8. Local-agent persistence
 
-[Shared evidence storage](../evidence-store.md) holds the plan and run paths (`dev_run.py new`/`pending`, `evidence_store.py sync`, `evidence_store.py publish`); the receipt proves only its head.
+[Shared evidence storage](../evidence-store.md) holds the plan and run paths (`dev_run.py new`/`pending`/`publish`, `evidence_store.py sync`); the receipt proves only its head.
 
 1. Verify checkout, HEAD, status, scope, project, Jira evidence or exception.
 2. Save `plans/<run-id>/implementation-plan.md` before source edits (`local-uncommitted`); [the publication rule](#6-local-agent-mutability) publishes it at once.
