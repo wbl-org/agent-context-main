@@ -2,7 +2,7 @@
 name: cleanup-docker-stacks
 description: Every two hours, stop the Docker compose stacks of worktrees whose session is archived or that show no commit, file change or session activity for four hours, so that few containers stay open at once.
 ---
-Invoke the `cleanup` skill for its step 7d only (stop the compose stacks of idle or archived worktrees), working in `{{checkoutPath}}`; run none of its other steps.
+Invoke the `cleanup` skill for its step 7d only (stop the compose stacks of idle or archived worktrees), working in `{{checkoutPath}}`; run none of its other steps. The `cleanup` skill exists only in the source repository.
 
 1. Resolve the scoped instructions for `wbl-org/agent-context` in `read-only` mode and apply the active permission profile. Under `trusted`, the `cleanup` skill's grant covers the stop; under `ask`, run step 3 without `--apply`, stop nothing, and report the preview.
 2. In Claude desktop, call `list_sessions` with `limit` 200 and `include_archived` true, and write its result unchanged, with the file-write tool, to `sessions.json` in the run's scratch folder.

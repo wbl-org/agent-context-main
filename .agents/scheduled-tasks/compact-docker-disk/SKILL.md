@@ -2,7 +2,7 @@
 name: compact-docker-disk
 description: Every Friday at 12:30, remove the Docker images, volumes and logs unused for five days, then compact Docker Desktop's data disk so that the freed space returns to Windows.
 ---
-Invoke the `cleanup` skill for its steps 7a and 7c only (stale Docker resources, then compaction of Docker Desktop's data disk), working in `{{checkoutPath}}`; run none of its other steps.
+Invoke the `cleanup` skill for its steps 7a and 7c only (stale Docker resources, then compaction of Docker Desktop's data disk), working in `{{checkoutPath}}`; run none of its other steps. The `cleanup` skill exists only in the source repository.
 
 1. Resolve the scoped instructions for `wbl-org/agent-context` in `read-only` mode and apply the active permission profile. Under `trusted`, the `cleanup` skill's grant covers both steps; under `ask`, run only the two `plan` commands below, change nothing, and report the previews.
 2. Save the plan: `python "{{agentContextPath}}/.agents/skills/cleanup/scripts/machine_cleanup.py" plan docker > <scratch>/plan-docker.json`, then apply it: `python "{{agentContextPath}}/.agents/skills/cleanup/scripts/machine_cleanup.py" apply docker --plan-file <scratch>/plan-docker.json`. It removes images, volumes and logs only by explicit name or id; never run `docker system prune` or any other prune.
