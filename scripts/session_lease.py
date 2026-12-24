@@ -10,8 +10,10 @@ plain JSON files under the machine-wide state directory of `machine_lock.py`
 of this user share them.
 
 A lease outlives the command that takes it, so it names the holder's long-lived
-process, the nearest ancestor of this command that is not a shell or a Python
-launcher (normally the agent client), with its start token. Its holder is dead,
+process, the nearest ancestor of this command that is not a shell, a wrapper or
+a Python launcher (normally the agent client), with its start token; a chain cut
+at an ended parent with only relays below it names the `claude` process of
+`CLAUDE_PID` (a background command behind Git Bash's `timeout`). Its holder is dead,
 and the lease free, once one of these holds:
 
 - the lease expired (`--ttl`, eight hours by default, renewed by acquiring again);
@@ -59,6 +61,7 @@ ANCESTOR_DEPTH = 16
 SESSION_STORE_VARIABLE = "AGENT_CONTEXT_SESSION_STORE"
 PUSH_SESSION_VARIABLE = "AGENT_CONTEXT_SESSION_ID"
 PUSH_RUN_VARIABLE = "AGENT_CONTEXT_RUN_ID"
+CLIENT_PID_VARIABLE = "CLAUDE_PID"
 EXIT_OK, EXIT_HELD, EXIT_ERROR = 0, 1, 2
 # Processes that only relay a command: the lease names the first ancestor that is none of these.
 RELAYS = {
@@ -237,20 +240,28 @@ def _is_relay(name: str) -> bool:
     return base in RELAYS or bool(PYTHON.match(base))
 
 
+class Chain(list):
+    """An ancestor chain; `cut` says it ended at a parent that no longer runs, not at the top of the tree."""
+
+    cut = False
+
+
 def ancestors(pid: int | None = None) -> list[dict]:
     """The chain from this process's parent upward, as [{pid, name}], stopping where a parent started after its child."""
     pid = os.getppid() if pid is None else pid
     windows = _windows_processes() if os.name == "nt" else None
-    chain: list[dict] = []
+    chain = Chain()
     seen: set[int] = set()
     child_started: int | None = machine_lock.process_started_ns(os.getpid())
     while pid > 0 and pid not in seen and len(chain) < ANCESTOR_DEPTH:
         seen.add(pid)
         entry = windows.get(pid) if windows is not None else _posix_parent(pid)
         if entry is None:
+            chain.cut = bool(chain)
             break
         started = machine_lock.process_started_ns(pid)
         if started is not None and child_started is not None and started > child_started + machine_lock.START_TOLERANCE_NS:
+            chain.cut = True
             break  # a reused PID: the real parent ended
         chain.append({"pid": pid, "name": entry[1]})
         child_started = started if started is not None else child_started
@@ -258,13 +269,42 @@ def ancestors(pid: int | None = None) -> list[dict]:
     return chain
 
 
+def _client_process() -> dict | None:
+    """The Claude Code process `CLAUDE_PID` names, when it runs and is `claude`; else None."""
+    try:
+        pid = int(os.environ.get(CLIENT_PID_VARIABLE, ""))
+    except ValueError:
+        return None
+    if pid <= 0:
+        return None
+    entry = _windows_processes().get(pid) if os.name == "nt" else _posix_parent(pid)
+    if entry is None:
+        return None
+    base = Path(entry[1].replace("\\", "/")).name.lower()
+    base = base[:-4] if base.endswith(".exe") else base
+    return {"pid": pid, "name": entry[1]} if base == "claude" else None
+
+
 def holder_process(pid: int | None = None) -> dict:
-    """The process a lease names: `pid` when given, else the nearest ancestor that is not a relay, else the parent."""
+    """The process a lease names: `pid` when given, else the nearest ancestor that is not a relay.
+
+    A background command of Claude Code runs behind `timeout`, whose Git Bash build leaves the chain without its
+    parent: the walk ends at a process that no longer runs, with only relays below it. The client then is the
+    `claude` process `CLAUDE_PID` names, which a foreign session behind the same wrapper does not share. Otherwise
+    the parent is named.
+    """
     if pid is not None:
         return {"pid": pid, "name": "", "chain": []}
     chain = ancestors()
-    chosen = next((item for item in chain if not _is_relay(item["name"])), chain[0] if chain else {"pid": os.getppid(), "name": ""})
-    return {**chosen, "chain": [f"{item['pid']}:{item['name']}" for item in chain]}
+    names = [f"{item['pid']}:{item['name']}" for item in chain]
+    chosen = next((item for item in chain if not _is_relay(item["name"])), None)
+    if chosen is None and getattr(chain, "cut", False):
+        client = _client_process()
+        if client is not None:
+            return {**client, "chain": [*names, f"{client['pid']}:{client['name']} ({CLIENT_PID_VARIABLE})"]}
+    if chosen is None:
+        chosen = chain[0] if chain else {"pid": os.getppid(), "name": ""}
+    return {**chosen, "chain": names}
 
 
 # --- Claude desktop sessions -------------------------------------------------
