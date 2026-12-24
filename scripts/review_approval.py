@@ -163,9 +163,11 @@ PATCH_PART_LINES = 1_500
 PATCH_TOTAL_BYTES = 16 * 1024 * 1024
 PATCH_LONG_LINE = 2_000
 # Porcelain `git diff` and `git show` follow the user's Git settings and working directory: `diff.relative` from a
-# subdirectory and `diff.ignoreSubmodules` drop paths. A path list passes these; a patch file also pins the rest of
-# the output (prefixes, context, order, submodule format, stat widths) to Git's defaults.
+# subdirectory and `diff.ignoreSubmodules` drop paths. A path list passes these; a patch file also pins prefixes,
+# context, blank context lines, file order and submodule format to Git's defaults, and widens `--stat` so that
+# no path name is cut.
 PATH_LIST_OPTIONS = ("--no-relative", "--ignore-submodules=none")
+PATCH_CONFIG = ("-c", "diff.suppressBlankEmpty=false")
 PATCH_OPTIONS = (
     "--no-color", "--no-ext-diff", "--no-textconv", "--find-renames", *PATH_LIST_OPTIONS, "--submodule=short",
     "--src-prefix=a/", "--dst-prefix=b/", "--unified=3", "--inter-hunk-context=0", "-O/dev/null",
@@ -625,7 +627,7 @@ def patch_id(old: str, new: str, verbatim: bool = False) -> str:
     diff = _binary_git(
         [
             "git", "-c", "core.quotePath=true", "-c", "diff.suppressBlankEmpty=false",
-            "diff", "--no-color", "--no-ext-diff", "--no-textconv", "--no-renames", "--no-relative",
+            "diff", "--no-color", "--no-ext-diff", "--no-textconv", "--no-renames", "--no-relative", "--ignore-submodules=none",
             "--diff-algorithm=myers", "--indent-heuristic", "--src-prefix=a/", "--dst-prefix=b/",
             "--full-index", "--binary", "--unified=3", "--inter-hunk-context=0", old, new,
         ],
@@ -1497,11 +1499,11 @@ def write_patches(output: Path | None, checkout: Path, base: str, head: str, com
     for index, commit in enumerate(commits, 1):
         merge = len(commit_parents(commit)) > 1
         merges = merges or merge
-        command = ["show", *PATCH_SHOW_OPTIONS, *PATCH_OPTIONS, "--format=fuller", "--stat", "--patch", *(["--cc"] if merge else []), commit]
+        command = [*PATCH_CONFIG, "show", *PATCH_SHOW_OPTIONS, *PATCH_OPTIONS, "--format=fuller", "--stat", "--patch", *(["--cc"] if merge else []), commit]
         label = f"`{commit[:12]}`" + (" merge, combined diff" if merge else "")
         sources.append((f"{index:0{width}d}-{commit[:12]}{'-merge' if merge else ''}", label, command))
     whole = f"whole change `{base[:12]}..{head[:12]}`, the net diff, which also holds any commit of the range not listed above"
-    sources.append(("whole-change", whole, ["diff", *PATCH_OPTIONS, "--stat", "--patch", base, head]))
+    sources.append(("whole-change", whole, [*PATCH_CONFIG, "diff", *PATCH_OPTIONS, "--stat", "--patch", base, head]))
     lines = [
         f"Read these files of `{folder}` instead of running Git: each holds exactly what the command named after it prints, "
         f"split into parts of at most {PATCH_PART_LINES} lines and {PATCH_PART_BYTES} bytes, cut between files, hunks or lines."

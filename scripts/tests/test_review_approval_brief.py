@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import importlib.util
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -683,7 +684,7 @@ class BriefTests(unittest.TestCase):
             [Path(path).name for path in paths],
             [f"01-{first[:12]}-merge.patch", f"02-{second[:12]}.patch", f"03-{third[:12]}.patch"],
         )
-        self.assertEqual(left_out, ["git diff " + " ".join(PATCH_OPTIONS) + f" --stat --patch {base} {head}"])
+        self.assertEqual(left_out, ["git -c diff.suppressBlankEmpty=false diff " + " ".join(PATCH_OPTIONS) + f" --stat --patch {base} {head}"])
         self.assertIn(
             f"- Left out: whole change `{base[:12]}..{head[:12]}`, the net diff, which also holds any commit of the range not listed above (`git diff",
             text,
@@ -704,15 +705,15 @@ class BriefTests(unittest.TestCase):
         earlier = folder / f"01-{commit[:12]}.patch"
         earlier.write_bytes(b"earlier\n")
         for label, effect, failed in (
-            ("exit", lambda command, **_: subprocess.CompletedProcess(command, 128, stdout=b"", stderr=b"fatal: bad object"), "git show --no-show-signature"),
-            ("timeout", subprocess.TimeoutExpired(["git"], 120), "git show --no-show-signature"),
+            ("exit", lambda command, **_: subprocess.CompletedProcess(command, 128, stdout=b"", stderr=b"fatal: bad object"), "git -c diff.suppressBlankEmpty=false show --no-show-signature"),
+            ("timeout", subprocess.TimeoutExpired(["git"], 120), "git -c diff.suppressBlankEmpty=false show --no-show-signature"),
             (
                 "later",
                 [
                     subprocess.CompletedProcess(["git"], 0, stdout=b"new\n", stderr=b""),
                     subprocess.CompletedProcess(["git"], 128, stdout=b"", stderr=b"fatal: bad revision"),
                 ],
-                "git diff --no-color",
+                "git -c diff.suppressBlankEmpty=false diff --no-color",
             ),
         ):
             with self.subTest(label):
@@ -725,6 +726,18 @@ class BriefTests(unittest.TestCase):
                 self.assertIn(failed, str(raised.exception))
                 self.assertEqual(earlier.read_bytes(), b"earlier\n")
 
+    def test_the_patch_identity_keeps_a_gitlink_that_user_settings_ignore(self):
+        self.write("docs/guide.md", "guide with a module\n")
+        plain = self.commit("docs: change the guide")
+        run_git(self.repository, "update-index", "--add", "--cacheinfo", f"160000,{'1' * 40},module")
+        run_git(self.repository, "commit", "-q", "-m", "feat: add a module")
+        linked = run_git(self.repository, "rev-parse", "HEAD").stdout.strip()
+        run_git(self.repository, "config", "diff.ignoreSubmodules", "all")
+        gate = load_gate()
+        self.addCleanup(os.chdir, os.getcwd())
+        os.chdir(self.repository)
+        self.assertNotEqual(gate.patch_id(self.log, linked), gate.patch_id(self.log, plain))
+
     def object_id(self, *arguments: str, data: bytes = b"") -> str:
         return subprocess.run(["git", *arguments], cwd=self.repository, input=data, capture_output=True, check=True).stdout.decode().strip()
 
@@ -736,6 +749,7 @@ class BriefTests(unittest.TestCase):
         run_git(self.repository, "commit", "-q", "-m", "feat: add a deep file and a module")
         deep = run_git(self.repository, "rev-parse", "HEAD").stdout.strip()
         lines = [f"note {number}\n" for number in range(20)]
+        lines[5] = "\n"
         self.write("docs/notes.md", "".join(lines))
         added = self.commit("docs: add notes")
         lines[3] = lines[12] = "edited\n"
