@@ -34,7 +34,7 @@ Continue here when the main objective is diagnosing and correcting the software 
 Use **resolve -> prepare -> diagnose -> implement -> validate -> report**:
 
 1. Resolve the exact repository, target, defect, expected behavior, and available evidence without substituting a different target, such as a newer-looking branch, PR, or issue. Verify the available filesystem, repository, connector, runtime, test, and write capabilities before promising an action. When evidence is missing but a safe partial diagnosis is possible, continue and label the limitation.
-2. Obtain a verified workspace from the caller, accepted only with its repository identity, target revision, clean-state, and unfinished-operation evidence, or verify the configured checkout as `docs/runtime-profiles/local-agent-workspace.md` requires.
+2. Obtain a verified workspace from the caller, accepted only with its repository identity, target revision, clean-state, and unfinished-operation evidence, or verify the configured checkout as `docs/runtime-profiles/local-agent-workspace.md` requires. Use connectors for live remote metadata and issue context.
 3. Obtain and revalidate the current implementation plan through `implementation-planner` and the active `agent-context` protocol before source edits.
 4. Read applicable repository instructions and inspect the current code path, tests, configuration, history, issue context, CI, and runtime evidence needed to explain the failure.
 5. Identify the most likely root cause and distinguish verified facts, deductions, assumptions, and unreproduced behavior.
@@ -43,7 +43,7 @@ Use **resolve -> prepare -> diagnose -> implement -> validate -> report**:
 8. Run the mandatory `regression-finder` gate on the final change, as that skill's execution context requires, unless the caller runs it as its own stage, as `task-delivery-controller` does. Correct each regression it finds and run it again, within its pass bound, before reporting the fix validated.
 9. Reinspect the final diff and revalidate the target snapshot before reporting completion. When the post-implementation `test-planner` gate ran (`docs/test-planning-gate.md`), the final report delivers its manual test plan as item 6 there defines.
 
-10. Before a standalone mutation's final report, execute the applicable end-of-task checklist in `docs/mutation-finalization.md` (Mandatory mutation final maintenance handoff). Delegate authorized publication to `yeet` and applicable review follow-up to its owner; enter stage 8 through the top-level lifecycle. When called by a delivery controller or another mutation owner, return the validated handoff instead and let that owner complete the checklist.
+10. Before a standalone mutation's final report, execute the applicable end-of-task checklist in `docs/mutation-finalization.md` ("Owner closeout before the final report"). Delegate authorized publication to `yeet` and applicable review follow-up to its owner; enter stage 8 through the top-level lifecycle. When called by a delivery controller or another mutation owner, return the validated handoff instead and let that owner complete the checklist.
 
 ## Boundaries
 
