@@ -22,12 +22,12 @@ Usage:
   python scripts/delegation_guard.py reserve --repository <o/r> --run-id <id> --intent-key <key> --session <id> [--pr N] [--branch B] [--issue N] [--jira KEY] [--plan-path <logical path>]
   python scripts/delegation_guard.py check-entry --repository <o/r> [--pr N] [--branch B] [--issue N] [--jira KEY] [--run-id <id> --session <id>]
   python scripts/delegation_guard.py accept|claim|cleanup|list ...
-  python scripts/delegation_guard.py intent new|transition|validate ... ; notify new|transition|validate ...
+  python scripts/delegation_guard.py intent new|transition|validate ... ; notify new|transition ...
   python scripts/delegation_guard.py decide --input <json file>
   python scripts/delegation_guard.py capability|verify|enable|disable ...
 
-Exit status: 0 done, 1 refused (held, reserved, uncertain, blocked, not eligible, an invalid receipt), 2 another
-invalid input or an error.
+Exit status: 0 done, 1 refused (held, reserved, uncertain, blocked, not eligible, an invalid `delegation.json`),
+2 another invalid input or an error.
 """
 
 from __future__ import annotations
@@ -1115,6 +1115,8 @@ def _intent(arguments) -> tuple[int, dict]:
 
 def _notify(arguments) -> tuple[int, dict]:
     if arguments.action == "new":
+        if Path(arguments.file).exists():
+            return EXIT_REFUSED, {"status": "refused", "reason": "notification-exists"}
         _save(arguments.file, new_notification(arguments.run_id, arguments.provider, arguments.recipient_ref, arguments.result_path))
         return EXIT_OK, {"status": "pending"}
     updated = notification_transition(_load(arguments.file), arguments.state, evidence=arguments.evidence,
