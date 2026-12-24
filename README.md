@@ -38,7 +38,7 @@ Agent Context is the single source of truth for how development agents work for 
 - **One skill library, every client.** [`.agents/skills`](.agents/skills/) is installed once for Claude Code, Codex, and GitHub Copilot through `%USERPROFILE%\.agents\skills`; ChatGPT with local access reads the same checkout.
 - **Request routing.** [`.agents/routing.json`](.agents/routing.json) sends each kind of request (bug fix, review, CI repair, test planning, publication…) to the skill that owns it.
 - **Scoped instructions.** [`scripts/resolve_instruction_scope.py`](scripts/resolve_instruction_scope.py) gives each agent only the instructions for its repository, mode, project, and runtime, with a fingerprint of the exact bytes it read.
-- **Governed publication.** A pre-push gate requires an independent review approval before any push to `main`, and CI runs the repository checks and a secret scan on every push to main and on demand for a pull request (trigger); each push to `main` publishes a versioned GitHub Release.
+- **Governed publication.** A pre-push gate requires an independent review approval before any push to `main`, and CI runs the repository checks and a secret scan on every push to main and on demand for a pull request (trigger); each push to `main` publishes a versioned GitHub Release once the held release workflow runs again.
 - **Separate evidence.** Plans and run records go to the private evidence repository [`wbl-org/agent-context-logs`](https://github.com/wbl-org/agent-context-logs), never to application repositories.
 - **Claude Code mods.** Panes, hooks, and commands for Claude Code, published from [`claude-mods/`](claude-mods/README.md).
 
