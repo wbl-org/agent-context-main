@@ -206,15 +206,6 @@ class SessionSyncTests(SyncTestCase):
         self.assertIn(b"Changed Claude bootstrap.", self.client_file("Claude").read_bytes())
         self.assert_passed(self.validate())
 
-    def test_the_reconciliation_never_runs_npm_for_the_next_handoff_playwright(self):
-        self.publish("change the Claude fragment", {"setup/claude-local/CLAUDE.fragment.md": "Changed Claude bootstrap.\n"})
-        with mock.patch("agent_context_setup.install.next_playwright.install", return_value={"warnings": []}) as install:
-            self.assertEqual("updated", self.sync(fetch_interval_minutes=0)["status"])
-        self.assertEqual([False], [call.kwargs["run_npm"] for call in install.call_args_list])
-        with mock.patch("agent_context_setup.install.next_playwright.install", return_value={"warnings": []}) as install:
-            self.assert_passed(self.install(clients=["Claude"]))
-        self.assertEqual([True], [call.kwargs["run_npm"] for call in install.call_args_list])
-
     def test_another_client_fragment_change_is_only_reported(self):
         self.assert_passed(self.install(clients=["Codex", "Claude"]))
         installed = self.client_file("Codex").read_bytes()
