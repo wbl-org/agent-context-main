@@ -499,6 +499,7 @@ def _binary_added_lines(root: Path, base: str, head: str | None) -> dict[str, li
             "--no-renames",
             "--no-ext-diff",
             "--no-textconv",
+            "-O/dev/null",
             "--diff-filter=d",
             "--end-of-options",
             *revisions,
@@ -595,7 +596,8 @@ def added_lines(root: Path, base: str, head: str | None = None) -> dict[str, lis
     skipped.
     """
     revisions = [base, head] if head else [base]
-    # Explicit prefixes keep the `+++ b/<path>` header under `diff.noprefix` or `diff.mnemonicPrefix`.
+    # Explicit prefixes keep the `+++ b/<path>` header under `diff.noprefix` or `diff.mnemonicPrefix`, and an empty
+    # order file keeps a `diff.orderFile` that names a missing file from failing the scan.
     diff = _git(
         root,
         "diff",
@@ -603,6 +605,7 @@ def added_lines(root: Path, base: str, head: str | None = None) -> dict[str, lis
         "--no-ext-diff",
         "--no-textconv",
         "--no-renames",
+        "-O/dev/null",
         "--unified=0",
         "--src-prefix=a/",
         "--dst-prefix=b/",

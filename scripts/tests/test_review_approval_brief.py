@@ -22,7 +22,22 @@ def load_gate():
     return module
 
 
-PATCH_OPTIONS = load_gate().PATCH_OPTIONS
+GATE = load_gate()
+PATCH_OPTIONS = GATE.PATCH_OPTIONS
+PATCH_GIT = "git " + " ".join(GATE.PATCH_CONFIG)
+ALGORITHM_OLD = [
+    "#include <stdio.h>", "", "// Frobs foo heartily", "int frobnitz(int foo)", "{", "    int i;", "    for(i = 0; i < 10; i++)",
+    "    {", '        printf("Your answer is: ");', '        printf("%d\\n", foo);', "    }", "}", "", "int fact(int n)", "{",
+    "    if(n > 1)", "    {", "        return fact(n-1) * n;", "    }", "    return 1;", "}", "",
+    "int main(int argc, char **argv)", "{", "    frobnitz(fact(10));", "}",
+]
+ALGORITHM_NEW = [
+    "#include <stdio.h>", "", "int fib(int n)", "{", "    if(n > 2)", "    {", "        return fib(n-1) + fib(n-2);", "    }",
+    "    return 1;", "}", "", "// Frobs foo heartily", "int frobnitz(int foo)", "{", "    int i;", "    for(i = 0; i < 10; i++)",
+    "    {", '        printf("%d\\n", foo);', "    }", "}", "", "int main(int argc, char **argv)", "{", "    frobnitz(fib(10));", "}",
+]
+INDENT_OLD = ["1", "2", "a", "", "b", "3", "4"]
+INDENT_NEW = ["1", "2", "a", "", "b", "a", "", "b", "3", "4"]
 
 
 def load_resolver():
@@ -581,7 +596,7 @@ class BriefTests(unittest.TestCase):
         self.assertEqual(merge_patch.read_bytes(), self.show(merge, "--cc"))
         self.assertIn(b"diff --cc docs/guide.md\n", merge_patch.read_bytes())
         text = (self.directory / "brief.md").read_text(encoding="utf-8")
-        self.assertIn(f"`{merge[:12]}` merge, combined diff (`git -c diff.suppressBlankEmpty=false show", text)
+        self.assertIn(f"`{merge[:12]}` merge, combined diff (`{PATCH_GIT} show", text)
         self.assertIn("check its paths in Review scope against the whole change.", text)
 
     def test_brief_splits_a_large_patch_into_listed_parts(self):
@@ -600,7 +615,7 @@ class BriefTests(unittest.TestCase):
             self.assertLessEqual(len(content), 60_000, path.name)
             self.assertLessEqual(content.count(b"\n"), 1_500, path.name)
         text = output.read_text(encoding="utf-8")
-        self.assertIn(f"- `{large[:12]}` (`git -c diff.suppressBlankEmpty=false show", text)
+        self.assertIn(f"- `{large[:12]}` (`{PATCH_GIT} show", text)
         self.assertIn("), 3 parts:\n", text)
         for path in parts:
             self.assertIn(f"  - `{path}` (", text)
@@ -684,9 +699,9 @@ class BriefTests(unittest.TestCase):
             [Path(path).name for path in paths],
             [f"01-{first[:12]}-merge.patch", f"02-{second[:12]}.patch", f"03-{third[:12]}.patch"],
         )
-        self.assertEqual(left_out, ["git -c diff.suppressBlankEmpty=false diff " + " ".join(PATCH_OPTIONS) + f" --stat --patch {base} {head}"])
+        self.assertEqual(left_out, [f"{PATCH_GIT} diff " + " ".join(PATCH_OPTIONS) + f" --stat --patch {base} {head}"])
         self.assertIn(
-            f"- Left out: whole change `{base[:12]}..{head[:12]}`, the net diff, which also holds any commit of the range not listed above (`git -c diff.suppressBlankEmpty=false diff",
+            f"- Left out: whole change `{base[:12]}..{head[:12]}`, the net diff, which also holds any commit of the range not listed above (`{PATCH_GIT} diff",
             text,
         )
         self.assertIn("300 bytes), past the 2700-byte total of patch files.", text)
@@ -705,15 +720,15 @@ class BriefTests(unittest.TestCase):
         earlier = folder / f"01-{commit[:12]}.patch"
         earlier.write_bytes(b"earlier\n")
         for label, effect, failed in (
-            ("exit", lambda command, **_: subprocess.CompletedProcess(command, 128, stdout=b"", stderr=b"fatal: bad object"), "git -c diff.suppressBlankEmpty=false show --no-show-signature"),
-            ("timeout", subprocess.TimeoutExpired(["git"], 120), "git -c diff.suppressBlankEmpty=false show --no-show-signature"),
+            ("exit", lambda command, **_: subprocess.CompletedProcess(command, 128, stdout=b"", stderr=b"fatal: bad object"), f"{PATCH_GIT} show --no-show-signature"),
+            ("timeout", subprocess.TimeoutExpired(["git"], 120), f"{PATCH_GIT} show --no-show-signature"),
             (
                 "later",
                 [
                     subprocess.CompletedProcess(["git"], 0, stdout=b"new\n", stderr=b""),
                     subprocess.CompletedProcess(["git"], 128, stdout=b"", stderr=b"fatal: bad revision"),
                 ],
-                "git -c diff.suppressBlankEmpty=false diff --no-color",
+                f"{PATCH_GIT} diff --no-color",
             ),
         ):
             with self.subTest(label):
@@ -744,6 +759,16 @@ class BriefTests(unittest.TestCase):
                 run_git(self.repository, "config", "--unset", key)
                 self.assertEqual(len(identities), 3)
 
+    def test_the_patch_identity_ignores_the_user_attributes_file(self):
+        gate = load_gate()
+        self.addCleanup(os.chdir, os.getcwd())
+        os.chdir(self.repository)
+        expected = gate.patch_id(self.base, self.change, verbatim=True)
+        attributes = self.directory / "attributes"
+        attributes.write_bytes(b"* -diff\n")
+        run_git(self.repository, "config", "core.attributesFile", str(attributes))
+        self.assertEqual(gate.patch_id(self.base, self.change, verbatim=True), expected)
+
     def object_id(self, *arguments: str, data: bytes = b"") -> str:
         return subprocess.run(["git", *arguments], cwd=self.repository, input=data, capture_output=True, check=True).stdout.decode().strip()
 
@@ -761,21 +786,42 @@ class BriefTests(unittest.TestCase):
         lines[3] = lines[12] = "edited\n"
         self.write("docs/notes.md", "".join(lines))
         notes = self.commit("docs: edit the notes")
-        blob =self.object_id("hash-object", "-w", "--stdin", data=b"other\n")
+        self.write("algorithm.c", "".join(f"{line}\n" for line in ALGORITHM_OLD))
+        self.write("indent.txt", "".join(f"{line}\n" for line in INDENT_OLD))
+        self.write("café.txt", "one\n")
+        for name in ("one", "two", "three"):
+            self.write(f"src/{name}.txt", "".join(f"{name} line {number}\n" for number in range(30)))
+        fixtures = self.commit("test: add the diff fixtures")
+        self.write("algorithm.c", "".join(f"{line}\n" for line in ALGORITHM_NEW))
+        self.write("indent.txt", "".join(f"{line}\n" for line in INDENT_NEW))
+        self.write("café.txt", "two\n")
+        for index, name in enumerate(("one", "two", "three")):
+            (self.repository / "src" / f"{name}.txt").unlink()
+            self.write(f"dst/moved-{index}.md", "".join(f"{name} line {number}\n" for number in range(29)) + "changed\n")
+        rework = self.commit("test: rework the fixtures, café")
+        blob = self.object_id("hash-object", "-w", "--stdin", data=b"other\n")
         tree = self.object_id("mktree", data=f"100644 blob {blob}\tother.txt\n".encode())
         root = self.object_id("commit-tree", tree, "-m", "chore: other root")
         run_git(self.repository, "merge", "-q", "--allow-unrelated-histories", "-m", "Merge other root", root)
         merge = run_git(self.repository, "rev-parse", "HEAD").stdout.strip()
-        expected = {commit[:12]: self.show(commit, *(["--cc"] if commit == merge else [])) for commit in (self.change, deep, added, notes, root, merge)}
+        commits = (self.change, deep, added, notes, fixtures, rework, root, merge)
+        expected = {commit[:12]: self.show(commit, *(["--cc"] if commit == merge else [])) for commit in commits}
         whole = self.git_bytes("diff", *PATCH_OPTIONS, "--stat", "--patch", self.base, merge)
         self.assertIn(f" {long_path} ".encode(), expected[deep[:12]])
         self.assertIn(b"+Subproject commit " + b"1" * 40, expected[deep[:12]])
         self.assertIn(b"diff --git a/other.txt b/other.txt\n", expected[root[:12]])
         self.assertEqual(expected[notes[:12]].count(b"\n@@ "), 2)
+        self.assertEqual(expected[rework[:12]].count(b"\nrename from src/"), 3)
+        self.assertIn(b'"a/caf\\303\\251.txt"', expected[rework[:12]])
+        self.assertIn("café".encode(), expected[rework[:12]])
         (self.repository / ".git" / "info").mkdir(exist_ok=True)
-        (self.repository / ".git" / "info" / "attributes").write_bytes(b"* diff=upper\n")
+        (self.repository / ".git" / "info" / "attributes").write_bytes(b"*.md diff=upper\n")
         order = self.directory / "order"
         order.write_bytes(b"module\nother.txt\n")
+        attributes = self.directory / "attributes"
+        attributes.write_bytes(b"* -diff\n")
+        mailmap = self.directory / "mailmap"
+        mailmap.write_bytes(b"Other Name <other@example.invalid> <fixture@example.invalid>\n")
         for key, value in (
             ("diff.relative", "true"),
             ("diff.noprefix", "true"),
@@ -795,6 +841,19 @@ class BriefTests(unittest.TestCase):
             ("diff.statGraphWidth", "5"),
             ("log.decorate", "full"),
             ("log.showRoot", "false"),
+            ("log.date", "relative"),
+            ("log.abbrevCommit", "true"),
+            ("core.abbrev", "12"),
+            ("diff.algorithm", "patience"),
+            ("diff.indentHeuristic", "false"),
+            ("diff.renameLimit", "1"),
+            ("core.quotePath", "false"),
+            ("i18n.logOutputEncoding", "ISO-8859-1"),
+            ("log.mailmap", "true"),
+            ("mailmap.file", str(mailmap)),
+            ("core.attributesFile", str(attributes)),
+            ("diff.srcPrefix", "old/"),
+            ("diff.dstPrefix", "new/"),
         ):
             run_git(self.repository, "config", key, value)
         output = self.directory / "brief.md"
@@ -802,12 +861,16 @@ class BriefTests(unittest.TestCase):
         self.assertEqual(completed.returncode, 0, completed.stderr)
         self.assertEqual(json.loads(completed.stdout)["patchesLeftOut"], [])
         written = {Path(path).name: Path(path).read_bytes() for path in self.written(completed)}
-        self.assertEqual(written.pop("whole-change.patch"), whole)
-        self.assertEqual({name[3:15]: content for name, content in written.items()}, expected)
+        self.assertEqual(written["whole-change.patch"], whole)
+        self.assertEqual({name[3:15]: content for name, content in written.items() if name != "whole-change.patch"}, expected)
         text = output.read_text(encoding="utf-8")
         self.assertIn("The range changes these bundle files: `docs/guide.md`.", text)
-        for line in ('M: "docs/guide.md"', 'A: "module"', 'A: "other.txt"', f'A: "{long_path}"'):
+        for line in ('M: "docs/guide.md"', 'A: "module"', 'A: "other.txt"', f'A: "{long_path}"', 'R096: "src/one.txt" -> "dst/moved-0.md"', 'M: "café.txt"', f"`{rework}` test: rework the fixtures, café\n"):
             self.assertIn(line, text)
+        run_git(self.repository, "config", "diff.orderFile", str(self.directory / "missing"))
+        again = self.brief("--output", str(self.directory / "again.md"), cwd=self.repository / "scripts")
+        self.assertEqual(again.returncode, 0, again.stderr)
+        self.assertEqual({Path(path).name: Path(path).read_bytes() for path in self.written(again, "again")}, written)
 
 
 if __name__ == "__main__":

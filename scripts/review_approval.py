@@ -163,18 +163,29 @@ PATCH_PART_LINES = 1_500
 PATCH_TOTAL_BYTES = 16 * 1024 * 1024
 PATCH_LONG_LINE = 2_000
 # Porcelain `git diff` and `git show` follow the user's Git settings and working directory: `diff.relative` from a
-# subdirectory and `diff.ignoreSubmodules` drop paths, so `git()` passes these options to every `diff`, `show` and
-# `diff-tree`. A patch file also pins prefixes, context, blank context lines, file order and submodule format to
-# Git's defaults, and widens `--stat` so that no path name is cut.
-PATH_LIST_OPTIONS = ("--no-relative", "--ignore-submodules=none")
-PATCH_CONFIG = ("-c", "diff.suppressBlankEmpty=false")
+# subdirectory and `diff.ignoreSubmodules` drop paths, `diff.orderFile` reorders them (and fails on a missing file),
+# and `diff.renameLimit` decides which renames are found. `git()` passes these options to every `diff`, `show` and
+# `diff-tree`. A patch file also pins every other diff and log setting that changes its bytes to Git's defaults,
+# and widens `--stat` so that no path name is cut. An empty `core.attributesFile` keeps the user's own attributes
+# file from marking text files binary; the checkout's `.git/info/attributes` and the diff drivers it names apply as
+# in every Git command of that checkout.
+PATH_LIST_OPTIONS = ("--no-relative", "--ignore-submodules=none", "-O/dev/null", "-l1000")
+PATCH_CONFIG = (
+    "-c", "diff.suppressBlankEmpty=false", "-c", "core.abbrev=auto", "-c", "core.quotePath=true",
+    "-c", "core.attributesFile=",
+)
 PATCH_OPTIONS = (
     "--no-color", "--no-ext-diff", "--no-textconv", "--find-renames", *PATH_LIST_OPTIONS, "--submodule=short",
-    "--src-prefix=a/", "--dst-prefix=b/", "--unified=3", "--inter-hunk-context=0", "-O/dev/null",
-    "--stat-width=1000", "--stat-name-width=1000", "--stat-graph-width=40",
+    "--src-prefix=a/", "--dst-prefix=b/", "--unified=3", "--inter-hunk-context=0", "--diff-algorithm=myers",
+    "--indent-heuristic", "--stat-width=1000", "--stat-name-width=1000", "--stat-graph-width=40",
 )
-# `git show` only: `log.decorate` adds ref names and `log.showRoot=false` drops the diff of a root commit.
-PATCH_SHOW_OPTIONS = ("--no-show-signature", "--no-decorate", "--root")
+# `git show` only: decoration, the root commit's diff, the date format, the abbreviated commit header, the
+# message encoding and the identities otherwise follow `log.*`, `i18n.logOutputEncoding` and `mailmap.*`; the
+# patch file shows the identities the commit records.
+PATCH_SHOW_OPTIONS = (
+    "--no-show-signature", "--no-decorate", "--root", "--date=default", "--no-abbrev-commit", "--encoding=UTF-8",
+    "--no-use-mailmap",
+)
 PATCH_MARKERS = ((b"diff --git ", b"diff --cc ", b"diff --combined "), (b"@@",))
 # `git show --cc` writes a bare `Binary files differ` line for a binary file of a merge.
 BINARY_PATCH_LINE = re.compile(rb"^Binary files (?:.* )?differ\r?\n?$")
@@ -622,13 +633,13 @@ def patch_id(old: str, new: str, verbatim: bool = False) -> str:
     """The stable patch-id of the change from `old` to `new`, empty when they do not differ.
 
     Renames, external diff drivers and text conversion stay off, and the context,
-    diff algorithm, heuristics, prefixes, path quoting and gitlink lines are pinned, so the id
-    depends only on the two trees, not on the clone's configuration. `verbatim`
+    diff algorithm, heuristics, prefixes, path quoting, gitlink lines and the user's attributes
+    file are pinned, so the id depends only on the two trees, not on the clone's configuration. `verbatim`
     keeps whitespace in the id (Git 2.39+).
     """
     diff = _binary_git(
         [
-            "git", "-c", "core.quotePath=true", "-c", "diff.suppressBlankEmpty=false",
+            "git", "-c", "core.quotePath=true", "-c", "diff.suppressBlankEmpty=false", "-c", "core.attributesFile=",
             "diff", "--no-color", "--no-ext-diff", "--no-textconv", "--no-renames", "--no-relative", "--ignore-submodules=none", "--submodule=short",
             "--diff-algorithm=myers", "--indent-heuristic", "--src-prefix=a/", "--dst-prefix=b/",
             "--full-index", "--binary", "--unified=3", "--inter-hunk-context=0", old, new,
@@ -1378,7 +1389,7 @@ def build_brief(args: argparse.Namespace) -> tuple[str, dict[str, object]]:
         "repository": repository_name(args.repository_name),
         "checkout": str(root),
         "range": f"{base}..{head}",
-        "commits": "\n".join(f"  - `{commit}` {git('log', '--no-show-signature', '-1', '--format=%s', commit).stdout.strip()}" for commit in reviewed),
+        "commits": "\n".join(f"  - `{commit}` {git('log', '--no-show-signature', '--encoding=UTF-8', '-1', '--format=%s', commit).stdout.strip()}" for commit in reviewed),
         "plan": plan or "none",
         "objective": args.objective,
         "bundle": str(args.bundle.resolve()),
@@ -1694,7 +1705,7 @@ def report_push(decisions: list[dict[str, object]]) -> int:
     )
     for decision in missing:
         commit = str(decision["commit"])
-        subject = git("log", "--no-show-signature", "-1", "--format=%s", commit).stdout.strip()
+        subject = git("log", "--no-show-signature", "--encoding=UTF-8", "-1", "--format=%s", commit).stdout.strip()
         needed = "a full independent review" if decision["tier"] == REVIEW_FULL else "a light (checklist) review or a full one"
         print(
             f"  {commit[:12]} {subject}\n    tier {decision['tier']}: needs {needed}; "
