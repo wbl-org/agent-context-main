@@ -35,8 +35,8 @@ refusing deletion of such a head), and, for a main update that adds code, a
 passing Linux ``test-agent-context.yml`` run (``check_main_linux_tests``).
 The repository checks, the skill-sync lock, and the sensitive-content scan run
 in GitHub Actions (``check-agent-context.yml``)
-on every push to main and pull request. ``sensitive_findings`` stays for the push
-preflight of ``git_state.py``.
+on every push to main and pull request. ``sensitive_findings`` serves the push
+preflight of ``git_state.py`` and ``brief``.
 
 ``brief`` fills ``templates/development/independent-review-brief.md`` for the
 commits of a range that need a review. It first checks the instruction bundle
