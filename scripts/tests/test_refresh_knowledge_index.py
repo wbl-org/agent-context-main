@@ -38,7 +38,6 @@ Only the named tool.
 
 
 def run_git(repository: Path, *arguments: str, check: bool = True) -> subprocess.CompletedProcess:
-    # GIT_CONFIG_GLOBAL stays: it is the runner's configuration that never signs (#861).
     environment = {key: value for key, value in os.environ.items() if not key.startswith("GIT_") or key == "GIT_CONFIG_GLOBAL"}
     environment["PYTHONDONTWRITEBYTECODE"] = "1"
     environment["PATH"] = os.path.dirname(sys.executable) + os.pathsep + environment.get("PATH", "")
