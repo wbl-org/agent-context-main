@@ -556,6 +556,9 @@ def validate_receipt(receipt: dict) -> list[str]:
         key = attempt.get("attemptKey")
         keys.append(key)
         history = attempt.get("history") or []
+        if not isinstance(history, list) or not all(isinstance(entry, dict) for entry in history):
+            errors.append(f"{key}: history must be a list of objects")
+            continue
         if not history or history[0].get("state") != "intent":
             errors.append(f"{key}: history must start with intent")
             continue
