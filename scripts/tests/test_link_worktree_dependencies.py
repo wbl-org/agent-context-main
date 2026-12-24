@@ -578,9 +578,17 @@ class LinkWorktreeDependenciesTests(unittest.TestCase):
                 entry = self.folder(self.run_script("apply", code=1))
 
                 self.assertEqual(entry["decision"], "blocked")
-                self.assertIn("shared", entry["reason"])
+                self.assertIn("takes shared from a local path", entry["reason"])
                 self.assertEqual(self.installs(), [])
                 self.assertFalse(self.worktree_folder.exists())
+
+    def test_a_registry_git_or_url_dependency_is_not_local(self):
+        specs = ("~1.3.0", "latest", "user/repo", "user/repo#v1.0.0", "github:user/repo", "npm:@scope/pkg@1",
+                 "https://example.com/pkg-1.0.0.tgz", "git+ssh://git@example.com/user/repo.git", "@scope/pkg")
+        manifest = self.worktree / "package.json"
+        manifest.write_text(json.dumps({"dependencies": {f"dep{index}": spec for index, spec in enumerate(specs)}}), encoding="utf-8")
+
+        self.assertEqual(links.local_dependencies(manifest), [])
 
     @unittest.skipUnless(os.name == "nt", "junctions are Windows only")
     def test_a_link_path_with_cmd_metacharacters_is_created_and_removed_literally(self):

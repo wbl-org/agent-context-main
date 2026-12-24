@@ -132,8 +132,8 @@ def references(text: str, number: int, repository: str) -> bool:
         chain = re.search(r"#\d+(?:(?:[/-]|\.{2,3}|…)#\d+)*(?:[/-]|\.{2,3}|…)\Z", before)
         if chain:
             before = before[: chain.start()]
-        # Emphasis and joining marks around the token, as in `_#12_` or `PR-#12`, are not part of it.
-        token = re.search(r"[\w./-]*\Z", before).group(0).strip("_.-")
+        # Emphasis and joining marks around the token, as in `_#12_`, `PR-#12` or `(#11)/#12`, are not part of it.
+        token = re.search(r"[\w./-]*\Z", before).group(0).strip("_./-")
         if not token:
             return True
         if "/" in token:
