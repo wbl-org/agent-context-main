@@ -40,10 +40,10 @@
           "run": "if [ \"$GITHUB_REF\" != 'refs/heads/main' ]; then\n  echo '::error::The projection App key is only for runs of main.'\n  exit 1\nfi\n"
         },
         {
-          "name": "Checkout the source revision without history",
+          "name": "Checkout the current main without history",
           "uses": "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
           "with": {
-            "ref": "${{ github.sha }}",
+            "ref": "main",
             "fetch-depth": 1,
             "persist-credentials": false
           }
@@ -61,11 +61,10 @@
           "shell": "bash",
           "env": {
             "GH_TOKEN": "${{ github.token }}",
-            "EVENT_SHA": "${{ github.sha }}",
             "TARGET_REPOSITORY": "${{ matrix.target_repository }}",
             "TARGET_PROFILE": "${{ matrix.profile }}"
           },
-          "run": "set -euo pipefail\nsource_sha=\"$(git rev-parse HEAD)\"\nif [[ ! \"$source_sha\" =~ ^[0-9a-f]{40}$ || \"$source_sha\" != \"$EVENT_SHA\" ]]; then\n  echo \"Source mismatch: expected $EVENT_SHA, got $source_sha.\" >&2\n  exit 1\nfi\necho \"sha=$source_sha\" >> \"$GITHUB_OUTPUT\"\npython scripts/projection_schedule.py gate \\\n  --source-sha \"$source_sha\" \\\n  --target-repository \"$TARGET_REPOSITORY\" \\\n  --profile \"$TARGET_PROFILE\" \\\n  --workflow publish-derived-repositories.yml \\\n  --github-output \"$GITHUB_OUTPUT\"\n"
+          "run": "set -euo pipefail\nsource_sha=\"$(git rev-parse HEAD)\"\nif [[ ! \"$source_sha\" =~ ^[0-9a-f]{40}$ ]]; then\n  echo \"Not a commit SHA: $source_sha.\" >&2\n  exit 1\nfi\necho \"sha=$source_sha\" >> \"$GITHUB_OUTPUT\"\npython scripts/projection_schedule.py gate \\\n  --source-sha \"$source_sha\" \\\n  --target-repository \"$TARGET_REPOSITORY\" \\\n  --profile \"$TARGET_PROFILE\" \\\n  --workflow publish-derived-repositories.yml \\\n  --github-output \"$GITHUB_OUTPUT\"\n"
         },
         {
           "name": "Checkout the source history and tags",
@@ -106,28 +105,32 @@
         },
         {
           "name": "Publish and verify complete filtered projection",
+          "id": "publish",
           "if": "steps.gate.outputs.publish == 'true'",
           "shell": "bash",
           "env": {
             "AGENT_CONTEXT_PROJECTION_TOKEN": "${{ steps.app-token.outputs.token }}",
+            "SOURCE_READ_TOKEN": "${{ github.token }}",
+            "MAIN_SHA": "${{ steps.gate.outputs.sha }}",
             "SOURCES": "${{ steps.plan.outputs.sources }}",
             "TARGET_REPOSITORY": "${{ matrix.target_repository }}",
             "TARGET_PROFILE": "${{ matrix.profile }}"
           },
-          "run": "set -euo pipefail\nfor source_sha in $SOURCES; do\n  python scripts/publish_repository_projection.py \\\n    --source-root . \\\n    --source-sha \"$source_sha\" \\\n    --target-repository \"$TARGET_REPOSITORY\" \\\n    --profile \"$TARGET_PROFILE\"\ndone\n"
+          "run": "set -euo pipefail\npublished=()\nfor source_sha in $SOURCES; do\n  current=\"$(GH_TOKEN=\"$SOURCE_READ_TOKEN\" gh api \"repos/$GITHUB_REPOSITORY/commits/main\" --jq .sha)\"\n  if [ \"$current\" != \"$MAIN_SHA\" ]; then\n    echo \"::notice::main moved from $MAIN_SHA to $current: this run stops, the next one publishes the newest main.\"\n    break\n  fi\n  python scripts/publish_repository_projection.py \\\n    --source-root . \\\n    --source-sha \"$source_sha\" \\\n    --target-repository \"$TARGET_REPOSITORY\" \\\n    --profile \"$TARGET_PROFILE\"\n  published+=(\"$source_sha\")\ndone\necho \"published=${published[*]}\" >> \"$GITHUB_OUTPUT\"\n"
         },
         {
           "name": "Mirror the releases published in this run",
-          "if": "steps.gate.outputs.publish == 'true' && steps.plan.outputs.tags != ''",
+          "if": "steps.gate.outputs.publish == 'true' && steps.plan.outputs.tags != '' && steps.publish.outputs.published != ''",
           "shell": "bash",
           "env": {
             "GH_TOKEN": "${{ steps.app-token.outputs.token }}",
             "AGENT_CONTEXT_PROJECTION_TOKEN": "${{ steps.app-token.outputs.token }}",
             "TAGS": "${{ steps.plan.outputs.tags }}",
+            "PUBLISHED": "${{ steps.publish.outputs.published }}",
             "TARGET_REPOSITORY": "${{ matrix.target_repository }}",
             "TARGET_PROFILE": "${{ matrix.profile }}"
           },
-          "run": "set -euo pipefail\ntag_arguments=()\nfor tag in $TAGS; do\n  tag_arguments+=(--tag \"$tag\")\ndone\nPYTHONDONTWRITEBYTECODE=1 python scripts/publish_projection_release.py \\\n  --source-root . \\\n  --target-repository \"$TARGET_REPOSITORY\" \\\n  --profile \"$TARGET_PROFILE\" \\\n  \"${tag_arguments[@]}\"\n"
+          "run": "set -euo pipefail\ntag_arguments=()\nfor tag in $TAGS; do\n  commit=\"$(git rev-parse \"refs/tags/$tag^{commit}\")\"\n  if [[ \" $PUBLISHED \" == *\" $commit \"* ]]; then\n    tag_arguments+=(--tag \"$tag\")\n  fi\ndone\nif [ \"${#tag_arguments[@]}\" -eq 0 ]; then\n  exit 0\nfi\nPYTHONDONTWRITEBYTECODE=1 python scripts/publish_projection_release.py \\\n  --source-root . \\\n  --target-repository \"$TARGET_REPOSITORY\" \\\n  --profile \"$TARGET_PROFILE\" \\\n  \"${tag_arguments[@]}\"\n"
         }
       ]
     }
