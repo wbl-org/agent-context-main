@@ -33,6 +33,9 @@ still apply. The gate also checks live branch lease ownership for GitHub pushes
 and the trusted SSH signature of changed Agent Context main heads (including
 refusing deletion of such a head), and, for a main update that adds code, a
 passing Linux ``test-agent-context.yml`` run (``check_main_linux_tests``).
+Before review evaluation, a push to Agent Context is refused when a commit it
+adds fails the ``commit-messages`` check of ``run_checks.py``
+(``check_commit_messages``).
 The repository checks, the skill-sync lock, and the sensitive-content scan run
 in GitHub Actions (``check-agent-context.yml``)
 on every push to main and pull request. ``sensitive_findings`` serves the push
@@ -1063,6 +1066,48 @@ def commits_to_push(local_sha: str, remote_sha: str, remote: str) -> list[str]:
     return git(*arguments).stdout.split()
 
 
+def check_commit_messages(url: str, lines: list[str]) -> None:
+    """Refuse a push to Agent Context that adds a commit whose message the ``commit-messages`` check of ``run_checks.py`` refuses.
+
+    Both use ``validate_commit_message.message_findings``. Only commits that no remote-tracking ref and no old remote
+    head already hold are judged, so history already on ``main`` is not; other destinations keep their checks.
+    """
+    repository = push_github_repository(url)
+    if repository is None:
+        return
+    identity = _load_sibling("repository_identity.py", "review_gate_repository_identity")
+    if not identity.same_repository(repository, identity.AGENT_CONTEXT_REPOSITORY):
+        return
+    shas: list[str] = []
+    for parts in (line.split() for line in lines):
+        if len(parts) != 4 or _is_zero(parts[1]) or parts[1] == parts[3]:
+            continue
+        known = [] if _is_zero(parts[3]) or git("cat-file", "-e", f"{parts[3]}^{{commit}}", check=False).returncode else [parts[3]]
+        for commit in git("rev-list", "--topo-order", "--reverse", parts[1], "--not", "--remotes", *known).stdout.split():
+            if commit not in shas:
+                shas.append(commit)
+    if not shas:
+        return
+    messages = _load_sibling("validate_commit_message.py", "review_gate_commit_messages")
+    root = Path.cwd()
+    try:
+        commits = messages.read_commits(root, shas, None)
+        for commit in commits:
+            commit["paths"] = [] if len(commit["parents"]) > 1 else PATH_RULES.commit_paths(root, str(commit["sha"]))
+    except (messages.CommitMessageError, PATH_RULES.ClassificationError) as exc:
+        raise GateError(f"Cannot read the pushed commit messages: {exc}") from None
+    errors, _ = messages.message_findings(commits, PATH_RULES.requires_review)
+    if errors:
+        details = "".join(
+            f"\n  {str(entry['commit'])[:12]} {entry['subject']}" + "".join(f"\n    {error}" for error in entry["errors"])
+            for entry in errors
+        )
+        raise GateError(
+            f"{len(errors)} commit(s) fail the commit-messages check of run_checks.py, which Check Agent Context "
+            f"runs; reword them before pushing:{details}"
+        )
+
+
 def sensitive_findings(commits: list[str]) -> list[dict[str, object]]:
     """Scan the lines each commit adds to its parent, or a merge to every parent; each finding names the commit, path, line, and rule."""
     if not commits:
@@ -1440,6 +1485,7 @@ def main(argv: list[str] | None = None) -> int:
         check_push_leases(args.url, updates)
         for _name, check in main_push_checks():
             check(args.url, updates)
+        check_commit_messages(args.url, updates)
         decisions = evaluate_push(args.remote, updates)
         result = report_push(decisions)
         if result == 0:

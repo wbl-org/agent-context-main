@@ -37,6 +37,7 @@ import argparse
 import json
 import re
 import sys
+from collections.abc import Callable
 from pathlib import Path
 
 from project_development_state import RUN_ID_RE, run_id_time
@@ -154,6 +155,24 @@ def inspect_commit(commit: dict[str, object], identity: str | None) -> dict[str,
     if is_merge:
         result["skipped"] = "merge commit"
     return result
+
+
+def message_findings(
+    commits: list[dict[str, object]], requires_review: Callable[[str], bool]
+) -> tuple[list[dict[str, object]], list[dict[str, object]]]:
+    """Split the message errors of `commits` as the `commit-messages` check and the pre-push gate both judge them.
+
+    Each commit also carries its changed `paths`. A merge is skipped; an error is
+    blocking when the commit changes a path `requires_review` accepts, else a warning.
+    """
+    errors, warnings = [], []
+    for commit in commits:
+        inspection = inspect_commit(commit, None)
+        if inspection.get("skipped") or not inspection["errors"]:
+            continue
+        entry = {"commit": inspection["source"], "subject": inspection["subject"], "errors": inspection["errors"]}
+        (errors if any(requires_review(path) for path in commit["paths"]) else warnings).append(entry)
+    return errors, warnings
 
 
 def inspect_message(source: str, message: str) -> dict[str, object]:
