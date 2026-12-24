@@ -33,7 +33,7 @@ still apply. The gate also checks live branch lease ownership for GitHub pushes
 and the trusted SSH signature of changed Agent Context main heads (including
 refusing deletion of such a head), and, for a main update that adds code, a
 passing Linux ``test-agent-context.yml`` run (``check_main_linux_tests``).
-Before review evaluation, a push to Agent Context is refused when a commit it
+Before the main-only checks and review evaluation, a push to Agent Context is refused when a commit it
 adds fails the ``commit-messages`` check of ``run_checks.py``
 (``check_commit_messages``).
 The repository checks, the skill-sync lock, and the sensitive-content scan run
@@ -1092,7 +1092,8 @@ def check_commit_messages(url: str, lines: list[str]) -> None:
     messages = _load_sibling("validate_commit_message.py", "review_gate_commit_messages")
     root = Path.cwd()
     try:
-        commits = messages.read_commits(root, shas, None)
+        # Batches keep each `git log` command line under the Windows length limit.
+        commits = [commit for start in range(0, len(shas), 200) for commit in messages.read_commits(root, shas[start:start + 200], None)]
         for commit in commits:
             commit["paths"] = [] if len(commit["parents"]) > 1 else PATH_RULES.commit_paths(root, str(commit["sha"]))
     except (messages.CommitMessageError, PATH_RULES.ClassificationError) as exc:
@@ -1484,9 +1485,9 @@ def main(argv: list[str] | None = None) -> int:
         updates = sys.stdin.read().splitlines()
         check_ref_updates(updates)
         check_push_leases(args.url, updates)
+        check_commit_messages(args.url, updates)
         for _name, check in main_push_checks():
             check(args.url, updates)
-        check_commit_messages(args.url, updates)
         decisions = evaluate_push(args.remote, updates)
         result = report_push(decisions)
         if result == 0:

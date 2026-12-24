@@ -135,6 +135,31 @@ class CommitSubjectGateTests(unittest.TestCase):
                 self.assertEqual(code, 0, errors)
                 evaluate.assert_called_once()
 
+    def test_a_root_commit_and_an_unknown_old_head_are_judged(self):
+        root_update = self.branch_update(self.base)
+        old_unknown = self.branch_update(self.commit("scripts/tool.py", BAD_SUBJECT), "f" * 40)
+        for update, refused in ((root_update, False), (old_unknown, True)):
+            with self.subTest(update=update):
+                code, errors, _ = self.push(update)
+                self.assertEqual(code, 1 if refused else 0, errors)
+        self.git("checkout", "-q", "--orphan", "fresh")
+        self.git("rm", "-rq", "--cached", ".")
+        orphan = self.commit("scripts/fresh.py", BAD_SUBJECT)
+        code, errors, _ = self.push(self.branch_update(orphan, branch="fresh"))
+        self.assertEqual(code, 1)
+        self.assertIn(orphan[:12], errors)
+
+    def test_the_message_check_runs_before_the_main_checks(self):
+        bad = self.commit("scripts/tool.py", BAD_SUBJECT)
+        main_check = mock.Mock()
+        with mock.patch.object(review_approval, "main_push_checks", return_value=[("main check", main_check)]):
+            errors = io.StringIO()
+            with contextlib.chdir(self.clone), mock.patch("sys.stdin", io.StringIO(self.branch_update(bad, branch="main"))), \
+                    mock.patch.object(review_approval, "check_push_leases"), contextlib.redirect_stderr(errors):
+                self.assertEqual(review_approval.main(["check-push", "origin", URL]), 1)
+        main_check.assert_not_called()
+        self.assertIn(bad[:12], errors.getvalue())
+
     def test_a_push_without_new_commits_loads_no_rule(self):
         self.git("update-ref", "refs/remotes/origin/main", self.base)
         with mock.patch.object(review_approval, "_load_sibling", side_effect=AssertionError("loaded")):

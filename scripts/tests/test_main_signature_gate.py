@@ -241,7 +241,9 @@ class MainSignatureGateTests(unittest.TestCase):
         self.verify_status = 1
         with mock.patch("sys.stdin", io.StringIO(self.update)), mock.patch.object(
             review_approval, "check_push_leases"
-        ), mock.patch.object(review_approval, "evaluate_push") as evaluate, redirect_stderr(io.StringIO()) as errors:
+        ), mock.patch.object(review_approval, "check_commit_messages"), mock.patch.object(
+            review_approval, "evaluate_push"
+        ) as evaluate, redirect_stderr(io.StringIO()) as errors:
             self.assertEqual(review_approval.main(["check-push", "renamed", self.url]), 1)
         evaluate.assert_not_called()
         self.assertIn("not signed by an allowed", errors.getvalue())
