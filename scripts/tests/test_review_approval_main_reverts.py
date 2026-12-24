@@ -199,6 +199,44 @@ class MainRevertTests(TrivialMergeTestCase):
         self.assertEqual(self.status(edit)["tier"], "light")
         self.assertNotIn("undoes", self.refused())
 
+    def test_removing_own_lines_already_on_the_task_branch_stays_light(self):
+        self.assertEqual(self.approve_with(self.commit(self.clone, NOTES, "intro\n", "docs: intro"), "--review", "light").returncode, 0)
+        self.assert_pushed()
+        self.git(self.clone, "checkout", "-q", "-b", "task")
+        added = self.commit(self.clone, NOTES, "intro\nsentence\n", "docs: add a sentence")
+        self.assertEqual(self.approve_with(added, "--review", "light").returncode, 0)
+        self.assert_pushed("task")
+        removal = self.commit(self.clone, NOTES, "intro\n", "docs: drop the sentence")
+        self.assertEqual(self.approve_with(removal, "--review", "light").returncode, 0)
+        self.assert_pushed("task")
+        self.publish_from_other("other.md", "other\n", "docs: other")
+        self.assertEqual(self.merge_remote().returncode, 0)
+        merge = self.head(self.clone)
+        self.assertEqual(self.status(removal)["tier"], "light")
+        self.assert_pushed("task:main")
+        self.assertEqual(self.record(merge)["kind"], "trivial-merge")
+
+    def test_a_file_turned_folder_or_a_submodule_bump_is_read_without_error(self):
+        self.assertEqual(self.approve_with(self.commit(self.clone, "docs/x.md", "file\n", "docs: x"), "--review", "light").returncode, 0)
+        self.assert_pushed()
+        edited = self.publish_from_other("docs/x.md", "file, edited\n", "docs: edit x")
+        self.git(self.clone, "pull", "-q", "--no-rebase", "origin", "main")
+        self.git(self.clone, "rm", "-q", "docs/x.md")
+        turned = self.commit(self.clone, "docs/x.md/inner.md", "inner\n", "docs: turn x into a folder")
+        self.assertEqual(self.status(turned)["tier"], "light")
+        self.assertIn(f"deletes docs/x.md, last changed on the remote by {edited[:12]}", self.scope(turned))
+        self.assertEqual(self.approve_with(turned, "--review", "light").returncode, 0)
+        self.assert_pushed()
+        for number in (1, 2, 3):
+            self.git(self.clone, "update-index", "--add", "--cacheinfo", f"160000,{str(number) * 40},vendor/lib")
+            self.git(self.clone, "commit", "-q", "-m", f"build: bump the library to {number}")
+            if number < 3:
+                self.assertEqual(self.approve_with(self.head(self.clone)).returncode, 0)
+                self.assert_pushed()
+        bump = self.head(self.clone)
+        self.assertIn(f"- {bump}:", self.scope(bump))
+        self.assertIn("approve --range", self.refused())
+
     def test_a_binary_revert_needs_the_full_review(self):
         self.approve_with(self.commit(self.clone, "docs/image.png", "\0\1old", "docs: image"), "--review", "light")
         self.assert_pushed()

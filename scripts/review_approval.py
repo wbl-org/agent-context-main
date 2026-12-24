@@ -34,7 +34,7 @@ merge which drops another parent's change outside ``logs/**`` (``merge_drops``:
 a path it writes itself or that Git's automatic merge leaves in conflict, as
 ``git merge -s ours`` or a conflict resolved with ``--ours`` does, that its
 first-parent diff does not list) or that Git cannot remerge needs the full
-review, and so does a commit that undoes a change a remote already holds
+review, and so does a commit that undoes a change a default branch holds
 (``approval_tier``): ``approve --review light`` refuses it, a light record
 does not cover it, and its brief asks for the full review; a deletion alone
 does not count, since the commit's own diff shows it whole. The gate
@@ -715,7 +715,7 @@ def _binary_git(command: list[str], *, input_data: bytes | None = None) -> subpr
     try:
         return COMMAND_HELPERS.run_bounded(command, binary=True, input_data=input_data)
     except (OSError, subprocess.TimeoutExpired) as exc:
-        raise GateError(f"Git patch identity command failed: {exc}") from exc
+        raise GateError(f"Git command failed: {exc}") from exc
 
 
 def on_remote(commit: str, remote: str) -> bool:
@@ -1177,56 +1177,78 @@ LOSS_PATH_LIMIT = 50
 LOSS_HISTORY_LIMIT = 20
 
 
-def blob_of(revision: str, path: str) -> str | None:
-    completed = git("rev-parse", "--verify", "--quiet", f"{revision}:{path}", check=False)
-    return completed.stdout.strip() if completed.returncode == 0 else None
+def object_ids(specs: list[str]) -> list[str | None]:
+    """The object each ``<revision>:<path>`` names: a blob's ID, ``<type>:<ID>`` for another object, None when absent."""
+    if not specs:
+        return []
+    completed = _binary_git(
+        ["git", "cat-file", "--batch-check=%(objectname) %(objecttype)"],
+        input_data="".join(f"{spec}\n" for spec in specs).encode("utf-8"),
+    )
+    if completed.returncode != 0:
+        raise GateError("git cat-file --batch-check failed.")
+    found: list[str | None] = []
+    for line in completed.stdout.decode("utf-8", "replace").splitlines():
+        name, _, kind = line.rpartition(" ")
+        found.append(None if kind in ("missing", "ambiguous") else name if kind == "blob" else f"{kind}:{name}")
+    if len(found) != len(specs):
+        raise GateError("git cat-file --batch-check answered an unexpected number of lines.")
+    return found
 
 
-def blob_bytes(blob: str | None) -> bytes:
-    """The content of `blob`, empty for an absent file."""
-    if blob is None:
-        return b""
+def blob_bytes(blob: str) -> bytes:
     completed = _binary_git(["git", "cat-file", "blob", blob])
     if completed.returncode != 0:
         raise GateError(f"git cat-file blob {blob[:12]} failed.")
     return completed.stdout
 
 
-def change_kept(current: str | None, change: str, path: str) -> bool | None:
-    """Whether a file whose blob is `current` (None: absent) still holds what commit `change` did to `path`.
-
-    The file holds it when it is the version `change` left, and lost it when it
-    is the version from before. Otherwise Git merges the change into the file,
-    as a cherry-pick of it would: when the merge is clean and leaves the file as
-    it is, the change is there; when it alters the file, the change is missing.
-    A conflict, a binary file or an absent side gives None.
-    """
-    before = blob_of(f"{change}^", path) if commit_parents(change) else None
-    after = blob_of(change, path)
-    if current == after:
-        return True
-    if current == before:
-        return False
-    if current is None or before is None or after is None:
-        return None
+def merged_file(current: str, before: str, after: str) -> bytes | None:
+    """What a clean ``git merge-file`` of the change `before` -> `after` into `current` gives, None on a conflict."""
+    merged = _binary_git(["git", "merge-file", "--object-id", "-p", "-q", current, before, after])
+    if 0 <= merged.returncode < 128:
+        return merged.stdout if merged.returncode == 0 else None
+    # A Git older than 2.43 has no --object-id; a binary file fails both ways.
     with tempfile.TemporaryDirectory() as directory:
         names = []
         for name, blob in (("current", current), ("before", before), ("after", after)):
             target = Path(directory) / name
             target.write_bytes(blob_bytes(blob))
             names.append(str(target))
-        try:
-            merged = _binary_git(["git", "merge-file", "-p", "-q", *names])
-        except GateError:
-            return None
-        if merged.returncode != 0:
-            return None
-        return merged.stdout == Path(names[0]).read_bytes()
+        merged = _binary_git(["git", "merge-file", "-p", "-q", *names])
+    return merged.stdout if merged.returncode == 0 else None
+
+
+def change_kept(current: str | None, before: str | None, after: str | None) -> bool | None:
+    """Whether a file whose object is `current` (None: absent) still holds the change from `before` to `after`.
+
+    The file holds it when it is the version the change left, and lost it when
+    it is the version from before. Otherwise Git merges the change into the
+    file, as a cherry-pick of it would: when the merge is clean and leaves the
+    file as it is, the change is there; when it alters the file, the change is
+    missing. A conflict, a binary file, an absent side or an object that is not
+    a file (a submodule, a directory) gives None.
+    """
+    if current == after:
+        return True
+    if current == before:
+        return False
+    sides = (current, before, after)
+    if any(side is None or ":" in side for side in sides):
+        return None
+    merged = merged_file(current, before, after)
+    return None if merged is None else merged == blob_bytes(current)
 
 
 def unchecked(paths: list[str]) -> list[str]:
     extra = len(paths) - LOSS_PATH_LIMIT
     return [f"{extra} more path(s) were not checked"] if extra > 0 else []
+
+
+def default_branch_tips(remote: str) -> list[str]:
+    """The commits of `remote`'s default-branch remote-tracking refs (of every remote when empty)."""
+    patterns = [f"refs/remotes/{remote or '*'}/{name}" for name in ("HEAD", "main", "master")]
+    return sorted(set(git("for-each-ref", "--format=%(objectname)", *patterns).stdout.split()))
 
 
 def losses(commit: str, remote: str) -> list[str]:
@@ -1245,15 +1267,16 @@ def _losses(commit: str, remote: str) -> list[str]:
     """See ``losses``.
 
     A merge names each path it may drop another parent's change from and the
-    newest commit of that side that changed it. Any other commit names each
-    path it deletes and the newest change the remote holds to it; for each path
-    it keeps, it names every change the remote already holds among the last
-    ``LOSS_HISTORY_LIMIT`` changes of that path in its history (a merge counts
-    when it wrote the path itself) that its parent holds and it no longer does
+    newest commit of that side that changed it. Any other commit is compared
+    with the changes that the remote's default branch (``default_branch_tips``)
+    already holds among the last ``LOSS_HISTORY_LIMIT`` changes of each path in
+    its history, a merge counting when it wrote the path itself: it names each
+    path it deletes and the newest such change to it, and, for each path it
+    keeps, every such change that its parent holds and it no longer does
     (``change_kept``), from the newest down to the first one it keeps: a revert,
-    or a squash made by a soft reset onto a newer remote. A change its parent
-    already lost is not its doing. Only the first ``LOSS_PATH_LIMIT`` paths are
-    read; the message says how many more there are.
+    or a squash made by a soft reset onto a newer remote. Work only on another
+    branch, or that the parent already lost, is not counted. Only the first
+    ``LOSS_PATH_LIMIT`` paths are read; the message says how many more there are.
     """
     parents = commit_parents(commit)
     paths = changed_paths(commit)
@@ -1269,28 +1292,37 @@ def _losses(commit: str, remote: str) -> list[str]:
     if not parents:
         return []
     found = []
+    limit, tips = str(LOSS_HISTORY_LIMIT), default_branch_tips(remote)
     for path in paths[:LOSS_PATH_LIMIT]:
-        current, previous = blob_of(commit, path), blob_of(parents[0], path)
         # Default history simplification lists a merge only when it differs from every parent: when it wrote the path.
-        history = git("--literal-pathspecs", "rev-list", "-n", str(LOSS_HISTORY_LIMIT), parents[0], "--", path).stdout.split()
-        remote_changes = (change for change in history if on_remote(change, remote))
-        if current is None:
-            # A deletion shows whole in the commit's own diff; the line only names what it takes.
-            newest = next(remote_changes, None)
-            if newest is not None and previous is not None:
-                found.append(f"deletes {path}, last changed on the remote by {newest[:12]}")
+        history = git("--literal-pathspecs", "rev-list", "-n", limit, parents[0], "--", path).stdout.split()
+        if not history:
             continue
-        for change in remote_changes:
-            kept = change_kept(current, change, path)
+        elsewhere = set(
+            git("--literal-pathspecs", "rev-list", "-n", limit, parents[0], "--not", *tips, "--", path).stdout.split()
+        )
+        changes = [change for change in history if change not in elsewhere]
+        if not changes:
+            continue
+        ids = object_ids([f"{commit}:{path}", f"{parents[0]}:{path}", *(f"{change}{suffix}:{path}" for change in changes for suffix in ("^", ""))])
+        current, previous = ids[0], ids[1]
+        if current is None or current.startswith("tree:"):
+            # A deletion, or a file turned into a folder, shows whole in the commit's own diff; the line names what it takes.
+            if previous is not None:
+                found.append(f"deletes {path}, last changed on the remote by {changes[0][:12]}")
+            continue
+        for index, change in enumerate(changes):
+            before, after = ids[2 + 2 * index], ids[3 + 2 * index]
+            kept = change_kept(current, before, after)
             if kept:
                 break
-            if kept is False and change_kept(previous, change, path):
+            if kept is False and change_kept(previous, before, after):
                 found.append(f"undoes {path} of {change[:12]}")
     return found + unchecked(paths)
 
 
 def undoes_remote_work(commit: str) -> bool:
-    """Whether a commit that is not a merge takes back a change that a remote already holds (``undoes`` in ``losses``)."""
+    """Whether a commit that is not a merge takes back a change a remote's default branch holds (``undoes`` in ``losses``)."""
     return len(commit_parents(commit)) < 2 and any(loss.startswith("undoes ") for loss in losses(commit, ""))
 
 
