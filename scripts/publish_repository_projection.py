@@ -6,7 +6,6 @@ from __future__ import annotations
 import argparse
 import base64
 import codecs
-import fnmatch
 import json
 import os
 import posixpath
@@ -813,6 +812,17 @@ def _unlink_withheld_targets(
     )
 
 
+_CATALOG_GLOB_PARTS = {"**/": "(?:.*/)?", "**": ".*", "*": "[^/]*", "?": "[^/]"}
+
+
+def _catalog_glob(pattern: str) -> re.Pattern[str]:
+    """Read a catalog path or glob as the script launcher's `matchesGlob` does:
+    `**/` spans folders, `*` and `?` stay within one, and case is ignored."""
+
+    parts = re.split(r"(\*\*/?|\*|\?)", pattern.strip().replace("\\", "/"))
+    return re.compile("".join(_CATALOG_GLOB_PARTS.get(part, re.escape(part)) for part in parts), re.IGNORECASE)
+
+
 def _prune_script_catalog_text(text: str, excluded: set[str], published: set[str]) -> str:
     try:
         catalog = json.loads(text)
@@ -833,9 +843,10 @@ def _prune_script_catalog_text(text: str, excluded: set[str], published: set[str
     def keeps(pattern: object) -> bool:
         if not isinstance(pattern, str):
             return True
-        if any(fnmatch.fnmatchcase(path, pattern) for path in published):
+        glob = _catalog_glob(pattern)
+        if any(glob.fullmatch(path) for path in published):
             return True
-        return not any(fnmatch.fnmatchcase(path, pattern) for path in excluded)
+        return not any(glob.fullmatch(path) for path in excluded)
 
     pruned = dict(catalog)
     scripts = catalog.get("scripts")
@@ -865,7 +876,8 @@ def _prune_script_catalogs(
 
     Run on the final tree: a `scripts` entry goes when a word of its command is a
     source path the projection withholds, and a `discovered` path or glob goes when
-    it matches such a path and no published one. A catalog left whole keeps its bytes.
+    it matches such a path and no published one, read as the launcher reads it. A
+    catalog left whole keeps its bytes.
     """
 
     present = [entry for entry in snapshot.entries if entry.path in catalogs]
