@@ -52,7 +52,8 @@ class TrivialMergeTestCase(unittest.TestCase):
                 time.sleep(1)
 
     def environment(self) -> dict[str, str]:
-        environment = {key: value for key, value in os.environ.items() if not key.startswith("GIT_")}
+        # GIT_CONFIG_GLOBAL stays: it is the runner's configuration that never signs (#861).
+        environment = {key: value for key, value in os.environ.items() if not key.startswith("GIT_") or key == "GIT_CONFIG_GLOBAL"}
         environment["PATH"] = os.path.dirname(sys.executable) + os.pathsep + environment.get("PATH", "")
         return environment
 
