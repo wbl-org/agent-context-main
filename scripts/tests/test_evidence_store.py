@@ -240,7 +240,6 @@ class EvidenceIntegrationTests(EvidenceStoreTestCase):
                                         "docs(logs): weekly learning-loop report", run_id=RUN)
                 self.assertEqual(published["head"], self.remote_git("rev-parse", "main"))
 
-        # The ledger alone stays mutable once both reports are published.
         retry = self.second.sync(target)
         root = Path(retry["root"])
         receipt = Path(retry["receipt"])
