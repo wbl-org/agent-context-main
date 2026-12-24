@@ -19,7 +19,7 @@ Needs:
   `package.json` `engines.node`, its major version matches;
 - playwright: a Playwright browsers folder holds at least one browser;
 - disk: the workspace volume has at least `--min-disk-gb` free;
-- memory: at least `--min-memory-gb` of memory is available;
+- memory: at least `--min-memory-gb` of memory is available (on Windows, never more than the commit limit allows);
 - jira: `JIRA_BASE_URL`, `JIRA_EMAIL` and `JIRA_API_TOKEN` are set in the environment
   or the workspace `.env` (values never printed).
 
@@ -124,35 +124,15 @@ class System:
     def disk_free_gb(self, path: Path) -> float:
         return shutil.disk_usage(path).free / 1024**3
 
-    def memory_available_gb(self) -> float | None:
-        """Available physical memory in GB, or None when this platform is not measured."""
-        if self.platform == "win32":
-            import ctypes
+    def memory_gb(self) -> tuple[float | None, float | None]:
+        """(available memory capped by the Windows commit limit, available Windows commit) in GB from one reading.
 
-            class MemoryStatus(ctypes.Structure):
-                _fields_ = [
-                    ("length", ctypes.c_ulong),
-                    ("load", ctypes.c_ulong),
-                    ("total", ctypes.c_ulonglong),
-                    ("available", ctypes.c_ulonglong),
-                    ("total_page", ctypes.c_ulonglong),
-                    ("available_page", ctypes.c_ulonglong),
-                    ("total_virtual", ctypes.c_ulonglong),
-                    ("available_virtual", ctypes.c_ulonglong),
-                    ("available_extended", ctypes.c_ulonglong),
-                ]
+        Each is None when unread; the commit is None when not on Windows.
+        """
+        from machine_load import memory_reading
 
-            status = MemoryStatus()
-            status.length = ctypes.sizeof(MemoryStatus)
-            if not ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(status)):
-                return None
-            return status.available / 1024**3
-        meminfo = Path("/proc/meminfo")
-        if meminfo.is_file():
-            match = re.search(r"^MemAvailable:\s+(\d+)\s+kB", meminfo.read_text(encoding="utf-8"), re.M)
-            if match:
-                return int(match.group(1)) / 1024**2
-        return None
+        (_, available), commit = memory_reading()
+        return available, commit[1] if commit else None
 
     def start_docker(self) -> bool:
         """Start Docker Desktop when it is installed; True when the launch was issued."""
@@ -345,17 +325,18 @@ def check_disk(system: System, options: argparse.Namespace) -> dict:
 
 
 def check_memory(system: System, options: argparse.Namespace) -> dict:
-    available = system.memory_available_gb()
+    """The available memory, capped by the Windows commit limit, must reach the floor; a block names the limit reached."""
+    available, commit = system.memory_gb()
     if available is None:
         return verdict("memory", "unknown", "available memory is not measured on this platform")
     if available >= options.min_memory_gb:
         return verdict("memory", "ready", f"{available:.1f} GB available")
-    return verdict(
-        "memory",
-        "blocked",
-        f"{available:.1f} GB available, under {options.min_memory_gb} GB",
-        "close idle applications or stop an unused Docker stack (cleanup skill)",
-    )
+    detail = f"{available:.1f} GB available, under {options.min_memory_gb} GB"
+    repair = "close idle applications or stop an unused Docker stack (cleanup skill)"
+    if commit is not None:
+        detail += ": the Windows commit limit is nearly reached" if commit <= available else ": physical memory is nearly used up"
+        repair += ", or run the work on another machine"
+    return verdict("memory", "blocked", detail, repair)
 
 
 DOTENV_LINE = re.compile(

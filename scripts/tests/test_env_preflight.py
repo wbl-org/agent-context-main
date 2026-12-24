@@ -36,7 +36,9 @@ class FakeSystem(env_preflight.System):
         free = state.get("free_gb", 50.0)
         self.free_gb = list(free) if isinstance(free, (list, tuple)) else [free]
         memory = state.get("memory_gb", 8.0)
-        self.memory_gb = list(memory) if isinstance(memory, (list, tuple)) else [memory]
+        self.memory_values = list(memory) if isinstance(memory, (list, tuple)) else [memory]
+        commit = state.get("commit_gb")
+        self.commit_gb = list(commit) if isinstance(commit, (list, tuple)) else [commit]
         self.can_start_docker = state.get("can_start_docker", True)
         self.stored = dict(state.get("stored", {}))
         self.started = 0
@@ -77,8 +79,8 @@ class FakeSystem(env_preflight.System):
     def disk_free_gb(self, path):
         return self._next(self.free_gb)
 
-    def memory_available_gb(self):
-        return self._next(self.memory_gb)
+    def memory_gb(self):
+        return self._next(self.memory_values), self._next(self.commit_gb)
 
     def start_docker(self):
         self.started += 1
@@ -498,6 +500,27 @@ class PreflightTests(unittest.TestCase):
         self.assertEqual(status, 0)
         status, report = self.call(self.system(memory_gb=None), "--needs", "memory")
         self.assertEqual((status, report["needs"][0]["status"]), (0, "unknown"))
+
+    def test_memory_names_the_limit_reached(self):
+        status, report = self.call(self.system(memory_gb=1.1, commit_gb=1.1), "--needs", "memory")
+        self.assertEqual((status, report["needs"][0]["status"]), (1, "blocked"))
+        self.assertEqual(report["needs"][0]["detail"], "1.1 GB available, under 2.0 GB: the Windows commit limit is nearly reached")
+        self.assertIn("run the work on another machine", report["needs"][0]["repair"])
+        status, report = self.call(self.system(memory_gb=1.0, commit_gb=30.0), "--needs", "memory")
+        self.assertEqual(report["needs"][0]["detail"], "1.0 GB available, under 2.0 GB: physical memory is nearly used up")
+        status, report = self.call(self.system(memory_gb=1.0), "--needs", "memory")
+        self.assertEqual(report["needs"][0], {"need": "memory", "status": "blocked", "detail": "1.0 GB available, under 2.0 GB",
+                                              "repair": "close idle applications or stop an unused Docker stack (cleanup skill)"})
+        status, report = self.call(self.system(memory_gb=8.0, commit_gb=8.0), "--needs", "memory")
+        self.assertEqual((status, report["needs"][0]["detail"]), (0, "8.0 GB available"))
+
+    def test_real_system_memory_reuses_one_machine_load_reading(self):
+        system = env_preflight.System()
+        with mock.patch("machine_load.memory_reading", return_value=((32.0, 1.5), (62.0, 1.5))) as reading:
+            self.assertEqual(system.memory_gb(), (1.5, 1.5))
+        self.assertEqual(reading.call_count, 1)
+        with mock.patch("machine_load.memory_reading", return_value=((32.0, 9.5), None)):
+            self.assertEqual(system.memory_gb(), (9.5, None))
 
     def test_jira_names_missing_variables_without_values(self):
         env = {**self.env, "JIRA_API_TOKEN": " "}
