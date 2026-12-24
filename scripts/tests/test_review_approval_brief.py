@@ -759,15 +759,23 @@ class BriefTests(unittest.TestCase):
                 run_git(self.repository, "config", "--unset", key)
                 self.assertEqual(len(identities), 3)
 
-    def test_the_patch_identity_ignores_the_user_attributes_file(self):
+    def test_the_patch_identity_ignores_the_user_diff_settings(self):
         gate = load_gate()
         self.addCleanup(os.chdir, os.getcwd())
         os.chdir(self.repository)
         expected = gate.patch_id(self.base, self.change, verbatim=True)
         attributes = self.directory / "attributes"
         attributes.write_bytes(b"* -diff\n")
-        run_git(self.repository, "config", "core.attributesFile", str(attributes))
-        self.assertEqual(gate.patch_id(self.base, self.change, verbatim=True), expected)
+        for key, value in (
+            ("core.attributesFile", str(attributes)),
+            ("core.bigFileThreshold", "1"),
+            ("diff.orderFile", str(self.directory / "missing")),
+        ):
+            with self.subTest(key):
+                run_git(self.repository, "config", key, value)
+                identity = gate.patch_id(self.base, self.change, verbatim=True)
+                run_git(self.repository, "config", "--unset", key)
+                self.assertEqual(identity, expected)
 
     def object_id(self, *arguments: str, data: bytes = b"") -> str:
         return subprocess.run(["git", *arguments], cwd=self.repository, input=data, capture_output=True, check=True).stdout.decode().strip()
@@ -791,7 +799,11 @@ class BriefTests(unittest.TestCase):
         self.write("café.txt", "one\n")
         for name in ("one", "two", "three"):
             self.write(f"src/{name}.txt", "".join(f"{name} line {number}\n" for number in range(30)))
+        source = "".join(f"source line {number}\n" for number in range(30))
+        self.write("copy-source.txt", source)
         fixtures = self.commit("test: add the diff fixtures")
+        self.write("copy-source.txt", source + "added\n")
+        self.write("copy-target.txt", source + "added\n")
         self.write("algorithm.c", "".join(f"{line}\n" for line in ALGORITHM_NEW))
         self.write("indent.txt", "".join(f"{line}\n" for line in INDENT_NEW))
         self.write("café.txt", "two\n")
@@ -814,6 +826,10 @@ class BriefTests(unittest.TestCase):
         self.assertEqual(expected[rework[:12]].count(b"\nrename from src/"), 3)
         self.assertIn(b'"a/caf\\303\\251.txt"', expected[rework[:12]])
         self.assertIn("café".encode(), expected[rework[:12]])
+        self.assertIn(b"new file mode 100644\nindex ", expected[rework[:12]].split(b"copy-target.txt", 1)[1])
+        clean = self.brief("--output", str(self.directory / "clean.md"))
+        self.assertEqual(clean.returncode, 0, clean.stderr)
+        scope = (self.directory / "clean.md").read_text(encoding="utf-8").split("## Patches")[0]
         (self.repository / ".git" / "info").mkdir(exist_ok=True)
         (self.repository / ".git" / "info" / "attributes").write_bytes(b"*.md diff=upper\n")
         order = self.directory / "order"
@@ -854,6 +870,7 @@ class BriefTests(unittest.TestCase):
             ("core.attributesFile", str(attributes)),
             ("diff.srcPrefix", "old/"),
             ("diff.dstPrefix", "new/"),
+            ("core.bigFileThreshold", "1"),
         ):
             run_git(self.repository, "config", key, value)
         output = self.directory / "brief.md"
@@ -864,13 +881,16 @@ class BriefTests(unittest.TestCase):
         self.assertEqual(written["whole-change.patch"], whole)
         self.assertEqual({name[3:15]: content for name, content in written.items() if name != "whole-change.patch"}, expected)
         text = output.read_text(encoding="utf-8")
+        self.assertEqual(text.split("## Patches")[0], scope)
         self.assertIn("The range changes these bundle files: `docs/guide.md`.", text)
         for line in ('M: "docs/guide.md"', 'A: "module"', 'A: "other.txt"', f'A: "{long_path}"', 'R096: "src/one.txt" -> "dst/moved-0.md"', 'M: "café.txt"', f"`{rework}` test: rework the fixtures, café\n"):
             self.assertIn(line, text)
         run_git(self.repository, "config", "diff.orderFile", str(self.directory / "missing"))
+        run_git(self.repository, "config", "diff.renames", "copies")
         again = self.brief("--output", str(self.directory / "again.md"), cwd=self.repository / "scripts")
         self.assertEqual(again.returncode, 0, again.stderr)
         self.assertEqual({Path(path).name: Path(path).read_bytes() for path in self.written(again, "again")}, written)
+        self.assertEqual((self.directory / "again.md").read_text(encoding="utf-8").split("## Patches")[0], scope)
 
 
 if __name__ == "__main__":

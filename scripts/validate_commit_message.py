@@ -121,11 +121,11 @@ def _git(root: Path, *arguments: str) -> str:
 def read_commits(root: Path, revisions: list[str], revision_range: str | None) -> list[dict[str, object]]:
     """Read commit identities and raw messages, oldest first for a range."""
     if revision_range is not None:
-        arguments = ["log", "--no-show-signature", "--reverse", f"--format={LOG_FORMAT}", "--end-of-options", revision_range]
+        arguments = ["log", "--no-show-signature", "--encoding=UTF-8", "--reverse", f"--format={LOG_FORMAT}", "--end-of-options", revision_range]
     else:
         # Each --commit names one commit; a range is refused instead of being checked at its tip only.
         shas = [resolve_commit(root, revision, error=CommitMessageError) for revision in revisions]
-        arguments = ["log", "--no-show-signature", "--no-walk=unsorted", f"--format={LOG_FORMAT}", "--end-of-options", *shas]
+        arguments = ["log", "--no-show-signature", "--encoding=UTF-8", "--no-walk=unsorted", f"--format={LOG_FORMAT}", "--end-of-options", *shas]
     commits = []
     for record in _git(root, *arguments).split(RECORD_SEPARATOR)[1:]:
         sha, parents, author, committer, message = record.split(FIELD_SEPARATOR, 4)

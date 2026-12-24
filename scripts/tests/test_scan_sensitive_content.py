@@ -775,6 +775,27 @@ class CommandLineTests(unittest.TestCase):
         self.assertEqual(expected, scanner.added_lines(self.root, base, head))
         self.assertEqual(expected, scanner.added_lines(self.root, base))
 
+    def test_commit_added_lines_ignore_the_user_diff_settings(self):
+        self.init_repository()
+        self.write("docs/notes.txt", "".join(f"line {number}\n" for number in range(10)))
+        self.write("scripts/tool.py", "x = 1\n")
+        base = self.commit_all("docs: base")
+        lines = [f"line {number}\n" for number in range(10)]
+        lines[2] = SAMPLES["github-token"] + "\n"
+        lines[5] = "changed\n"
+        self.write("docs/notes.txt", "".join(lines))
+        head = self.commit_all("docs: change the notes")
+        expected = scanner.commit_added_lines(self.root, [base], head)
+        self.assertEqual({"docs/notes.txt": [(3, SAMPLES["github-token"]), (6, "changed")]}, expected)
+        for key, value in (
+            ("diff.relative", "true"),
+            ("diff.interHunkContext", "10"),
+            ("diff.algorithm", "patience"),
+            ("diff.orderFile", str(self.root / ".git" / "missing")),
+        ):
+            git(self.root, "config", key, value)
+        self.assertEqual(expected, scanner.commit_added_lines(self.root / "scripts", [base], head))
+
     def test_scan_base_reads_every_added_line(self):
         self.init_repository()
         self.write("committed.txt", f"export API_TOKEN={VALUE}\n")
