@@ -38,7 +38,7 @@ An **executable-behavior change** changes behavior consumed by an application, s
 
 ### Post-implementation test gates
 
-After an executable-behavior change as defined in the regression gate above, read the [test-planning gate](test-planning-gate.md) before `test-planner` and the [implementation-testing gate](implementation-testing-gate.md) before tester handoff.
+After an executable-behavior change (defined above), read the [test-planning gate](test-planning-gate.md) before `test-planner` and the [implementation-testing gate](implementation-testing-gate.md) before tester handoff.
 
 #### Agent Context exception
 
