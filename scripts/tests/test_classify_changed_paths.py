@@ -209,6 +209,22 @@ class RepositoryPathTests(unittest.TestCase):
         self.assertEqual(paths, ["logs/side.json"])
         self.assertFalse(classifier.classify(paths)["requiresReview"])
 
+    def test_commit_paths_ignore_the_user_diff_settings(self):
+        self.write("README.md", "x\n")
+        self.commit("docs: base")
+        self.write("docs/guide.md", "x\n")
+        git(self.repository, "add", "-A")
+        git(self.repository, "update-index", "--add", "--cacheinfo", f"160000,{'1' * 40},module")
+        git(self.repository, "commit", "--quiet", "-m", "feat: add a guide and a module")
+        changed = git(self.repository, "rev-parse", "HEAD")
+        order = self.repository / ".git" / "order"
+        order.write_text("module\n", encoding="utf-8")
+        for key, value in (("diff.ignoreSubmodules", "all"), ("diff.orderFile", str(order)), ("diff.relative", "true")):
+            git(self.repository, "config", key, value)
+        self.assertEqual(classifier.commit_paths(self.repository, changed), ["docs/guide.md", "module"])
+        git(self.repository, "config", "diff.orderFile", str(self.repository / ".git" / "missing"))
+        self.assertEqual(classifier.commit_paths(self.repository, changed), ["docs/guide.md", "module"])
+
     def test_root_commit_lists_its_paths(self):
         self.write("README.md", "x\n")
         root = self.commit("docs: root")

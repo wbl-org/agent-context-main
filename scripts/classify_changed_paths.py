@@ -211,7 +211,12 @@ def commit_paths(root: Path, revision: str) -> list[str]:
     """
     sha, *parents = _git(root, "rev-list", "--parents", "-n", "1", "--end-of-options", revision).split()
     if parents:
-        output = _git(root, "diff", "--no-renames", "--name-only", "-z", parents[0], sha, "--")
+        # Porcelain `git diff` follows `diff.relative`, `diff.ignoreSubmodules` and `diff.orderFile`; these options
+        # keep every path, gitlinks included, and a missing order file from failing the listing.
+        output = _git(
+            root, "diff", "--no-renames", "--no-relative", "--ignore-submodules=none", "-O/dev/null",
+            "--name-only", "-z", parents[0], sha, "--",
+        )
     else:
         output = _git(root, "diff-tree", "--root", "--no-commit-id", "--no-renames", "--name-only", "-r", "-z", sha)
     return [path for path in output.split("\0") if path]
