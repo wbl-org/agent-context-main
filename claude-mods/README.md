@@ -139,6 +139,8 @@ python .agents/skills/mod-publisher/scripts/claude_mods.py install
 
 The command registers the main checkout as a folder marketplace and installs each listed mod at the user scope. Claude Code then reads every installed mod from this folder in that checkout, except an external mod, which it installs from the GitHub repository its entry names. A commit that reaches the checkout reaches the mods after `/reload-plugins` in an open session, or in any new session. A mod added to the marketplace later needs `install` again.
 
+The Claude local setup already registers the same marketplace and enables `shell-guard` through its [settings fragment](../setup/claude-local/README.md#portable-settings), so a machine with the setup loads that mod without `install`.
+
 A machine without the checkout can install a frozen copy from GitHub in a terminal session: `/plugin install <mod> --marketplace wbl-org/agent-context`.
 
 `install` leaves the `agent-context` skills plugin alone and reports it as `skipped`: a machine with the setup already has those skills, and the plugin would list each one twice.
