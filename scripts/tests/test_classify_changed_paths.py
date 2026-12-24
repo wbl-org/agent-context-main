@@ -222,6 +222,7 @@ class RepositoryPathTests(unittest.TestCase):
         for key, value in (("diff.ignoreSubmodules", "all"), ("diff.orderFile", str(order)), ("diff.relative", "true")):
             git(self.repository, "config", key, value)
         self.assertEqual(classifier.commit_paths(self.repository, changed), ["docs/guide.md", "module"])
+        self.assertEqual(classifier.commit_paths(self.repository / "docs", changed), ["docs/guide.md", "module"])
         git(self.repository, "config", "diff.orderFile", str(self.repository / ".git" / "missing"))
         self.assertEqual(classifier.commit_paths(self.repository, changed), ["docs/guide.md", "module"])
 

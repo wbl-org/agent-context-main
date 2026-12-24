@@ -829,7 +829,7 @@ class BriefTests(unittest.TestCase):
             ("diff.external", "no-such-diff-tool"),
             ("diff.upper.textconv", "no-such-textconv"),
             ("color.ui", "always"),
-            ("diff.renames", "copies"),
+            ("diff.renames", "false"),
             ("diff.orderFile", str(order)),
             ("log.showSignature", "true"),
             ("diff.suppressBlankEmpty", "true"),
