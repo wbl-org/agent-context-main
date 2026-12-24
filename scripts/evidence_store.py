@@ -439,23 +439,23 @@ class EvidenceStore:
         return changed
 
     def validate_candidates(
-        self, workspace: Path, paths: list[str], run_id: str | None, existing: frozenset[str] = frozenset()
+        self, workspace: Path, paths: list[str], run_id: str, existing: frozenset[str] = frozenset()
     ) -> dict[str, str]:
-        """Validate selected bytes before any remote write; imports retain legacy schema compatibility.
+        """Validate selected bytes before any remote write.
 
         `existing` holds the paths of the synchronized base: a path there, or a file beside one there, is earlier
         evidence that keeps its place, so the target layout is checked only for new directories.
         """
         from project_development_state import RUN_ID_RE
 
-        if run_id is not None and not RUN_ID_RE.fullmatch(run_id):
+        if not RUN_ID_RE.fullmatch(run_id):
             raise EvidenceError("invalid publication run ID")
         hashes = {}
         for relative in paths:
             path = safe_file(workspace, relative)
             raw = path.read_bytes()
             # The scanner's views read UTF-16 and UTF-32, NUL-bearing text and, with their NULs dropped, the
-            # bytes it takes for binary, like the other scans do; historical bytes that are not UTF-8 are
+            # bytes it takes for binary, like the other scans do; bytes that are not UTF-8 are
             # scanned as lenient UTF-8 with their ASCII secret shapes, never skipped. Newly authored plans, run
             # records, metrics corrections and JSON must be valid UTF-8; other evidence, such as a deck or an
             # image, may be binary.
@@ -464,8 +464,6 @@ class EvidenceStore:
             if findings:
                 raise EvidenceError(f"sensitive-content findings: {json.dumps(findings)}")
             logical = PurePosixPath(relative)
-            if run_id is None:
-                continue
             section, owner = evidence_section(logical) or (None, None)
             if section is not None or path.suffix == ".json" or path.name in PLAN_NAMES:
                 try:
@@ -521,7 +519,7 @@ class EvidenceStore:
         except EvidenceError as error:
             return subprocess.CompletedProcess(["git", "push"], 1, b"", str(error).encode())
 
-    def publish(self, receipt_path: Path, paths: list[str], message: str, *, run_id: str | None, attempts: int = 4) -> dict:
+    def publish(self, receipt_path: Path, paths: list[str], message: str, *, run_id: str, attempts: int = 4) -> dict:
         """CAS selected paths, preserving the entire current remote tree and immutable records.
 
         Failed/uncertain pushes are refetched and checked against desired bytes.
@@ -551,7 +549,7 @@ class EvidenceStore:
         outside = [path for path in selected if not (path == scope or path.startswith(scope + "/"))]
         if outside:
             raise EvidenceError(outside_target_error(scope, selected, outside))
-        existing = frozenset(self.entries(receipt["head"], scope)) if run_id is not None else frozenset()
+        existing = frozenset(self.entries(receipt["head"], scope))
         hashes = self.validate_candidates(workspace, selected, run_id, existing)
         with CacheLock(self.cache / "cache.lock"), tempfile.TemporaryDirectory(dir=self.cache, prefix="transaction-") as temporary:
             base = receipt["head"]
@@ -589,7 +587,7 @@ class EvidenceStore:
                     section = (evidence_section(PurePosixPath(path)) or (None,))[0]
                     # The first published correction-miner measurement for a date is immutable.
                     daily_report = re.fullmatch(r"logs/Research/correction-miner/(?:weekly/)?\d{4}-\d{2}-\d{2}\.json", path)
-                    if current.get(path) is not None and (run_id is None or section in ("runs", "metrics") or daily_report):
+                    if current.get(path) is not None and (section in ("runs", "metrics") or daily_report):
                         raise EvidenceError(f"immutable evidence cannot be replaced: {path}")
                 if not changed:
                     receipt_path.write_text(json.dumps(receipt), encoding="utf-8")

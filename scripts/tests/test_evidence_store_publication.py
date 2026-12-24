@@ -114,14 +114,6 @@ class EvidencePublicationTests(EvidenceStoreTestCase):
             self.first.sync(TARGET)
         self.assertEqual("1", self.remote_git("rev-list", "--count", "main"))
 
-    def test_immutable_legacy_run_cannot_be_replaced(self):
-        path = TARGET + "/runs/old.json"
-        snapshot = self.first.sync(TARGET)
-        self.publish(self.first, snapshot, path, '{"legacy": 1}\n', run_id=None)
-        fresh = self.second.sync(TARGET)
-        with self.assertRaisesRegex(evidence.EvidenceError, "immutable"):
-            self.publish(self.second, fresh, path, '{"legacy": 2}\n', run_id=None)
-
     def test_valid_new_run_is_published_and_cannot_be_replaced(self):
         plan_path = TARGET + "/plans/" + RUN + "/implementation-plan.md"
         self.publish(self.first, self.first.sync(TARGET), plan_path, self.plan())
@@ -166,9 +158,10 @@ class EvidencePublicationTests(EvidenceStoreTestCase):
                       target={"repository": "owner/repo", "branch": "main"}, result="completed", commitsCreated=["a" * 40],
                       sourceSnapshot={"instructionFingerprint": "sha256:" + "0" * 64, "processedHead": snapshot["head"]})
         path = TARGET + "/runs/" + RUN + ".json"
-        self.publish(self.first, snapshot, path, json.dumps(record), run_id=None)
         plan_path = TARGET + "/plans/" + RUN + "/implementation-plan.md"
-        self.publish(self.second, self.second.sync(TARGET), plan_path, self.plan())
+        self.publish(self.first, snapshot, plan_path, self.plan())
+        with patch("pipeline_gate.gate_errors", return_value=[]):
+            self.publish(self.first, self.first.sync(TARGET), path, json.dumps(record))
         result = self.publish(self.second, self.second.sync(TARGET), path, json.dumps(record))
         self.assertEqual("current", result["status"])
 
@@ -229,11 +222,11 @@ class EvidencePublicationTests(EvidenceStoreTestCase):
             self.publish(self.first, snapshot, TARGET + "/secret.md", "gh" + "p_" + "a" * 36)
         self.assertEqual("1", self.remote_git("rev-list", "--count", "main"))
 
-    def publish_bytes(self, snapshot, path, data, run_id):
+    def publish_bytes(self, snapshot, path, data):
         target = Path(snapshot["root"]) / path
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_bytes(data)
-        return self.first.publish(Path(snapshot["receipt"]), [path], "docs(logs): save evidence", run_id=run_id)
+        return self.first.publish(Path(snapshot["receipt"]), [path], "docs(logs): save evidence", run_id=RUN)
 
     def test_wide_and_nul_bearing_secrets_never_reach_remote(self):
         token = "gh" + "p_" + "a" * 36
@@ -255,37 +248,29 @@ class EvidencePublicationTests(EvidenceStoreTestCase):
             "ascii-then-utf-16-mark": ("export PASSWORD=" + token + "\r\n").encode() + b"\xff\xfe" + "listing\r\n".encode("utf-16-le"),
         }
         snapshot = self.first.sync(TARGET)
-        for run_id in (RUN, None):
-            for name, data in encoded.items():
-                with self.subTest(name=name, run_id=run_id):
-                    with self.assertRaisesRegex(evidence.EvidenceError, "sensitive-content"):
-                        self.publish_bytes(snapshot, TARGET + "/" + name + ".md", data, run_id)
+        for name, data in encoded.items():
+            with self.subTest(name=name), self.assertRaisesRegex(evidence.EvidenceError, "sensitive-content"):
+                self.publish_bytes(snapshot, TARGET + "/" + name + ".md", data)
         self.assertEqual("1", self.remote_git("rev-list", "--count", "main"))
-
-    def test_clean_binary_bytes_are_accepted_by_a_historical_import(self):
-        snapshot = self.first.sync(TARGET)
-        data = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR" + bytes(range(1, 64)) * 3
-        self.publish_bytes(snapshot, TARGET + "/picture.png", data, None)
-        self.assertEqual("2", self.remote_git("rev-list", "--count", "main"))
 
     def test_clean_binary_evidence_outside_plans_and_runs_is_published_for_a_run(self):
         snapshot = self.first.sync(TARGET)
         data = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR" + bytes(range(1, 64)) * 3
-        self.publish_bytes(snapshot, TARGET + "/picture.png", data, RUN)
+        self.publish_bytes(snapshot, TARGET + "/picture.png", data)
         self.assertEqual("2", self.remote_git("rev-list", "--count", "main"))
 
     def test_wide_plan_evidence_without_a_secret_is_not_valid_utf_8_for_a_run(self):
         snapshot = self.first.sync(TARGET)
         data = b"\xff\xfe" + "clean\n".encode("utf-16-le")
         with self.assertRaisesRegex(evidence.EvidenceError, "not valid UTF-8"):
-            self.publish_bytes(snapshot, TARGET + "/plans/" + RUN + "/clean.md", data, RUN)
+            self.publish_bytes(snapshot, TARGET + "/plans/" + RUN + "/clean.md", data)
         self.assertEqual("1", self.remote_git("rev-list", "--count", "main"))
 
     def test_json_is_parsed_from_the_exact_bytes_not_the_scanned_text(self):
         snapshot = self.first.sync(TARGET)
         for name, data in (("bom", b"\xef\xbb\xbf{}"), ("stray", b'{"a":\0 1}')):
             with self.subTest(name=name), self.assertRaises(ValueError):
-                self.publish_bytes(snapshot, TARGET + "/" + name + ".json", data, RUN)
+                self.publish_bytes(snapshot, TARGET + "/" + name + ".json", data)
         self.assertEqual("1", self.remote_git("rev-list", "--count", "main"))
 
     def test_source_index_and_dirty_files_are_untouched(self):
