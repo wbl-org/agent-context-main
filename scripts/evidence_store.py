@@ -526,8 +526,7 @@ class EvidenceStore:
         A failed push is retried only when the remote moved meanwhile; one that
         left the remote unchanged is reported at once as a refusal.
         Only unrelated changes can be retried; a same-path divergence is never
-        merged automatically. A publication without a run ID may only add
-        missing files.
+        merged automatically.
         """
         errors = message_errors(message)
         if errors:
