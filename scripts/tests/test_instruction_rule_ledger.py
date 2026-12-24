@@ -1623,7 +1623,14 @@ class LedgerTests(unittest.TestCase):
 
     def test_a_replay_killed_after_any_commit_continues_with_the_merge_resolutions(self):
         directory = self.checkpoints()
-        self.rewrite_push_rule_on_both_sides()
+        git(self.root, "checkout", "--quiet", "-B", "side")
+        self.edit("docs/core.md", PUSH_RULE, "Never push without a review.")
+        self.commit("docs: reword the push rule")
+        self.edit("docs/core.md", "Never push without a review.", "Never push without a recorded review.")
+        self.commit("docs: apply the review note to the push rule")
+        git(self.root, "checkout", "--quiet", "main")
+        self.edit("docs/core.md", PUSH_RULE, "Never push without two reviews.")
+        self.commit("docs: narrow the push rule")
         git(self.root, "merge", "--quiet", "--no-ff", "-s", "ours", "-m", "merge side", "side")
         self.edit("docs/mutation.md", "- Record", "- Name every changed file.\n- Record")
         self.commit("docs: name changed files")
@@ -1653,6 +1660,7 @@ class LedgerTests(unittest.TestCase):
         second.save("a", {})
         second.save("b", {})
         second.save("b", {})
+        self.assertEqual(["a.json.gz", "b.json.gz"], sorted(path.name for path in directory.iterdir()))
         second.save("c", {})
         self.assertEqual(["a.json.gz", "c.json.gz"], sorted(path.name for path in directory.iterdir()))
 
