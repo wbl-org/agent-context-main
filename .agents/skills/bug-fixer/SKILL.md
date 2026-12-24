@@ -14,7 +14,7 @@ Do not own workspace preparation, implementation-plan persistence, review-thread
 
 ## Source of truth
 
-Read `references/BUG_FIXING_GUIDE.md` and the modules in its reading table before editing. Apply the user's current request and the current repository instructions before this skill's general workflow. Treat current code, tests, issue requirements, CI, and runtime evidence as live facts; treat prior plans, reports, and memories as revalidatable context only: a plan guides the implementation but never overrides newer user instructions or that evidence. Research an external technical fact publicly only when it could materially change the diagnosis or the implementation, with private context generalized.
+Read `references/BUG_FIXING_GUIDE.md` and the modules in its reading table before editing. Apply the user's current request and the current repository instructions before this skill's general workflow. Treat current code, tests, issue requirements, CI, and runtime evidence as live facts; treat prior plans, reports, and memories as revalidatable context only: a plan guides the implementation but never overrides newer user instructions, repository documentation, or that evidence. Research an external technical fact publicly only when it could materially change the diagnosis or the implementation, with private context generalized.
 
 ## Routing
 

@@ -71,6 +71,6 @@ Adopted on December 22, 2026. Every schedule stays: the gate removes agent start
 4. **Generated files and branches:** no change. The shared generator already skips a no-op, and the baseline does not show that the failed or skipped branch updates were redundant work. Preserve fresh-head reconciliation and bounded update attempts.
 5. **Watch and release jobs:** no change. Documentation snapshots and release notes produce different outcomes, and the drift task already has its deterministic scan. Dependabot merge and PR review and merge get the same gate as the other daily tasks.
 
-The hosted agents and this gate stay disabled until [runner isolation #226](https://github.com/wbl-org/agent-context/issues/226) allows them, so the saving is measurable only after that. Then compare agent starts, accepted PRs and estimated usage per scheduled opportunity with the baseline above.
+The hosted agents and this gate stay disabled until [runner isolation #226](https://github.com/wbl-org/agent-context/issues/226) allows them, so the saving is measurable only after that. Then compare agent starts, accepted PRs and estimated usage per scheduled opportunity with the measured baseline.
 
 Related work: [trusted-runner queues #317](https://github.com/wbl-org/agent-context/issues/317), [runner isolation #226](https://github.com/wbl-org/agent-context/issues/226) and [the workstation health schedule change #394](https://github.com/wbl-org/agent-context/pull/394).
