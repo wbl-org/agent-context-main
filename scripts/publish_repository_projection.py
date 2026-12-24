@@ -47,11 +47,12 @@ PROJECTION_PROFILE_RULE_FILES = {
 }
 # A profile with a denylist drops every file whose path or text matches one of its
 # case-insensitive patterns, read from the same source commit as its rules. Under a
-# unit root, the whole unit (one skill, skill evaluation, or mod directory) goes.
+# unit root, the whole unit (one skill, skill evaluation, scheduled task, or mod
+# directory) goes.
 PROFILE_DENYLIST_FILES = {
     "public": ".agents/public-denylist.txt",
 }
-CONTENT_EXCLUSION_UNIT_ROOTS = (".agents/skills/", ".agents/skill-evals/", "claude-mods/")
+CONTENT_EXCLUSION_UNIT_ROOTS = (".agents/skills/", ".agents/skill-evals/", ".agents/scheduled-tasks/", "claude-mods/")
 # Registries a denylist profile publishes pruned instead of withholding them: every
 # entry that matches the denylist or names a withheld skill is removed, so the
 # published registry stays consistent with the published tree. A registry that still
@@ -654,11 +655,15 @@ def _prune_registries(
     )
 
 
-# A Markdown inline image, then an inline link whose text may hold one level of
-# brackets (such as an image badge): a target without spaces or parentheses and an
-# optional title in double quotes, single quotes or parentheses.
+# A Markdown inline image, then an inline link whose text may hold two levels of
+# brackets (such as an image badge) and backslash escapes: a target without spaces
+# or parentheses and an optional title in double quotes, single quotes or parentheses.
 _MARKDOWN_LINK_TARGET = r"\((?P<target>[^()\s]+)(?:\s+(?:\"[^\"\n]*\"|'[^'\n]*'|\([^()\n]*\)))?\s*\)"
-_MARKDOWN_LINK_TEXT = r"\[(?P<text>(?:[^\[\]\n]|\[[^\[\]\n]*\])*)\]"
+_MARKDOWN_TEXT_CHAR = r"(?:\\[^\n]|[^\[\]\\\n])"
+_MARKDOWN_LINK_TEXT = (
+    r"\[(?P<text>(?:" + _MARKDOWN_TEXT_CHAR
+    + r"|\[(?:" + _MARKDOWN_TEXT_CHAR + r"|\[" + _MARKDOWN_TEXT_CHAR + r"*\])*\])*)\]"
+)
 _MARKDOWN_IMAGE_PATTERN = re.compile(r"!" + _MARKDOWN_LINK_TEXT + _MARKDOWN_LINK_TARGET)
 _MARKDOWN_LINK_PATTERN = re.compile(_MARKDOWN_LINK_TEXT + _MARKDOWN_LINK_TARGET)
 # A fence may follow blockquote markers, list markers and indentation; a backtick
@@ -666,6 +671,8 @@ _MARKDOWN_LINK_PATTERN = re.compile(_MARKDOWN_LINK_TEXT + _MARKDOWN_LINK_TARGET)
 _MARKDOWN_FENCE_PATTERN = re.compile(
     r"^(?:[ \t]*(?:>|(?:[-*+]|\d+[.)])(?=[ \t])))*[ \t]*(?P<fence>`{3,}(?![^\n]*`)|~{3,})"
 )
+_MARKDOWN_QUOTE_PREFIX_PATTERN = re.compile(r"(?:[ \t]*>)*")
+_MARKDOWN_LIST_MARKER_PATTERN = re.compile(r"(?:^|[ \t>])(?:[-*+]|\d+[.)])[ \t]")
 _MARKDOWN_CODE_SPAN_PATTERN = re.compile(r"(?<!`)(?P<ticks>`+)(?!`).*?(?<!`)(?P=ticks)(?!`)")
 _URL_SCHEME_PATTERN = re.compile(r"^[A-Za-z][A-Za-z0-9+.-]*:")
 
@@ -690,32 +697,66 @@ def _withheld_link_target(source_path: str, target: str, published: "Callable[[s
 
 
 def _unlink_line(source_path: str, line: str, published: "Callable[[str], bool]") -> str:
-    """Replace each image, then each link, of one line that targets a withheld path by its text."""
+    """Replace each image, then each link, of one line that targets a withheld path by its text.
+
+    The text of every image or link is reduced in turn, so a link nested in the
+    text of a kept or reduced one is reduced too.
+    """
 
     for pattern in (_MARKDOWN_IMAGE_PATTERN, _MARKDOWN_LINK_PATTERN):
         code_spans = [span.span() for span in _MARKDOWN_CODE_SPAN_PATTERN.finditer(line)]
 
         def unlink(match: re.Match[str]) -> str:
-            in_code = any(start <= match.start() < end for start, end in code_spans)
-            if not in_code and _withheld_link_target(source_path, match.group("target"), published):
-                return match.group("text")
-            return match.group(0)
+            if any(start <= match.start() < end for start, end in code_spans):
+                return match.group(0)
+            text = _unlink_line(source_path, match.group("text"), published)
+            if _withheld_link_target(source_path, match.group("target"), published):
+                return text
+            whole, offset = match.group(0), match.start()
+            return whole[: match.start("text") - offset] + text + whole[match.end("text") - offset :]
 
         line = pattern.sub(unlink, line)
     return line
 
 
-def _unlink_withheld_targets_text(source_path: str, text: str, published: "Callable[[str], bool]") -> str:
-    """Replace each Markdown image or link to a withheld path by its text, outside code.
+def _indent_width(line: str) -> int:
+    """Return the width of the leading whitespace of `line`, a tab stopping every four columns."""
 
-    A fence closes only on a fence of the same character at least as long as the
-    one that opened it; a code span is delimited by equal backtick runs.
+    expanded = line.expandtabs(4)
+    return len(expanded) - len(expanded.lstrip(" "))
+
+
+def _unlink_withheld_targets_text(source_path: str, text: str, published: "Callable[[str], bool]") -> str:
+    """Replace each Markdown image or link to a withheld path by its text.
+
+    Fenced code blocks and code spans are left unchanged; an indented code block
+    is not recognized, so a link in one is reduced like any other.
+
+    A fence closes on a fence of the same character at least as long as the one
+    that opened it with only whitespace after it, or on a non-blank line with fewer `>` markers than its
+    opening line, or, for a fence opened on a list marker line outside a
+    blockquote, indented less than the item's content. Any other fence stays
+    open until its closing fence, which only keeps more text unchanged. A code
+    span is delimited by equal backtick runs on one line.
     """
 
     lines = text.splitlines(keepends=True)
     fence = ""
+    quotes = 0
+    content_indent = 0
     for index, line in enumerate(lines):
+        if fence and line.strip():
+            prefix = _MARKDOWN_QUOTE_PREFIX_PATTERN.match(line).group(0)
+            if prefix.count(">") < quotes or (
+                not quotes and _indent_width(line) < content_indent
+            ):
+                fence = ""
         match = _MARKDOWN_FENCE_PATTERN.match(line)
+        if match and not fence:
+            container = line[: match.start("fence")]
+            quotes = container.count(">")
+            listed = _MARKDOWN_LIST_MARKER_PATTERN.search(container) is not None
+            content_indent = len(container.expandtabs(4)) if listed and not quotes else 0
         if match:
             marker = match.group("fence")
             if not fence:

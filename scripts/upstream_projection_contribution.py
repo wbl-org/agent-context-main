@@ -147,6 +147,10 @@ def validate_subject(subject: str) -> str:
     return normalized
 
 
+def _is_sensitive(path: str) -> bool:
+    return is_upstream_sensitive(path)
+
+
 def _resolve_base(
     source_root: Path,
     head_sha: str,
@@ -506,7 +510,7 @@ def upstream_contribution(
                 f"Paths excluded or rewritten by the {profile} profile cannot be upstreamed: "
                 + ", ".join(excluded)
             )
-        sensitive = tuple(change.path for change in changes if is_upstream_sensitive(change.path))
+        sensitive = tuple(change.path for change in changes if _is_sensitive(change.path))
         if sensitive and not allow_sensitive:
             raise UpstreamError(
                 "Sensitive paths need --allow-sensitive after review: " + ", ".join(sensitive)
