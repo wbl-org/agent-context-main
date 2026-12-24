@@ -79,6 +79,7 @@ import importlib.util
 import json
 import os
 import re
+import shlex
 import shutil
 import stat
 import string
@@ -171,9 +172,14 @@ PATCH_LONG_LINE = 2_000
 # drivers they name, with the user's settings of those drivers, apply as in every Git command of that checkout. `git()` passes these settings and options to every `diff`, `show` and `diff-tree`, except the settings for
 # `--remerge-diff`, which merges again with the user's attributes as `merge-tree` does. Patch commands run without
 # `GIT_DIFF_OPTS`, which would override their context width.
+# The merges of `git merge-tree` and `git show --remerge-diff` read `merge.renameLimit`, which falls back to
+# `diff.renameLimit` (`-l` reaches only the diff), so a low limit leaves renames unfound and turns a clean merge into a
+# conflict. `git()` pins Git's default limit, and `merge.renames` (which Git 2.45's merge ignores) for any Git that reads
+# it, on every `merge-tree`, `diff`, `show` and `diff-tree`, so a user's rename settings cannot change which merge is clean.
 # A patch file also pins every other diff and log setting that changes its bytes to Git's defaults, among them the
 # default driver's hunk-header rule (Git's built-in one, as a pattern), and widens `--stat` so that no path name is cut.
 DIFF_CONFIG = ("-c", "core.attributesFile=", "-c", "core.bigFileThreshold=512m", "-c", "diff.default.binary=auto")
+MERGE_CONFIG = ("-c", "merge.renames=true", "-c", "merge.renameLimit=7000")
 PATH_LIST_OPTIONS = ("--no-relative", "--ignore-submodules=none", "-O/dev/null", "-l1000", "--diff-algorithm=myers")
 PATCH_CONFIG = (
     *DIFF_CONFIG, "-c", "diff.suppressBlankEmpty=false", "-c", "core.abbrev=auto", "-c", "core.quotePath=true",
@@ -226,10 +232,12 @@ COMMAND_HELPERS = _load_sibling("script_helpers.py", "review_gate_command_helper
 
 
 def git(*arguments: str, check: bool = True) -> subprocess.CompletedProcess:
-    if arguments[:1] in (("diff",), ("show",), ("diff-tree",)):
+    if arguments[:1] == ("merge-tree",):
+        arguments = (*MERGE_CONFIG, *arguments)
+    elif arguments[:1] in (("diff",), ("show",), ("diff-tree",)):
         # --remerge-diff merges again, with the attributes that `merge-tree` reads.
         config = () if "--remerge-diff" in arguments else DIFF_CONFIG
-        arguments = (*config, arguments[0], *PATH_LIST_OPTIONS, *arguments[1:])
+        arguments = (*config, *MERGE_CONFIG, arguments[0], *PATH_LIST_OPTIONS, *arguments[1:])
     return COMMAND_HELPERS.run_git(None, *arguments, error=GateError, check=check)
 
 
@@ -1532,7 +1540,8 @@ def write_patches(output: Path | None, checkout: Path, base: str, head: str, com
     sources.append(("whole-change", whole, [*PATCH_CONFIG, "diff", *PATCH_OPTIONS, "--stat", "--patch", base, head]))
     lines = [
         f"Read these files of `{folder}` instead of running Git: each holds exactly what the command named after it prints, "
-        f"split into parts of at most {PATCH_PART_LINES} lines and {PATCH_PART_BYTES} bytes, cut between files, hunks or lines."
+        f"split into parts of at most {PATCH_PART_LINES} lines and {PATCH_PART_BYTES} bytes, cut between files, hunks or lines. "
+        "The commands are quoted for a POSIX shell, which Git Bash, zsh and PowerShell read and cmd.exe does not."
         + (
             " A merge's combined diff leaves out what the merge took whole from one parent and is empty for a clean merge: "
             "check its paths in Review scope against the whole change."
@@ -1545,7 +1554,7 @@ def write_patches(output: Path | None, checkout: Path, base: str, head: str, com
     notes: list[str] = []
     total = 0
     for stem, label, command in sources:
-        shown = "git " + " ".join(command)
+        shown = shlex.join(["git", *command])
         try:
             completed = COMMAND_HELPERS.run_bounded(["git", *command], binary=True, env=patch_environment())
         except (OSError, subprocess.TimeoutExpired) as exc:
