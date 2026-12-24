@@ -73,6 +73,7 @@ from __future__ import annotations
 import argparse
 import codecs
 import json
+import os
 import re
 import subprocess
 import sys
@@ -436,6 +437,7 @@ def _git_bytes(root: Path, *arguments: str) -> bytes:
     try:
         completed = run_bounded(
             ["git", "-C", str(root), "-c", "core.quotePath=false", *DIFF_CONFIG, *arguments], binary=True,
+            env={name: value for name, value in os.environ.items() if name != "GIT_DIFF_OPTS"},
         )
     except (OSError, subprocess.TimeoutExpired) as error:
         raise ScanError(f"git {' '.join(arguments[:2])} unavailable: {error}") from error

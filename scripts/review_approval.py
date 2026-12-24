@@ -225,7 +225,9 @@ COMMAND_HELPERS = _load_sibling("script_helpers.py", "review_gate_command_helper
 
 def git(*arguments: str, check: bool = True) -> subprocess.CompletedProcess:
     if arguments[:1] in (("diff",), ("show",), ("diff-tree",)):
-        arguments = (*DIFF_CONFIG, arguments[0], *PATH_LIST_OPTIONS, *arguments[1:])
+        # --remerge-diff merges again, with the attributes that `merge-tree` reads.
+        config = () if "--remerge-diff" in arguments else DIFF_CONFIG
+        arguments = (*config, arguments[0], *PATH_LIST_OPTIONS, *arguments[1:])
     return COMMAND_HELPERS.run_git(None, *arguments, error=GateError, check=check)
 
 

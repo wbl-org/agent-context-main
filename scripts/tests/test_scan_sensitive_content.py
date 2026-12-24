@@ -842,6 +842,8 @@ class CommandLineTests(unittest.TestCase):
         ):
             git(self.root, "config", key, value)
         self.assertEqual(expected, scanner.commit_added_lines(self.root / "scripts", [base], head))
+        with mock.patch.dict(os.environ, {"GIT_DIFF_OPTS": "--unified=3"}):
+            self.assertEqual(expected, scanner.commit_added_lines(self.root, [base], head))
 
     def test_commit_added_lines_read_a_bare_repository(self):
         self.init_repository()
