@@ -841,7 +841,7 @@ def _prune_script_catalog_text(text: str, excluded: set[str], published: set[str
             words = shlex.split(command)
         except ValueError:
             words = command.split()
-        return any(word.removeprefix("./").casefold() in withheld for word in words)
+        return any(re.sub(r"^(?:\./)+", "", word).casefold() in withheld for word in words)
 
     def keeps(pattern: object) -> bool:
         if not isinstance(pattern, str):
@@ -902,7 +902,7 @@ def _prune_script_catalogs(
         pruned = _prune_script_catalog_text(text, excluded, published)
         if pruned == text:
             continue
-        if _matches_any(pruned, patterns):
+        if _blob_matches_any(pruned.encode("utf-8"), patterns):
             denied.add(path)
             rewritten.pop(path, None)
         else:
