@@ -164,7 +164,7 @@ import traceback
 from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
 from pathlib import Path, PurePosixPath
 from types import ModuleType
-from typing import Iterable
+from typing import Iterable, Iterator
 
 sys.dont_write_bytecode = True
 
@@ -677,6 +677,21 @@ UNIT_GIT_CONFIG = (
 )
 
 
+@contextlib.contextmanager
+def unsigned_git_environment() -> Iterator[dict]:
+    """Yield `child_environment()` with `UNIT_GIT_CONFIG` as the global Git configuration.
+
+    The PowerShell, mod and Node suites run under it so that the repositories
+    their tests build never sign, whatever the user's global configuration says
+    (#861). The file replaces the whole global configuration; the system one
+    still applies.
+    """
+    with tempfile.TemporaryDirectory(prefix="agent-context-test-git-", ignore_cleanup_errors=True) as folder:
+        git_config = Path(folder) / "gitconfig"
+        git_config.write_text(UNIT_GIT_CONFIG, encoding="utf-8")
+        yield {**child_environment(), "GIT_CONFIG_GLOBAL": str(git_config)}
+
+
 def run_test_unit(root: Path, directory: Path, pattern: str, slots: Path | None = None, slot_count: int = 0) -> dict:
     """Run one discover subprocess, killed after `UNIT_TIMEOUT_SECONDS` per test module it finds.
 
@@ -881,10 +896,11 @@ def check_powershell_tests(root: Path, paths: list[str] | None = None) -> dict:
         arguments = [shell, "-NoProfile", "-NonInteractive"]
         if os.name == "nt":
             arguments += ["-ExecutionPolicy", "Bypass"]
-        completed = run_bounded(
-            [*arguments, "-File", str(script)],
-            cwd=root, env=child_environment(), timeout=POWERSHELL_TIMEOUT_SECONDS,
-        )
+        with unsigned_git_environment() as environment:
+            completed = run_bounded(
+                [*arguments, "-File", str(script)],
+                cwd=root, env=environment, timeout=POWERSHELL_TIMEOUT_SECONDS,
+            )
         if completed.returncode != 0:
             log(completed.stdout + completed.stderr)
             errors.append(f"{script.relative_to(root).as_posix()}: exit {completed.returncode}")
@@ -905,10 +921,11 @@ def check_mod_tests(root: Path, paths: list[str] | None = None) -> dict:
     mods = mod_test_names(root, paths)
     if paths is not None and not mods:
         return uncovered("mod-tests", paths)
-    completed = run_bounded(
-        [sys.executable, "-B", str(root / MOD_CHECKER), "--repository-root", str(root), "check", *(f"--mod={mod}" for mod in mods)],
-        cwd=root, env=child_environment(), timeout=UNIT_TIMEOUT_SECONDS * max(1, len(mods)),
-    )
+    with unsigned_git_environment() as environment:
+        completed = run_bounded(
+            [sys.executable, "-B", str(root / MOD_CHECKER), "--repository-root", str(root), "check", *(f"--mod={mod}" for mod in mods)],
+            cwd=root, env=environment, timeout=UNIT_TIMEOUT_SECONDS * max(1, len(mods)),
+        )
     if completed.returncode not in (0, 1):
         raise CheckError(f"{MOD_CHECKER.as_posix()} exited {completed.returncode}: {(completed.stderr or completed.stdout).strip()}")
     try:
@@ -940,10 +957,11 @@ def check_node_tests(root: Path, paths: list[str] | None = None) -> dict:
     node = shutil.which("node")
     if node is None:
         raise CheckError("the skill JavaScript tests need Node.js on the PATH")
-    completed = run_bounded(
-        [node, "--test", *(suite.relative_to(root).as_posix() for suite in suites)],
-        cwd=root, env=child_environment(), timeout=UNIT_TIMEOUT_SECONDS * max(1, len(suites)),
-    )
+    with unsigned_git_environment() as environment:
+        completed = run_bounded(
+            [node, "--test", *(suite.relative_to(root).as_posix() for suite in suites)],
+            cwd=root, env=environment, timeout=UNIT_TIMEOUT_SECONDS * max(1, len(suites)),
+        )
     errors = []
     if completed.returncode != 0:
         log(completed.stdout + completed.stderr)
