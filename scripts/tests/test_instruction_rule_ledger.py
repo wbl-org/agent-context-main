@@ -3,6 +3,7 @@ from __future__ import annotations
 import gzip
 import io
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -980,6 +981,24 @@ class LedgerTests(unittest.TestCase):
                 errors = self.check(migration=False)["errors"]
                 self.assertTrue(any(unit("docs/core.md", two) in error for error in errors), errors)
 
+    def test_rule_restored_on_main_and_removed_by_a_branch_that_merges_main_is_a_loss(self):
+        rule = f"- {PUSH_RULE}\n"
+        git(self.root, "checkout", "--quiet", "-B", "side")
+        self.edit("docs/core.md", rule, "")
+        self.commit("docs: drop the push rule on the side")
+        git(self.root, "checkout", "--quiet", "main")
+        original = (self.root / "docs/core.md").read_text(encoding="utf-8")
+        self.edit("docs/core.md", rule, "")
+        self.commit("docs: drop the push rule")
+        self.write("docs/core.md", original)
+        self.commit("docs: restore the push rule")
+        git(self.root, "checkout", "--quiet", "side")
+        git(self.root, "merge", "--quiet", "--no-ff", "-m", "merge main", "main")
+        git(self.root, "checkout", "--quiet", "main")
+        git(self.root, "merge", "--quiet", "--no-ff", "-m", "merge side", "side")
+        errors = self.check(migration=False)["errors"]
+        self.assertTrue(any(unit("docs/core.md", PUSH_RULE) in error for error in errors), errors)
+
     def test_rule_restored_after_the_merge_that_dropped_it_stays_protected(self):
         recorded = "Never push without a recorded review."
         self.rewrite_push_rule_on_both_sides()
@@ -1766,7 +1785,7 @@ class LedgerTests(unittest.TestCase):
         git(self.root, "checkout", "--quiet", "--detach", base)
         git(self.root, "merge", "--quiet", "--no-ff", "-m", "temporary merge", name)
 
-    def test_a_later_pull_request_resumes_from_the_base_it_shares(self):
+    def test_a_later_pull_request_resumes_from_a_kept_checkpoint(self):
         directory = self.checkpoints()
         self.edit("docs/core.md", f"- {PUSH_RULE}\n", "")
         self.migrate()
@@ -1774,14 +1793,35 @@ class LedgerTests(unittest.TestCase):
             self.write(f"{name}.txt", f"{name}\n")
             self.commit(f"docs: {name}")
         base, said = self.head(), []
-        self.check_out_pull_request_merge(base, "first")
-        ledger.coverage(self.root, False, cache=True, log=said.append)
-        self.check_out_pull_request_merge(base, "second")
-        report = ledger.coverage(self.root, False, cache=True, log=said.append)
+        with mock.patch.object(ledger.ReplayCache, "KEPT_STEP", 2):
+            self.check_out_pull_request_merge(base, "first")
+            ledger.coverage(self.root, False, cache=True, log=said.append)
+            self.check_out_pull_request_merge(base, "second")
+            report = ledger.coverage(self.root, False, cache=True, log=said.append)
         self.assertEqual(self.check(migration=False), report)
         self.assertTrue(report["errors"])
-        self.assertEqual(["replaying 6 of 6", "replaying 3 of 6"], [line.split(" commits")[0] for line in said])
+        self.assertEqual(["replaying 6 of 6", "replaying 4 of 6"], [line.split(" commits")[0] for line in said])
         self.assertEqual(5, len(list(directory.glob("*.json.gz"))))
+
+    def test_kept_checkpoints_are_the_last_multiples_of_the_step(self):
+        cache = ledger.ReplayCache(ledger.Git(self.root), BASELINE, self.baseline_commit)
+        for total, expected in ((0, set()), (199, set()), (200, {200}), (5642, {4800, 5000, 5200, 5400, 5600})):
+            with self.subTest(total=total):
+                self.assertEqual(expected, cache.kept(total))
+
+    def test_a_restored_replay_keeps_its_shorter_checkpoints_in_use(self):
+        directory = self.checkpoints()
+        for step in range(3):
+            self.write(f"{step}.txt", "text\n")
+            self.commit(f"docs: step {step}")
+        with mock.patch.object(ledger.ReplayCache, "KEPT_STEP", 1):
+            ledger.coverage(self.root, False, cache=True)
+            for path in directory.glob("*.json.gz"):
+                os.utime(path, (1, 1))
+            ledger.coverage(self.root, False, cache=True)
+        times = [path.stat().st_mtime for path in directory.glob("*.json.gz")]
+        self.assertEqual(3, len(times))
+        self.assertGreater(min(times), 1)
 
     def test_a_replay_with_caches_of_one_entry_reports_what_a_full_replay_reports(self):
         self.rewrite_push_rule_on_both_sides()
@@ -1794,29 +1834,7 @@ class LedgerTests(unittest.TestCase):
                 self.assertEqual(cold, self.check(migration=False))
 
 
-class ReplayOrderTests(unittest.TestCase):
-    def commits(self, *names_then_parents: str) -> list[dict]:
-        return [{"sha": names[0], "parents": names[1:]} for names in map(str.split, names_then_parents)]
-
-    def order(self, *specs: str) -> str:
-        return "".join(commit["sha"] for commit in ledger.first_parent_order(self.commits(*specs)))
-
-    def test_a_merge_extends_the_order_of_its_first_parent(self):
-        self.assertEqual("AB", self.order("A base", "B A"))
-        self.assertEqual("ABSM", self.order("A base", "S A", "B A", "M B S"))
-        self.assertEqual("ABSHT", self.order("A base", "S A", "B A", "H S B", "T B H"))
-        self.assertEqual("", self.order())
-
-    def test_shared_positions_are_the_parents_of_a_merge_or_the_nearest_merge(self):
-        for specs, expected in (
-            (("A base", "B A", "S A", "M B S"), {2, 3}),
-            (("A base", "B A", "S A", "M B S", "C M", "D C"), {4}),
-            (("A base", "B A"), set()),
-            ((), set()),
-        ):
-            with self.subTest(specs=specs):
-                self.assertEqual(expected, ledger.shared_positions(self.commits(*specs)))
-
+class RecentTests(unittest.TestCase):
     def test_a_full_cache_drops_its_least_recently_used_entry(self):
         cache = ledger.Recent(2)
         cache["a"], cache["b"] = 1, 2

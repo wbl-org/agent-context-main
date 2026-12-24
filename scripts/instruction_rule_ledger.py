@@ -1397,8 +1397,9 @@ def history(git: Git, base: str) -> tuple[list[dict], str]:
     """The commits of `base..HEAD`, oldest first, and HEAD.
 
     Each commit carries its parents, its migration trailer flag, and, for a
-    non-merge commit, the paths it changes. `first_parent_order` sorts them, so
-    HEAD, the only tip of the range, comes last; an empty range means HEAD is `base`.
+    non-merge commit, the paths it changes. In topological order HEAD, the only
+    tip of the range, comes last; an empty range means HEAD is `base`. Keep Git's
+    order: the report depends on that of concurrent commits.
     """
     # A free-form message can hold any byte except NUL, so each field is read by its own NUL-separated call, never delimited inside the message.
     selection = ("log", "--no-show-signature", "-z", "--reverse", "--topo-order", f"{base}..HEAD")
@@ -1414,49 +1415,7 @@ def history(git: Git, base: str) -> tuple[list[dict], str]:
             "migration": MIGRATION_TRAILER.search(body) is not None,
             "paths": changed.get(identities[0], []),
         })
-    return first_parent_order(commits), commits[-1]["sha"] if commits else base
-
-
-def first_parent_order(commits: list[dict]) -> list[dict]:
-    """Sort a range whose last commit is its only tip: the history of a commit's first parent, then of its other parents, then the commit.
-
-    Parents still come before their children, and the history of a commit starts
-    with the whole history of its first parent. A merge into main or a pull
-    request on it thus extends the list of main, where `git log --topo-order`
-    can place the merged commits before older ones.
-    """
-    by_sha = {commit["sha"]: commit for commit in commits}
-    ordered: dict[str, dict] = {}
-    pending = [commits[-1]["sha"]] if commits else []
-    while pending:
-        sha = pending[-1]
-        waiting = [parent for parent in by_sha[sha]["parents"] if parent in by_sha and parent not in ordered]
-        if waiting:
-            pending.append(waiting[0])
-            continue
-        ordered.setdefault(sha, by_sha[sha])
-        pending.pop()
-    return list(ordered.values())
-
-
-def shared_positions(commits: list[dict]) -> set[int]:
-    """How many commits precede and include each commit whose history later runs are likely to extend.
-
-    These are the parents of HEAD when it is a merge: the base and the head of a
-    pull request, whose checked merge commit is temporary. Otherwise it is the
-    nearest merge on HEAD's first-parent line, the commit of main that a branch
-    started from when main advances by merges.
-    """
-    position = {commit["sha"]: count for count, commit in enumerate(commits, 1)}
-    commit = commits[-1] if commits else None
-    if commit is None:
-        return set()
-    if len(commit["parents"]) > 1:
-        return {position[parent] for parent in commit["parents"] if parent in position}
-    while commit is not None and len(commit["parents"]) == 1:
-        parent = commit["parents"][0]
-        commit = commits[position[parent] - 1] if parent in position else None
-    return {position[commit["sha"]]} if commit is not None and commit["parents"] else set()
+    return commits, commits[-1]["sha"] if commits else base
 
 
 def baseline_anchor(git: Git, path: str) -> tuple[str, list[str]]:
@@ -1553,11 +1512,14 @@ class ReplayCache:
     ignored; saving one that cannot be written is skipped. A replay longer than
     `SAVE_SECONDS` saves its progress at that interval, each checkpoint
     replacing its previous one, so a killed run is continued, not repeated.
-    The checkpoints of `shared_positions` are kept beside the last one.
+    A new merge can place its commits before the last ones of an earlier replay,
+    so the checkpoints of `kept` are left beside the last one for later runs.
     """
 
     SCHEMA = 2
     KEEP = 20
+    KEPT = 5
+    KEPT_STEP = 200
     SAVE_SECONDS = 60
     FIELDS = ("protected", "expected", "errors", "replayed", "migrations", "rewrites", "roots", "resolved", "combinations", "sources", "texts")
 
@@ -1580,8 +1542,12 @@ class ReplayCache:
             names.append(digest.hex())
         return names
 
+    def kept(self, total: int) -> set[int]:
+        """The last `KEPT` multiples of `KEPT_STEP` in a replay of `total` commits: fixed positions, which replays of a similar length share."""
+        return set(range(total - total % self.KEPT_STEP, 0, -self.KEPT_STEP)[: self.KEPT])
+
     def load(self, names: list[str]) -> tuple[int, dict | None]:
-        """The longest saved prefix, as its length and state, or `(0, None)`."""
+        """The longest saved prefix, as its length and state, or `(0, None)`. It and the shorter ones count as used."""
         try:
             present = {path.name for path in self.directory.iterdir()}
         except OSError:
@@ -1595,10 +1561,12 @@ class ReplayCache:
             except (OSError, EOFError, ValueError, zlib.error):
                 continue
             if isinstance(state, dict) and all(key in state for key in self.FIELDS):
-                try:
-                    os.utime(path)
-                except OSError:
-                    pass
+                for name in names[1 : count + 1]:
+                    if f"{name}.json.gz" in present:
+                        try:
+                            os.utime(self.directory / f"{name}.json.gz")
+                        except OSError:
+                            pass
                 return count, state
         return 0, None
 
@@ -1708,12 +1676,12 @@ def run_coverage(
         })
 
     masks = ancestry(commits)
-    shared = shared_positions(commits) if checkpoints else set()
+    kept = checkpoints.kept(len(commits)) if checkpoints else set()
     saved_at = time.monotonic()
     for position, commit in enumerate(commits[restored:], restored):
-        if checkpoints and position > restored and (position in shared or time.monotonic() - saved_at >= checkpoints.SAVE_SECONDS):
+        if checkpoints and position > restored and (position in kept or time.monotonic() - saved_at >= checkpoints.SAVE_SECONDS):
             save_replay(position)
-            if position in shared:
+            if position in kept:
                 checkpoints.progress = None  # the next checkpoint does not replace this one
             saved_at = time.monotonic()
         if resolved:
