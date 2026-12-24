@@ -357,6 +357,9 @@ def reserve(repository: str, run_id: str, intent_key: str, session: str, aliases
             merged = sorted(set(existing["aliases"]) | set(aliases))
             if merged != sorted(existing["aliases"]):
                 existing = {**existing, "aliases": merged, "revision": existing.get("revision", 1) + 1, "updatedAt": _iso()}
+                blocker = _lease_blockers(existing, session, root)
+                if blocker:
+                    return {"status": "lease-held", "lease": blocker}
                 if not _write_all(existing, root):
                     return {"status": "uncertain", "reason": "readback-mismatch"}
             return {"status": "reserved", "existing": True, "reservation": _summary(existing)}

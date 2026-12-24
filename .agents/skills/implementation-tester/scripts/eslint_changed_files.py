@@ -142,7 +142,7 @@ def changed_lines(repository: Path, merge_base: str, committed_only: bool) -> di
     diff quotes, counts as changed throughout.
     """
     target = [merge_base, "HEAD"] if committed_only else [merge_base]
-    diff = git(repository, "-c", "core.quotePath=false", "diff", "-U0", "--no-color", "--no-ext-diff", "--no-renames", "--diff-filter=d", *target, "--")
+    diff = git(repository, "-c", "core.quotePath=false", "diff", "-U0", "--no-color", "--no-ext-diff", "--no-renames", "--src-prefix=a/", "--dst-prefix=b/", "--diff-filter=d", *target, "--")
     lines: dict[str, set[int]] = {}
     current: set[int] | None = None
     for line in diff.splitlines():

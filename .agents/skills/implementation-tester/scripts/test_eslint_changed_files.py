@@ -109,6 +109,16 @@ class ChangedFilesTests(unittest.TestCase):
         paths, _, _ = changed_files(self.repo.root, "main", committed_only=True)
         self.assertEqual(paths, ["a.ts"])
 
+    def test_changed_lines_ignore_the_diff_prefix_settings(self) -> None:
+        merge_base = git(self.repo.root, "rev-parse", "main").strip()
+        for setting in ("diff.noprefix", "diff.mnemonicPrefix"):
+            with self.subTest(setting=setting):
+                git(self.repo.root, "config", setting, "true")
+                try:
+                    self.assertEqual(eslint_changed_files.changed_lines(self.repo.root, merge_base, committed_only=False), {"a.ts": {1}, "staged.ts": {1}})
+                finally:
+                    git(self.repo.root, "config", "--unset", setting)
+
     def test_unknown_base_is_a_usage_error(self) -> None:
         code, result, error = run(["--repository", str(self.repo.root), "--base", "no-such-branch"])
         self.assertEqual((code, result), (2, None))

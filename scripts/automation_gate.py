@@ -50,6 +50,7 @@ from typing import Any
 from urllib.parse import quote
 
 from github_api import ApiError, GitHubApi, write_outputs
+from repository_identity import same_repository
 
 OWNER = "WBLD4A"
 AGENT_LOGINS = {OWNER, "claude[bot]"}
@@ -94,7 +95,10 @@ def main_result(api: GitHubApi) -> dict[str, Any] | None:
 
 
 def attempted(api: GitHubApi, workflow: str, candidates: list[str], since: datetime, current_run: str) -> set[str]:
-    """The candidates for which an earlier run of `workflow` started its agent job."""
+    """The candidates for which an earlier run of `workflow` started its agent job.
+
+    A skipped job, and a job cancelled before any of its steps finished, such as one cancelled while it waited for a
+    runner (no step) or during `Set up job` (that step alone, cancelled), made no attempt."""
     if not candidates:
         return set()
     created = quote(">=" + since.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), safe="")
@@ -103,7 +107,8 @@ def attempted(api: GitHubApi, workflow: str, candidates: list[str], since: datet
         if str(run["id"]) == current_run or run["conclusion"] == "skipped":
             continue
         for job in api.list(f"actions/runs/{run['id']}/jobs?filter=all", "jobs"):
-            if job["conclusion"] != "skipped":
+            ran = any(step.get("conclusion") not in (None, "skipped", "cancelled") for step in job.get("steps") or [])
+            if job["conclusion"] != "skipped" and (job["conclusion"] != "cancelled" or ran):
                 words = job["name"].split()
                 found.update(candidate for candidate in candidates if candidate in words)
         if found.issuperset(candidates):
@@ -111,8 +116,19 @@ def attempted(api: GitHubApi, workflow: str, candidates: list[str], since: datet
     return found
 
 
-def issue_refusal(issue: dict[str, Any], pulls: list[dict[str, Any]], active: set[int]) -> str | None:
-    """Why no issue fixer may take `issue`, from its metadata alone; `None` when it is eligible."""
+def references(text: str, number: int, repository: str) -> bool:
+    """Whether `text` refers to issue `number` of `repository`: a bare `#N`, or `owner/name#N` or a GitHub issue or pull
+    request link that names that repository; `wbl-org/agent-context-logs#12` refers to another repository's issue."""
+    if re.search(rf"(?<![\w/.-])#{number}(?![0-9])", text):
+        return True
+    qualified = re.finditer(
+        rf"(?<![\w.-])([\w.-]+/[\w.-]+)#{number}(?![0-9])|github\.com/([\w.-]+/[\w.-]+)/(?:issues|pull)/{number}(?![0-9])", text
+    )
+    return any(same_repository(match.group(1) or match.group(2), repository) for match in qualified)
+
+
+def issue_refusal(issue: dict[str, Any], pulls: list[dict[str, Any]], active: set[int], repository: str) -> str | None:
+    """Why no issue fixer may take `issue` of `repository`, from its metadata alone; `None` when it is eligible."""
     number = issue["number"]
     if "pull_request" in issue:
         return "it is a pull request"
@@ -126,9 +142,8 @@ def issue_refusal(issue: dict[str, Any], pulls: list[dict[str, Any]], active: se
             return f"it is labelled {label}"
     if any(assignee["login"] != OWNER for assignee in issue["assignees"]):
         return "it is assigned to someone else"
-    reference = re.compile(rf"(?:#|/issues/){number}(?![0-9])")
     for pull in pulls:
-        if reference.search(f"{pull['title']}\n{pull['body'] or ''}"):
+        if references(f"{pull['title']}\n{pull['body'] or ''}", number, repository):
             return f"open pull request #{pull['number']} references it"
     if number in active:
         return "a New issue fixer run is handling it"
@@ -157,7 +172,7 @@ def issue_report(api: GitHubApi, current_run: str, number: int | None = None) ->
     for issue in issues:
         if number is None and "pull_request" in issue:
             continue
-        refusal = issue_refusal(issue, pulls, active)
+        refusal = issue_refusal(issue, pulls, active, api.repository)
         if refusal:
             report["skipped"].append({"number": issue["number"], "url": issue["html_url"], "reason": refusal})
         else:

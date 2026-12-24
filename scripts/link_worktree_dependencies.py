@@ -68,7 +68,9 @@ Decisions, one per dependency folder:
 - `skip`: the `package.json` declares no dependency, or nothing shows the
   package is needed (name it with `--only`).
 - `blocked`: a `package.json` of the worktree declares `workspaces` (an install
-  there writes outside the package), or another process installs the entry
+  there writes outside the package), the package takes a dependency from a
+  local path such as `file:` or `link:` (npm links it to the installing
+  worktree's folder), or another process installs the entry
   (its lock is younger than three hours); nothing is changed.
 
 Every deletion and install refuses a path that is, or lies under, a link. The install command is `npm ci` when
@@ -145,6 +147,7 @@ DEPENDENCY_KEYS = (
     "bundleDependencies",
     "workspaces",
 )
+LOCAL_SPEC = re.compile(r"(?:file|link|portal):|\.{1,2}(?:[/\\]|$)|~[/\\]|[/\\]|[A-Za-z]:[/\\]", re.IGNORECASE)
 # The first lock file the worktree tracks selects the install command; without one
 # the lock file is ignored or absent, so a frozen install cannot run.
 INSTALL_COMMANDS = (
@@ -362,6 +365,27 @@ def declares_dependencies(manifest: Path) -> bool:
     return not isinstance(content, dict) or any(content.get(key) for key in DEPENDENCY_KEYS)
 
 
+def local_dependencies(manifest: Path) -> list[str]:
+    """The dependencies of `manifest` taken from a local path, such as `file:../shared` or `link:./lib`.
+
+    npm links such a dependency to the folder of the worktree that installs it,
+    so a store entry shared with the other worktrees would hand them that
+    worktree's source.
+    """
+    try:
+        content = json.loads(manifest.read_text(encoding="utf-8-sig"))
+    except (OSError, ValueError):
+        return []
+    if not isinstance(content, dict):
+        return []
+    names = []
+    for key in DEPENDENCY_KEYS:
+        section = content.get(key)
+        if isinstance(section, dict):
+            names += [name for name, spec in section.items() if isinstance(spec, str) and LOCAL_SPEC.match(spec.strip())]
+    return sorted(set(names))
+
+
 def install_command(directory: str, tracked: set[str], override: str | None) -> str:
     if override:
         return override
@@ -482,6 +506,8 @@ def decide(worktree: Path, main: Path, store: Path, directory: str, tracked: set
         return decided(entry, "skip", "the package.json declares no dependency")
     if workspaces:
         return decided(entry, "blocked", f"the package.json of {', '.join(workspaces)} declares workspaces; an install there writes outside the package, so this script never installs or links")
+    if local := local_dependencies(package / PACKAGE_MANIFEST):
+        return decided(entry, "blocked", f"the package.json takes {', '.join(local)} from a local path; npm links it to the installing worktree's folder, so a shared store entry would hand other worktrees that source, and this script never installs or links")
     command = install_command(directory, tracked, override)
     manifests = package_manifests(directory, tracked)
     store_entry = store / entry_name(directory, fingerprint(package, manifests, command, node))

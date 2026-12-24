@@ -559,6 +559,19 @@ class LinkWorktreeDependenciesTests(unittest.TestCase):
         self.assertEqual(self.installs(), [])
         self.assertFalse(self.worktree_folder.exists())
 
+    def test_a_local_path_dependency_blocks_every_install(self):
+        for spec in ("file:../shared", "link:./lib", "../shared", "portal:../shared"):
+            with self.subTest(spec=spec):
+                manifest = {"dependencies": {"left-pad": "~1.3.0"}, "devDependencies": {"shared": spec}}
+                (self.worktree / "package.json").write_text(json.dumps(manifest) + "\n", encoding="utf-8")
+
+                entry = self.folder(self.run_script("apply", code=1))
+
+                self.assertEqual(entry["decision"], "blocked")
+                self.assertIn("shared", entry["reason"])
+                self.assertEqual(self.installs(), [])
+                self.assertFalse(self.worktree_folder.exists())
+
     @unittest.skipUnless(os.name == "nt", "junctions are Windows only")
     def test_a_link_path_with_cmd_metacharacters_is_created_and_removed_literally(self):
         target = self.worktree / "real & target"
