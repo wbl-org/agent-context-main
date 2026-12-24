@@ -164,7 +164,9 @@ PATCH_TOTAL_BYTES = 16 * 1024 * 1024
 PATCH_LONG_LINE = 2_000
 PATCH_OPTIONS = ("--no-color", "--no-ext-diff", "--no-textconv", "--find-renames")
 PATCH_MARKERS = ((b"diff --git ", b"diff --cc ", b"diff --combined "), (b"@@",))
-BINARY_PATCH_LINE = re.compile(rb"^Binary files .* differ\r?\n?$")
+# `git show --cc` writes a bare `Binary files differ` line for a binary file of a merge.
+BINARY_PATCH_LINE = re.compile(rb"^Binary files (?:.* )?differ\r?\n?$")
+GENERATED_PATCH = re.compile(r"(?:\d{2,}-[0-9a-f]{12}(?:-merge)?|whole-change)(?:\.part-\d{2,}-of-\d{2,})?\.patch")
 # The Linux test workflow and the code it tests; its `run-name` gives a dispatched run this title.
 LINUX_TESTS_REPOSITORY = "wbl-org/agent-context"
 LINUX_TESTS_WORKFLOW = "test-agent-context.yml"
@@ -1404,19 +1406,21 @@ def build_brief(args: argparse.Namespace) -> tuple[str, dict[str, object]]:
 def patch_folder(output: Path, checkout: Path) -> Path:
     """Return the folder that holds the patch files of a brief saved at `output`.
 
-    A folder inside the range's checkout is refused unless Git ignores it, so no patch file can be committed.
+    A folder inside the range's checkout or this script's Agent Context checkout is refused unless Git ignores it,
+    so no patch file can be committed.
     """
     folder = (output.parent / f"{output.stem}.patches").resolve()
-    root = checkout.resolve()
-    try:
-        inside = os.path.normcase(os.path.commonpath([str(folder), str(root)])) == os.path.normcase(str(root))
-    except ValueError:
-        inside = False
-    if inside:
+    for root in dict.fromkeys((checkout.resolve(), AGENT_CONTEXT_ROOT)):
+        try:
+            inside = os.path.normcase(os.path.commonpath([str(folder), str(root)])) == os.path.normcase(str(root))
+        except ValueError:
+            inside = False
+        if not inside:
+            continue
         probe = Path(os.path.relpath(folder, root), "probe.patch").as_posix()
         if git("-C", str(root), "check-ignore", "-q", probe, check=False).returncode != 0:
             raise GateError(
-                f"The patch files of the brief would go to {folder}, inside the checkout {checkout} where Git does not "
+                f"The patch files of the brief would go to {folder}, inside the checkout {root} where Git does not "
                 "ignore them; save the brief with --output outside the checkout or in an ignored folder."
             )
     return folder
@@ -1467,7 +1471,7 @@ def write_patches(output: Path | None, checkout: Path, base: str, head: str, com
     """Write the patch files of a saved brief; return the brief's Patches text, the folder, the paths and what is left out.
 
     Each reviewed commit gets what `git show` prints for it (the combined diff of a merge), and the range gets
-    `git diff <base> <head>`. A rewrite first removes every earlier `*.patch` file of the folder.
+    `git diff <base> <head>`. A rewrite first removes the folder's earlier files of these generated names, no other file.
     """
     if output is None:
         return (
@@ -1478,19 +1482,27 @@ def write_patches(output: Path | None, checkout: Path, base: str, head: str, com
     folder = patch_folder(output, checkout)
     folder.mkdir(parents=True, exist_ok=True)
     for stale in folder.glob("*.patch"):
-        if stale.is_file():
+        if stale.is_file() and GENERATED_PATCH.fullmatch(stale.name):
             stale.unlink()
     width = max(2, len(str(len(commits))))
     sources = []
+    merges = False
     for index, commit in enumerate(commits, 1):
         merge = len(commit_parents(commit)) > 1
+        merges = merges or merge
         command = ["show", "--no-show-signature", *PATCH_OPTIONS, "--format=fuller", "--stat", "--patch", *(["--cc"] if merge else []), commit]
         label = f"`{commit[:12]}`" + (" merge, combined diff" if merge else "")
         sources.append((f"{index:0{width}d}-{commit[:12]}{'-merge' if merge else ''}", label, command))
-    sources.append(("whole-change", f"whole change `{base[:12]}..{head[:12]}`", ["diff", *PATCH_OPTIONS, "--stat", "--patch", base, head]))
+    whole = f"whole change `{base[:12]}..{head[:12]}`, the net diff, which also holds any commit of the range not listed above"
+    sources.append(("whole-change", whole, ["diff", *PATCH_OPTIONS, "--stat", "--patch", base, head]))
     lines = [
         f"Read these files of `{folder}` instead of running Git: each holds exactly what the command named after it prints, "
-        f"split into parts of at most {PATCH_PART_LINES} lines and {PATCH_PART_BYTES} bytes, cut between files, hunks or lines.",
+        f"split into parts of at most {PATCH_PART_LINES} lines and {PATCH_PART_BYTES} bytes, cut between files, hunks or lines."
+        + (
+            " A merge's combined diff leaves out what the merge took whole from one parent and is empty for a clean merge: "
+            "check its paths in Review scope against the whole change."
+            if merges else ""
+        ),
     ]
     paths: list[str] = []
     left_out: list[str] = []

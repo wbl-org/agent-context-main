@@ -579,7 +579,9 @@ class BriefTests(unittest.TestCase):
         )
         self.assertEqual(merge_patch.read_bytes(), self.show(merge, "--cc"))
         self.assertIn(b"diff --cc docs/guide.md\n", merge_patch.read_bytes())
-        self.assertIn(f"`{merge[:12]}` merge, combined diff (`git show", (self.directory / "brief.md").read_text(encoding="utf-8"))
+        text = (self.directory / "brief.md").read_text(encoding="utf-8")
+        self.assertIn(f"`{merge[:12]}` merge, combined diff (`git show", text)
+        self.assertIn("check its paths in Review scope against the whole change.", text)
 
     def test_brief_splits_a_large_patch_into_listed_parts(self):
         self.write("docs/large.md", "".join(f"line {number:05d} of a large document\n" for number in range(4000)))
@@ -608,12 +610,18 @@ class BriefTests(unittest.TestCase):
         output = self.directory / "brief.md"
         self.assertEqual(self.brief("--output", str(output)).returncode, 0)
         folder = self.directory / "brief.patches"
-        (folder / "notes.txt").write_text("keep\n", encoding="utf-8")
+        foreign = ["notes.txt", "0001-fix-the-guide.patch", "whole-change.patch.patch", f"01-{self.change[:12]}.part-1.patch"]
+        for name in foreign:
+            (folder / name).write_text("keep\n", encoding="utf-8")
         self.assertEqual(self.brief("--output", str(self.directory / "other.md")).returncode, 0)
         rewrite = self.brief("--output", str(output), "--head", self.change)
         self.assertEqual(rewrite.returncode, 0, rewrite.stderr)
-        self.assertEqual(self.written(rewrite), self.patch_paths(self.change))
-        self.assertEqual(sorted(path.name for path in folder.iterdir()), sorted([f"01-{self.change[:12]}.patch", "notes.txt", "whole-change.patch"]))
+        self.assertEqual(
+            sorted(path.name for path in folder.iterdir()),
+            sorted([f"01-{self.change[:12]}.patch", "whole-change.patch", *foreign]),
+        )
+        for name in foreign:
+            self.assertEqual((folder / name).read_text(encoding="utf-8"), "keep\n")
         self.assertEqual(
             sorted(path.name for path in (self.directory / "other.patches").iterdir()),
             sorted(Path(path).name for path in self.patch_paths(self.change, tool, name="other")),
@@ -624,6 +632,11 @@ class BriefTests(unittest.TestCase):
         self.assertEqual(refused.returncode, 1)
         self.assertIn("inside the checkout", refused.stderr)
         self.assertIn("save the brief with --output outside the checkout or in an ignored folder", refused.stderr)
+        self.assertFalse((self.repository / "review").exists())
+        application, base, _ = self.application()
+        elsewhere = self.brief("--output", str(self.repository / "review" / "brief.md"), base=base, cwd=application)
+        self.assertEqual(elsewhere.returncode, 1)
+        self.assertIn(f"inside the checkout {self.repository.resolve()} where Git does not ignore them", elsewhere.stderr)
         self.assertFalse((self.repository / "review").exists())
         with (self.repository / ".git" / "info" / "exclude").open("a", encoding="utf-8") as exclude:
             exclude.write("review/\n")
@@ -650,10 +663,11 @@ class BriefTests(unittest.TestCase):
 
     def test_patch_files_say_what_they_leave_out(self):
         gate = load_gate()
-        first, second, base, head = ("a" * 40, "b" * 40, "c" * 40, "d" * 40)
+        first, second, third, base, head = ("a" * 40, "b" * 40, "f" * 40, "c" * 40, "d" * 40)
         outputs = {
-            first: b"diff --git a/x.png b/x.png\nBinary files a/x.png and b/x.png differ\n",
+            first: b"diff --cc x.png\nindex 1,2..3\nBinary files differ\n",
             second: b"diff --git a/min.js b/min.js\n+" + b"y" * 2_500 + b"\n",
+            third: b"diff --git a/x.png b/x.png\nBinary files a/x.png and b/x.png differ\n",
         }
 
         def run(command, **_):
@@ -661,15 +675,23 @@ class BriefTests(unittest.TestCase):
 
         with (
             mock.patch.object(gate, "PATCH_TOTAL_BYTES", 2_700),
-            mock.patch.object(gate, "commit_parents", return_value=["e" * 40]),
+            mock.patch.object(gate, "commit_parents", side_effect=lambda commit: ["e" * 40, "9" * 40] if commit == first else ["e" * 40]),
             mock.patch.object(gate.COMMAND_HELPERS, "run_bounded", side_effect=run),
         ):
-            text, _, paths, left_out = gate.write_patches(self.directory / "out" / "brief.md", self.repository, base, head, [first, second])
-        self.assertEqual([Path(path).name for path in paths], [f"01-{first[:12]}.patch", f"02-{second[:12]}.patch"])
+            text, _, paths, left_out = gate.write_patches(self.directory / "out" / "brief.md", self.repository, base, head, [first, second, third])
+        self.assertEqual(
+            [Path(path).name for path in paths],
+            [f"01-{first[:12]}-merge.patch", f"02-{second[:12]}.patch", f"03-{third[:12]}.patch"],
+        )
         self.assertEqual(left_out, ["git diff " + " ".join(PATCH_OPTIONS) + f" --stat --patch {base} {head}"])
-        self.assertIn(f"- Left out: whole change `{base[:12]}..{head[:12]}` (`git diff", text)
+        self.assertIn(
+            f"- Left out: whole change `{base[:12]}..{head[:12]}`, the net diff, which also holds any commit of the range not listed above (`git diff",
+            text,
+        )
         self.assertIn("300 bytes), past the 2700-byte total of patch files.", text)
-        self.assertIn(f"- Left out: the binary changes of `{first[:12]}`, which Git shows only", text)
+        self.assertIn(f"- Left out: the binary changes of `{first[:12]}` merge, combined diff, which Git shows only", text)
+        self.assertIn(f"- Left out: the binary changes of `{third[:12]}`, which Git shows only", text)
+        self.assertIn("A merge's combined diff leaves out what the merge took whole from one parent", text)
         self.assertIn(f"- `{second[:12]}` holds lines longer than 2000 characters, which a reader may cut", text)
         self.assertNotIn("Nothing is left out", text)
         self.assertFalse((self.directory / "out" / "brief.patches" / "whole-change.patch").exists())
