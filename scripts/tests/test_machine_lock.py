@@ -172,6 +172,27 @@ class JsonFileTests(unittest.TestCase):
             with self.assertRaises(PermissionError):
                 machine_lock.unlink_patiently(self.path, 0.0)
 
+    def test_a_replace_that_stays_refused_raises_and_removes_its_temporary_file(self):
+        with mock.patch.object(machine_lock.os, "replace", side_effect=PermissionError), mock.patch.object(machine_lock.time, "sleep"):
+            with self.assertRaises(PermissionError):
+                machine_lock.write_json_atomic(self.path, {"a": 1}, 0.0)
+        self.assertEqual(list(self.path.parent.iterdir()), [])
+
+    def test_a_refused_replace_is_retried_until_it_succeeds(self):
+        replace, calls = machine_lock.os.replace, []
+
+        def refuse_once(source, target):
+            calls.append(target)
+            if len(calls) == 1:
+                raise PermissionError
+            replace(source, target)
+
+        with mock.patch.object(machine_lock.os, "replace", side_effect=refuse_once), mock.patch.object(machine_lock.time, "sleep"):
+            machine_lock.write_json_atomic(self.path, {"a": 1}, 5.0)
+        self.assertEqual(len(calls), 2)
+        self.assertEqual(machine_lock.read_json_object(self.path, "record", ValueError), {"a": 1})
+        self.assertEqual([item.name for item in self.path.parent.iterdir()], ["record.json"])
+
 
 class ProcessReuseTests(unittest.TestCase):
     """A POSIX PID that now names a process started after the token is a reused PID: the holder ended."""

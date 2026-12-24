@@ -78,6 +78,7 @@ REQUIRED_SCHEDULER_CAPABILITIES = ("one-shot", "lookup-by-id", "stable-task-id",
 ENTRY_PATH_FILES = (
     "scripts/delegation_guard.py",
     "scripts/session_lease.py",
+    "scripts/machine_lock.py",
     "scripts/route_target.py",
     "scripts/dev_run.py",
     "scripts/review_approval.py",
