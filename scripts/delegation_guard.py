@@ -546,20 +546,37 @@ def transition_attempt(receipt: dict, key: str, state: str, *, evidence: str, jo
     return receipt
 
 
-def validate_receipt(receipt: dict) -> list[str]:
-    errors: list[str] = []
-    if receipt.get("schemaVersion") != PROTOCOL_VERSION or not receipt.get("runId") or not isinstance(receipt.get("attempts"), list):
+def shape_errors(receipt) -> list[str]:
+    """Errors in the types and states that every reader of a receipt relies on."""
+    if not isinstance(receipt, dict) or receipt.get("schemaVersion") != PROTOCOL_VERSION or not isinstance(receipt.get("runId"), str) or \
+            not receipt["runId"] or not isinstance(receipt.get("attempts"), list):
         return ["receipt needs schemaVersion, runId and attempts"]
-    unresolved = 0
-    keys = []
-    for attempt in receipt["attempts"]:
-        key = attempt.get("attemptKey")
-        keys.append(key)
-        history = attempt.get("history") or []
-        if not isinstance(history, list) or not all(isinstance(entry, dict) for entry in history):
-            errors.append(f"{key}: history must be a list of objects")
+    errors = []
+    for number, attempt in enumerate(receipt["attempts"], 1):
+        if not isinstance(attempt, dict):
+            errors.append(f"attempt {number}: must be an object")
             continue
-        if not history or history[0].get("state") != "intent":
+        history = attempt.get("history")
+        rules = {
+            "attemptKey must be text": isinstance(attempt.get("attemptKey"), str),
+            "idempotencyKey must be text": isinstance(attempt.get("idempotencyKey"), str),
+            "jobId must be text or null": isinstance(attempt.get("jobId"), (str, type(None))),
+            "state is unknown": attempt.get("state") in INTENT_STATES,
+            "history must list objects with a known state": isinstance(history, list) and bool(history) and all(
+                isinstance(entry, dict) and entry.get("state") in INTENT_STATES for entry in history),
+        }
+        errors.extend(f"attempt {number}: {rule}" for rule, holds in rules.items() if not holds)
+    return errors
+
+
+def validate_receipt(receipt) -> list[str]:
+    errors = shape_errors(receipt)
+    if errors:
+        return errors
+    unresolved = 0
+    for attempt in receipt["attempts"]:
+        key, history = attempt["attemptKey"], attempt["history"]
+        if history[0].get("state") != "intent":
             errors.append(f"{key}: history must start with intent")
             continue
         for before, after in zip(history, history[1:]):
@@ -578,9 +595,12 @@ def validate_receipt(receipt: dict) -> list[str]:
     return errors
 
 
-def validate_update(old: dict, new: dict) -> list[str]:
+def validate_update(old, new) -> list[str]:
     """Errors when `new` is not an append-only continuation of `old`."""
     errors = validate_receipt(new)
+    previous = [f"previous receipt: {error}" for error in shape_errors(old)]
+    if previous or shape_errors(new):
+        return errors + previous
     if old.get("runId") != new.get("runId"):
         errors.append("run ID changed")
     for index, attempt in enumerate(old.get("attempts", [])):
@@ -618,7 +638,9 @@ def notification_transition(document: dict, state: str, *, evidence: str, provid
                             retry_authorized: bool = False, at: str | None = None) -> dict:
     """Append a notification state; `sent` needs the provider's receipt and a retry needs an authorized capability."""
     document = copy.deepcopy(document)
-    current = document["status"]
+    current = document.get("status")
+    if current not in NOTIFICATION_STATES or not isinstance(document.get("attempts"), list) or not isinstance(document.get("key"), str):
+        raise DelegationError("notification needs key, a known status and attempts")
     if state not in NOTIFICATION_STATES or state not in NOTIFICATION_TRANSITIONS[current]:
         raise DelegationError(f"notification transition {current} to {state} is not allowed")
     if not (evidence or "").strip():
@@ -652,9 +674,11 @@ def decide(facts: dict) -> dict:
     `notification`, `unattended`, `scheduler` (accepted, rejected, absent, finished, unknown), `submitterFenced`,
     `fenced`, `terminalVerified`, `nonDelegationVerified`, `previousSendEstablished`, `retryAuthorized`.
     `planTerminal` must be a boolean. An absent `reservation` or `receipt` key means not read, unlike None; an absent
-    `domainEnabled` counts as enabled.
+    `domainEnabled` counts as enabled. A receipt that does not validate counts as unreadable.
     """
     reservation, receipt = facts.get("reservation"), facts.get("receipt")
+    if receipt is not None and validate_receipt(receipt):
+        receipt = "unreadable"
     if not isinstance(facts.get("planTerminal"), bool):
         return {"phase": "unknown", "action": "fail-closed", "reason": "missing-plan-terminal-fact"}
     if facts["planTerminal"]:
@@ -701,6 +725,8 @@ def decide(facts: dict) -> dict:
 
 def _decide_terminal(facts: dict, reservation, receipt) -> dict:
     notification = facts.get("notification")
+    if notification is not None and not (isinstance(notification, dict) and isinstance(notification.get("status"), str)):
+        notification = "unreadable"
     result = {"phase": "terminal", "action": "report-immutable-verdict"}
     unattended = facts.get("unattended")
     facts_read = "reservation" in facts and "receipt" in facts
@@ -908,6 +934,14 @@ def _load(path: str) -> dict:
     return data
 
 
+def _load_receipt(path: str):
+    """The JSON value of a receipt file, or None when it holds none; the shape is the caller's check."""
+    try:
+        return json.loads(Path(path).read_text(encoding="utf-8"))
+    except (ValueError, RecursionError):
+        return None
+
+
 def _save(path: str, data: dict) -> None:
     Path(path).write_text(json.dumps(data, indent=2, sort_keys=True) + "\n", encoding="utf-8")
 
@@ -1029,9 +1063,17 @@ def run(arguments) -> tuple[int, dict]:
 
 
 def _intent(arguments) -> tuple[int, dict]:
+    if arguments.action == "new" and not Path(arguments.file).is_file():
+        receipt = new_receipt(arguments.run_id)
+    else:
+        receipt = _load_receipt(arguments.file)
+    if arguments.action == "validate":
+        errors = validate_update(_load_receipt(arguments.previous), receipt) if arguments.previous else validate_receipt(receipt)
+        return (EXIT_OK if not errors else EXIT_REFUSED), {"status": "valid" if not errors else "invalid", "errors": errors}
+    errors = shape_errors(receipt)
+    if errors:
+        return EXIT_REFUSED, {"status": "invalid", "errors": errors}
     if arguments.action == "new":
-        path = Path(arguments.file)
-        receipt = _load(arguments.file) if path.is_file() else new_receipt(arguments.run_id)
         row = int(arguments.closing_row) if str(arguments.closing_row).isdigit() else arguments.closing_row
         updated = new_attempt(receipt, phase=arguments.phase, closing_row=row, next_stage=arguments.next_stage,
                               handoff_path=arguments.handoff_path, repository=arguments.repository, branch=arguments.branch,
@@ -1040,13 +1082,9 @@ def _intent(arguments) -> tuple[int, dict]:
         _save(arguments.file, updated)
         return EXIT_OK, {"status": "recorded", "attemptKey": updated["attempts"][-1]["attemptKey"],
                          "idempotencyKey": updated["attempts"][-1]["idempotencyKey"]}
-    if arguments.action == "transition":
-        updated = transition_attempt(_load(arguments.file), arguments.attempt_key, arguments.state, evidence=arguments.evidence, job_id=arguments.job_id)
-        _save(arguments.file, updated)
-        return EXIT_OK, {"status": "recorded", "state": arguments.state}
-    receipt = _load(arguments.file)
-    errors = validate_update(_load(arguments.previous), receipt) if arguments.previous else validate_receipt(receipt)
-    return (EXIT_OK if not errors else EXIT_REFUSED), {"status": "valid" if not errors else "invalid", "errors": errors}
+    updated = transition_attempt(receipt, arguments.attempt_key, arguments.state, evidence=arguments.evidence, job_id=arguments.job_id)
+    _save(arguments.file, updated)
+    return EXIT_OK, {"status": "recorded", "state": arguments.state}
 
 
 def _notify(arguments) -> tuple[int, dict]:
