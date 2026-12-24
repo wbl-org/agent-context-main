@@ -135,13 +135,12 @@ class CommitSubjectGateTests(unittest.TestCase):
                 self.assertEqual(code, 0, errors)
                 evaluate.assert_called_once()
 
-    def test_a_root_commit_and_an_unknown_old_head_are_judged(self):
-        root_update = self.branch_update(self.base)
-        old_unknown = self.branch_update(self.commit("scripts/tool.py", BAD_SUBJECT), "f" * 40)
-        for update, refused in ((root_update, False), (old_unknown, True)):
-            with self.subTest(update=update):
-                code, errors, _ = self.push(update)
-                self.assertEqual(code, 1 if refused else 0, errors)
+    def test_an_old_head_unknown_locally_excludes_nothing(self):
+        bad = self.commit("scripts/tool.py", BAD_SUBJECT)
+        with contextlib.chdir(self.clone), self.assertRaisesRegex(review_approval.GateError, bad[:12]):
+            review_approval.check_commit_messages(URL, [self.branch_update(bad, "f" * 40)])
+
+    def test_a_root_commit_is_judged(self):
         self.git("checkout", "-q", "--orphan", "fresh")
         self.git("rm", "-rq", "--cached", ".")
         orphan = self.commit("scripts/fresh.py", BAD_SUBJECT)
