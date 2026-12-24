@@ -161,7 +161,7 @@ import tempfile
 import time
 import traceback
 from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from types import ModuleType
 from typing import Iterable
 
@@ -197,7 +197,7 @@ from measure_instruction_budget import label as combination_label
 from measure_instruction_budget import measure as measure_budget
 from permission_profiles import PermissionRegistryError, check_registry, registry_path
 from scan_sensitive_content import ScanError, commit_added_lines, scan_lines
-from validate_commit_message import CommitMessageError, message_findings, read_commits
+from validate_commit_message import CommitMessageError, inspect_commit, read_commits
 from validate_development_records import RecordsError, TreeCheck
 from script_helpers import git_output, run_bounded
 
@@ -223,8 +223,9 @@ NODE_TEST_GLOB = ".agents/skills/*/scripts/*.test.mjs"
 # naming it, so any changed file other than Python selects them; those of
 # PYTHON_SWEEPING_TESTS read every script, so any changed Python file does;
 # those of SKILL_SWEEPING_TESTS read every skill's files, so any changed path
-# under SKILL_PREFIX does; those of MOD_SWEEPING_TESTS depend on the number of
-# mods, so any changed path under MODS_ROOT does.
+# under SKILL_PREFIX does; those of JOB_LIMIT_TESTS depend on the number of mods
+# and of node suites, so any changed path under MODS_ROOT or that matches
+# NODE_TEST_GLOB does.
 TEST_HELPER_PREFIX = "scripts/tests/"
 # Inputs every test depends on without naming them, so a change to one runs every unit.
 FULL_TEST_INPUTS = frozenset(
@@ -233,7 +234,7 @@ FULL_TEST_INPUTS = frozenset(
 REPOSITORY_SWEEPING_TESTS = ("test_instruction_scope.py", "test_test_specialty_architecture.py", "test_check_governance_registry.py")
 PYTHON_SWEEPING_TESTS = ("test_git_log_signature.py",)
 SKILL_SWEEPING_TESTS = ("test_skill_code_execution_guard.py",)
-MOD_SWEEPING_TESTS = ("test_check_agent_context_workflow.py",)
+JOB_LIMIT_TESTS = ("test_check_agent_context_workflow.py",)
 PYTHON_FILE_MENTION = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_-]*\.py\b")
 # Calls whose string arguments name path segments, as `Path("docs")` or `root.glob("docs/*.md")`.
 PATH_CALLS = frozenset({
@@ -542,7 +543,8 @@ def scoped_test_units(root: Path, units: list[tuple[Path, str]], paths: list[str
     - a file it reaches quotes the name of the skill that holds the path;
     - for a Python file, it is one of `PYTHON_SWEEPING_TESTS`;
     - for any path under `.agents/skills/`, it is one of `SKILL_SWEEPING_TESTS`;
-    - for any path under `claude-mods/`, it is one of `MOD_SWEEPING_TESTS`;
+    - for any path under `claude-mods/` and any `*.test.mjs` suite of a skill,
+      it is one of `JOB_LIMIT_TESTS`;
     - for any other file than Python, a string literal of a file it reaches,
       outside docstrings, names the path's file name, or the file builds a
       path with its parent directory's name as a segment, through `/` or
@@ -638,7 +640,7 @@ def scoped_test_units(root: Path, units: list[tuple[Path, str]], paths: list[str
                     break
                 if path.startswith(SKILL_PREFIX) and pattern in SKILL_SWEEPING_TESTS:
                     break
-                if path.startswith(f"{MODS_ROOT}/") and pattern in MOD_SWEEPING_TESTS:
+                if pattern in JOB_LIMIT_TESTS and (path.startswith(f"{MODS_ROOT}/") or PurePosixPath(path).match(NODE_TEST_GLOB)):
                     break
             elif relative.startswith(SKILL_PREFIX) and path.startswith(relative.rsplit("/", 1)[0] + "/"):
                 break
@@ -1221,7 +1223,16 @@ def check_authoring_rules(root: Path, base: str) -> dict:
 
 
 def check_commit_messages(commits: list[dict[str, object]]) -> dict:
-    errors, warnings = message_findings(commits, requires_review)
+    errors, warnings = [], []
+    for commit in commits:
+        inspection = inspect_commit(commit, None)
+        if inspection.get("skipped") or not inspection["errors"]:
+            continue
+        entry = {"commit": inspection["source"], "subject": inspection["subject"], "errors": inspection["errors"]}
+        if any(requires_review(path) for path in commit["paths"]):
+            errors.append(entry)
+        else:
+            warnings.append(entry)
     return result("commit-messages", f"{len(commits)} commits", errors, warnings)
 
 
