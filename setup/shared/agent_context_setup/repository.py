@@ -145,7 +145,7 @@ def git(arguments: list[str], repository_path: str | None = None) -> list[str]:
     code, output = git_result(arguments, repository_path)
     if code != 0:
         details = "\n".join(output) if output else f"git exited with code {code}."
-        raise SetupError(f"Git command failed: git {' '.join(arguments)}\n{details}")
+        raise SetupError(without_url_user_info(f"Git command failed: git {' '.join(arguments)}\n{details}"))
     return output
 
 
@@ -247,6 +247,11 @@ REPOSITORY_IDENTITY_ALIASES = {"github.com/wbl-org/agent-context": "github.com/w
 def without_user_info(remote_url: str) -> str:
     """Return `remote_url` without the user name or token a URL can carry before its host."""
     return re.sub(r"^([A-Za-z][A-Za-z0-9+.-]*://)[^@/]+@", r"\1", remote_url)
+
+
+def without_url_user_info(text: str) -> str:
+    """Return `text` without the user name or token of any URL in it, such as a clone URL or Git's echo of it."""
+    return re.sub(r"([A-Za-z][A-Za-z0-9+.-]*://)[^@/\s'\"]+@", r"\1", text)
 
 
 def remote_identity(remote_url: str) -> str:

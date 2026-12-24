@@ -312,11 +312,19 @@ function Invoke-Git {
         else {
             "git exited with code $($result.ExitCode)."
         }
-        throw "Git command failed: git $($Arguments -join ' ')`n$details"
+        throw (Remove-UrlUserInfo "Git command failed: git $($Arguments -join ' ')`n$details")
     }
     if ($CaptureOutput) {
         return @($result.Output)
     }
+}
+
+function Remove-UrlUserInfo {
+    param([AllowEmptyString()][string]$Text)
+
+    # A URL can carry a user name or token before its host (a clone URL, Git's echo of it);
+    # a message never repeats it.
+    return [Regex]::Replace($Text, '([A-Za-z][A-Za-z0-9+.-]*://)[^@/\s''"]+@', '$1')
 }
 
 # GitHub transferred WBLD4A/agent-context to wbl-org/agent-context on 2026-11-03.
@@ -793,9 +801,7 @@ function Initialize-Repository {
     $expectedIdentity = Get-GitRemoteIdentity $Url
     $actualIdentity = Get-GitRemoteIdentity $origin
     if (-not [string]::Equals($actualIdentity, $expectedIdentity, [System.StringComparison]::OrdinalIgnoreCase)) {
-        # A remote URL can carry a user name or token before the host; the message never repeats it.
-        $userInfo = '^([A-Za-z][A-Za-z0-9+.-]*://)[^@/]+@'
-        throw "The checkout origin does not match the expected repository. Expected: $([Regex]::Replace($Url, $userInfo, '$1')). Current origin: $([Regex]::Replace($origin, $userInfo, '$1'))"
+        throw "The checkout origin does not match the expected repository. Expected: $(Remove-UrlUserInfo $Url). Current origin: $(Remove-UrlUserInfo $origin)"
     }
 
     Set-GitConfigValue -RepositoryPath $Path -Name 'core.longpaths' -Value 'true'
@@ -2247,10 +2253,7 @@ function Clear-SkillRootLeftovers {
     }
 
     $stagingFolder = Get-SkillWorkFolder -Root $Root -FolderName $script:SkillStagingFolderName
-    $stagingItem = Get-Item -LiteralPath $stagingFolder -Force -ErrorAction SilentlyContinue
-    # A junction or symbolic link in place of the staging folder is never cleaned: its old subfolders lie elsewhere.
-    if (($null -ne $stagingItem) -and $stagingItem.PSIsContainer -and
-        (($stagingItem.Attributes -band [System.IO.FileAttributes]::ReparsePoint) -eq 0)) {
+    if (Test-Path -LiteralPath $stagingFolder -PathType Container) {
         $cutoff = [DateTime]::UtcNow - $script:SkillStagingMaximumAge
         foreach ($child in @(Get-ChildItem -LiteralPath $stagingFolder -Force)) {
             if ($child.PSIsContainer -and (($child.Attributes -band [System.IO.FileAttributes]::ReparsePoint) -eq 0) -and
@@ -4133,44 +4136,6 @@ function Invoke-ClaudeManagedAgentAction {
     return $result.Json
 }
 
-function Get-NextPlaywrightWarnings {
-    param(
-        [Parameter(Mandatory = $true)][string]$RepositoryPath,
-        [Parameter(Mandatory = $true)][string]$AgentsPath,
-        [Parameter(Mandatory = $true)][ValidateSet('install', 'check')][string]$Action,
-        [switch]$NoNpm
-    )
-
-    # setup/shared/agent_context_setup/next_playwright.py owns the pinned Playwright of
-    # the Next handoff script of a skill, shared with the Python setup core. Every problem
-    # is a warning: a machine that never uses Next still completes setup, and a checkout
-    # whose skills ship no next-task.mjs skips the step.
-    $skillsRoot = Join-Path $RepositoryPath '.agents\skills'
-    $handoffScripts = @(Get-ChildItem -LiteralPath $skillsRoot -Directory -ErrorAction SilentlyContinue |
-        Where-Object { Test-Path -LiteralPath (Join-Path $_.FullName 'scripts\next-task.mjs') -PathType Leaf })
-    if ($handoffScripts.Count -eq 0) {
-        return @()
-    }
-    $helperArguments = @('next-playwright', $Action, '--repository-path', $RepositoryPath, '--agents-path', $AgentsPath)
-    if ($NoNpm) { $helperArguments += '--no-npm' }
-    try {
-        $result = Invoke-PythonHelper `
-            -RepositoryPath $RepositoryPath `
-            -RelativePath 'setup\agent_context_setup.py' `
-            -RequiredBy 'the Next handoff Playwright' `
-            -HelperLabel 'Agent Context setup helper' `
-            -Arguments $helperArguments
-    }
-    catch {
-        return @("The Next handoff Playwright $Action failed: $($_.Exception.Message)")
-    }
-    if (($result.ExitCode -ne 0) -or ($null -eq $result.Json)) {
-        $detail = if ($result.Error) { $result.Error } else { "exit code $($result.ExitCode)" }
-        return @("The Next handoff Playwright $Action failed: $detail")
-    }
-    return @(@(Get-ObjectProperty $result.Json 'warnings' @()) | Where-Object { $_ } | ForEach-Object { [string]$_ })
-}
-
 function Get-MainSigningWarning {
     param([Parameter(Mandatory = $true)][string]$RepositoryPath)
 
@@ -4675,9 +4640,6 @@ function Test-AgentContextSetup {
         catch {
             $errors.Add($_.Exception.Message) | Out-Null
         }
-        foreach ($playwrightWarning in @(Get-NextPlaywrightWarnings -RepositoryPath $RepositoryPath -AgentsPath $AgentsPath -Action 'check')) {
-            $warnings.Add($playwrightWarning) | Out-Null
-        }
     }
 
     if (@($clientsToValidate).Count -gt 0) {
@@ -4755,8 +4717,6 @@ function Invoke-AgentContextSetup {
         [switch]$ReplaceExistingSkills,
         [switch]$SkipRepositoryUpdate,
         [switch]$SkipClientInstructions,
-        # The session-start sync sets it: its hook time limit leaves no room for an npm download.
-        [switch]$SkipNextPlaywrightInstall,
         [switch]$AllowUnrelatedLocalChanges,
         # A session sync holds the lock for seconds; a manual setup waits for it.
         [ValidateRange(0, 3600)][int]$LockTimeoutSeconds = 120
@@ -4808,7 +4768,6 @@ function Invoke-AgentContextSetupUnlocked {
         [switch]$ReplaceExistingSkills,
         [switch]$SkipRepositoryUpdate,
         [switch]$SkipClientInstructions,
-        [switch]$SkipNextPlaywrightInstall,
         [switch]$AllowUnrelatedLocalChanges
     )
 
@@ -5358,11 +5317,6 @@ function Invoke-AgentContextSetupUnlocked {
             $setupWarnings.Add([string]$warning) | Out-Null
         }
     }
-    if ($claudeSelected) {
-        foreach ($warning in @(Get-NextPlaywrightWarnings -RepositoryPath $RepositoryPath -AgentsPath $AgentsPath -Action 'install' -NoNpm:$SkipNextPlaywrightInstall)) {
-            $setupWarnings.Add($warning) | Out-Null
-        }
-    }
 
     $adapters = @()
     foreach ($client in @('Codex', 'Claude', 'Copilot', 'Antigravity')) {
@@ -5828,7 +5782,6 @@ function Invoke-AgentContextSkillSync {
                     -GitUserName $GitUserName `
                     -SkipRepositoryUpdate `
                     -SkipClientInstructions:(-not $includeFragments) `
-                    -SkipNextPlaywrightInstall `
                     -AllowUnrelatedLocalChanges
                 foreach ($warning in @($validation.warnings)) { $warnings.Add($warning) | Out-Null }
                 $nativeCount = @($validation.surfaces | Where-Object { $_.id -eq 'claude-native' } | ForEach-Object { $_.installedSkillCount }) | Select-Object -First 1
