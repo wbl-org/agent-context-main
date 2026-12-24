@@ -562,7 +562,7 @@ class LinkWorktreeDependenciesTests(unittest.TestCase):
     def test_a_local_path_dependency_blocks_every_install(self):
         cases = [(spec, {"devDependencies": {"shared": spec}}) for spec in (
             "file:../shared", "link:./lib", "../shared", "portal:../shared", "/opt/shared", "~/shared", "C:\\shared",
-            "shared-1.0.0.tgz", "vendor/libs/shared",
+            "shared-1.0.0.tgz", "vendor/libs/shared", ".yalc/shared", "shared/",
         )]
         cases += [
             ("overrides", {"overrides": {"shared": "file:../shared"}}),

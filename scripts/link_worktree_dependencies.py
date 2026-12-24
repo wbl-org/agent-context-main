@@ -148,9 +148,10 @@ DEPENDENCY_KEYS = (
     "workspaces",
 )
 LOCAL_SPEC = re.compile(
-    # npm reads a bare tarball name and a path of two or more slashes as local, but `user/repo` as a GitHub repository.
-    r"(?:file|link|portal):|\.{1,2}(?:[/\\]|$)|~[/\\]|[/\\]|[A-Za-z]:[/\\]"
-    r"|[^\s/\\:@#]+\.(?:tgz|tar\.gz|tar)$|[^\s/\\:@#]+/[^\s/\\:#]+/",
+    # npm reads a spec starting with `.`, a bare tarball name, a name ending with `/` and a path of two or more slashes
+    # as local, but `user/repo` as a GitHub repository.
+    r"(?:file|link|portal):|\.|~[/\\]|[/\\]|[A-Za-z]:[/\\]"
+    r"|[^\s/\\:@#]+\.(?:tgz|tar\.gz|tar)$|[^\s/\\:@#]+/$|[^\s/\\:@#]+/[^\s/\\:#]+/",
     re.IGNORECASE,
 )
 # The first lock file the worktree tracks selects the install command; without one
@@ -522,7 +523,7 @@ def decide(worktree: Path, main: Path, store: Path, directory: str, tracked: set
     if workspaces:
         return decided(entry, "blocked", f"the package.json of {', '.join(workspaces)} declares workspaces; an install there writes outside the package, so this script never installs or links")
     if local := local_dependencies(package / PACKAGE_MANIFEST):
-        return decided(entry, "blocked", f"the package.json takes {', '.join(local)} from a local path; npm links it to the installing worktree's folder, so a shared store entry would hand other worktrees that source, and this script never installs or links")
+        return decided(entry, "blocked", f"the package.json takes {', '.join(local)} from a local path; npm links or unpacks it from the installing worktree's folder, so a shared store entry would hand other worktrees that copy, and this script never installs or links")
     command = install_command(directory, tracked, override)
     manifests = package_manifests(directory, tracked)
     store_entry = store / entry_name(directory, fingerprint(package, manifests, command, node))

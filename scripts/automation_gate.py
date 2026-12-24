@@ -121,7 +121,7 @@ CLOSING_WORDS = ("close", "closes", "closed", "fix", "fixes", "fixed", "resolve"
 
 def references(text: str, number: int, repository: str) -> bool:
     """Whether `text` refers to issue `number` of `repository`: a bare `#N`, also in a list such as `#11/#12` or
-    `#11-#12` or a range `#11..#12`, emphasized as `_#N_`, and as `issue#N`, `PR-#N` or `Fixes#N`; `name#N` with the repository's own name; `owner/name#N` or a GitHub issue or
+    `#11-#12` or a range `#11..#12` or `#11...#12`, emphasized as `_#N_`, and as `issue#N`, `PR-#N` or `Fixes#N`; `name#N` with the repository's own name; `owner/name#N` or a GitHub issue or
     pull request link that names that repository; or a relative `/issues/N` link. `wbl-org/agent-context-logs#12` and
     `agent-context-ui#12` refer to another repository's issue."""
     name = repository.rsplit("/", 1)[-1].lower()
@@ -129,7 +129,7 @@ def references(text: str, number: int, repository: str) -> bool:
         # A bounded look back: a repository name is short, and a whole body searched per match would be quadratic.
         before = text[max(0, match.start() - 300) : match.start()]
         # A list or range such as `#10/#11-#12` or `other/repo#10..#12` belongs to the repository named before it.
-        chain = re.search(r"#\d+(?:(?:[/-]|\.\.)#\d+)*(?:[/-]|\.\.)\Z", before)
+        chain = re.search(r"#\d+(?:(?:[/-]|\.{2,3}|…)#\d+)*(?:[/-]|\.{2,3}|…)\Z", before)
         if chain:
             before = before[: chain.start()]
         # Emphasis and joining marks around the token, as in `_#12_` or `PR-#12`, are not part of it.
