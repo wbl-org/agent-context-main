@@ -478,7 +478,7 @@ def upstream_contribution(
         source_sha, rules, excluded_paths, rewritten_paths = _map_base_to_source(
             source_root, base_sha, profile
         )
-        # A unit (skill, skill evaluation, or mod directory) with any excluded file is
+        # A unit (skill, skill evaluation, scheduled task or mod directory) with any excluded file is
         # withheld as a whole, so a contribution cannot add files to it either. A
         # rewritten file is refused alone: its unit stays published.
         withheld_units = {
