@@ -18,6 +18,7 @@ import os
 import posixpath
 import re
 import sys
+from functools import lru_cache
 from pathlib import Path
 
 # Callers such as `review_approval.py` load this script by file path.
@@ -282,21 +283,21 @@ def select_repository_scope(
     return matched["repository"], matched, "default"
 
 
+@lru_cache(maxsize=None)
+def normalize_path(value: str) -> str:
+    """One normalized instruction path; cached, since a history replay resolves the same paths for every tree."""
+    path = value.replace("\\", "/").strip("/")
+    if not path or path.startswith("../") or "/../" in f"/{path}/":
+        raise ScopeError(f"Unsafe instruction path: {value}")
+    path = posixpath.normpath(path)
+    # A drive-qualified path such as `C:docs/**` is not absolute for posixpath, yet names another root.
+    if path in {".", ".."} or path.startswith("../") or re.match(r"\s*[A-Za-z]:", path):
+        raise ScopeError(f"Unsafe instruction path: {value}")
+    return path
+
+
 def normalize_paths(values: list[str]) -> list[str]:
-    result: list[str] = []
-    seen: set[str] = set()
-    for value in values:
-        path = value.replace("\\", "/").strip("/")
-        if not path or path.startswith("../") or "/../" in f"/{path}/":
-            raise ScopeError(f"Unsafe instruction path: {value}")
-        path = posixpath.normpath(path)
-        # A drive-qualified path such as `C:docs/**` is not absolute for posixpath, yet names another root.
-        if path in {".", ".."} or path.startswith("../") or re.match(r"\s*[A-Za-z]:", path):
-            raise ScopeError(f"Unsafe instruction path: {value}")
-        if path not in seen:
-            seen.add(path)
-            result.append(path)
-    return result
+    return list(dict.fromkeys(map(normalize_path, values)))
 
 
 # The `project` parameters and the index/repository-scope `projects` keys stay for the

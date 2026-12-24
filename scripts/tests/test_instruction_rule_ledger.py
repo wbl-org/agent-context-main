@@ -4,6 +4,7 @@ import gzip
 import io
 import json
 import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -1560,6 +1561,86 @@ class LedgerTests(unittest.TestCase):
                 self.assertEqual(cold, warm)
                 self.assertTrue(cold["errors"])
                 self.assertEqual(3, trees.call_count)
+
+    def test_a_replay_killed_after_a_progress_checkpoint_is_continued(self):
+        directory = self.checkpoints()
+        self.edit("docs/mutation.md", "- Record", "- Name every changed file.\n- Record")
+        self.commit("docs: name changed files")
+        self.edit("docs/core.md", f"- {PUSH_RULE}\n", "")
+        self.migrate()
+        self.edit("docs/mutation.md", "- Name every changed file.", "- Name each changed file.")
+        self.commit("docs: reword")
+        cold = self.check(migration=False)
+        self.assertTrue(cold["errors"])
+        follow, calls = ledger.follow_survivors, []
+
+        def killed(*arguments):
+            calls.append(arguments)
+            if len(calls) == 2:
+                raise KeyboardInterrupt
+            follow(*arguments)
+
+        with mock.patch.object(ledger.ReplayCache, "SAVE_SECONDS", 0):
+            with mock.patch.object(ledger, "follow_survivors", killed), self.assertRaises(KeyboardInterrupt):
+                ledger.coverage(self.root, False, cache=True)
+            self.assertEqual(1, len(list(directory.glob("*.json.gz"))))
+            with mock.patch.object(ledger, "follow_survivors", wraps=follow) as resumed:
+                self.assertEqual(cold, ledger.coverage(self.root, False, cache=True))
+            # The last commit and the working tree: the first two commits come from the checkpoint.
+            self.assertEqual(2, resumed.call_count)
+
+    def test_a_long_replay_keeps_only_its_last_checkpoint(self):
+        directory = self.checkpoints()
+        for step in range(4):
+            self.write("docs/core.md", (self.root / "docs/core.md").read_text(encoding="utf-8") + f"- Step {step} is new.\n")
+            self.commit(f"docs: step {step}")
+        with mock.patch.object(ledger.ReplayCache, "SAVE_SECONDS", 0):
+            report = ledger.coverage(self.root, False, cache=True)
+        self.assertEqual(self.check(migration=False), report)
+        self.assertEqual(1, len(list(directory.glob("*.json.gz"))))
+
+    def test_the_checkpoint_key_follows_the_imported_modules_only(self):
+        with tempfile.TemporaryDirectory() as name:
+            directory = Path(name)
+            files = {
+                "entry.py": "import json\nimport direct\n",
+                "direct.py": "def late():\n    from nested import value\n    return value\n",
+                "nested.py": "import entry\nvalue = 1\n",
+                "unrelated.py": "import entry\n",
+            }
+            for file, content in files.items():
+                (directory / file).write_text(content, encoding="utf-8")
+            self.assertEqual(
+                ["direct.py", "entry.py", "nested.py"],
+                [file.name for file in ledger.code_files(directory / "entry.py")],
+            )
+
+    def test_the_checkpoint_key_covers_every_loaded_module_of_the_scripts_directory(self):
+        code = (
+            "import sys; from pathlib import Path; import instruction_rule_ledger as ledger; "
+            "home = Path(ledger.__file__).resolve().parent; "
+            "files = {Path(m.__file__).resolve() for m in list(sys.modules.values()) if getattr(m, '__file__', None)}; "
+            "print(sorted(f.name for f in files if f.parent == home and f not in ledger.code_files(Path(ledger.__file__).resolve())))"
+        )
+        loaded = subprocess.run(
+            [sys.executable, "-c", code], cwd=Path(ledger.__file__).resolve().parent, capture_output=True, text=True, check=True,
+        )
+        self.assertEqual("[]", loaded.stdout.strip())
+
+    def test_a_changed_registry_file_gives_each_tree_its_own_registry(self):
+        first = self.head()
+        budget = json.loads((self.root / ledger.BUDGET_PATH).read_text(encoding="utf-8"))
+        budget["modeSets"] = budget["modeSets"][:-1]
+        self.write(ledger.BUDGET_PATH, json.dumps(budget))
+        self.commit("docs: fewer mode sets")
+        book = ledger.Ledger(self.root)
+        self.addCleanup(book.close)
+        before, after, again = (
+            book.registry(ledger.CommitTree(book.git, commit), None) for commit in (first, self.head(), first)
+        )
+        self.assertIs(before, again)
+        self.assertEqual(before["modeSets"][:-1], after["modeSets"])
+        self.assertNotEqual(before["universe"], after["universe"])
 
     def test_a_checkpoint_of_other_code_or_another_history_is_not_restored(self):
         directory = self.checkpoints()
