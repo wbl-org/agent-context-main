@@ -779,22 +779,59 @@ class CommandLineTests(unittest.TestCase):
         self.init_repository()
         self.write("docs/notes.txt", "".join(f"line {number}\n" for number in range(10)))
         self.write("scripts/tool.py", "x = 1\n")
+        self.write("indent.txt", "1\n2\na\n\nb\n3\n4\n")
+        self.write("moved.txt", "a\nb\nc\n")
         base = self.commit_all("docs: base")
         lines = [f"line {number}\n" for number in range(10)]
         lines[2] = SAMPLES["github-token"] + "\n"
         lines[5] = "changed\n"
         self.write("docs/notes.txt", "".join(lines))
-        head = self.commit_all("docs: change the notes")
+        self.write("indent.txt", "1\n2\na\n\nb\na\n\nb\n3\n4\n")
+        self.write("moved.txt", "c\na\nb\n")
+        git(self.root, "add", "--all")
+        git(self.root, "update-index", "--add", "--cacheinfo", f"160000,{base},vendor")
+        git(self.root, "commit", "--quiet", "-m", "docs: change the notes")
+        head = git(self.root, "rev-parse", "HEAD")
         expected = scanner.commit_added_lines(self.root, [base], head)
-        self.assertEqual({"docs/notes.txt": [(3, SAMPLES["github-token"]), (6, "changed")]}, expected)
+        self.assertEqual(
+            {
+                "docs/notes.txt": [(3, SAMPLES["github-token"]), (6, "changed")],
+                "indent.txt": [(5, "b"), (6, "a"), (7, "")],
+                "moved.txt": [(1, "c")],
+                "vendor": [(1, f"Subproject commit {base}")],
+            },
+            expected,
+        )
+        attributes = self.root / ".git" / "user-attributes"
+        attributes.write_text("* -diff\n", encoding="utf-8")
+        for key, value in (
+            ("core.attributesFile", str(attributes)),
+            ("core.bigFileThreshold", "1"),
+            ("diff.default.binary", "true"),
+        ):
+            git(self.root, "config", key, value)
+            self.assertEqual(expected, scanner.commit_added_lines(self.root, [base], head), key)
+            git(self.root, "config", "--unset", key)
         for key, value in (
             ("diff.relative", "true"),
             ("diff.interHunkContext", "10"),
             ("diff.algorithm", "patience"),
+            ("diff.indentHeuristic", "false"),
+            ("diff.submodule", "log"),
             ("diff.orderFile", str(self.root / ".git" / "missing")),
         ):
             git(self.root, "config", key, value)
         self.assertEqual(expected, scanner.commit_added_lines(self.root / "scripts", [base], head))
+
+    def test_commit_added_lines_read_a_bare_repository(self):
+        self.init_repository()
+        self.write("notes.txt", "one\n")
+        base = self.commit_all("docs: base")
+        self.write("notes.txt", "one\n" + SAMPLES["github-token"] + "\n")
+        head = self.commit_all("docs: add a token")
+        bare = self.root / "bare.git"
+        git(self.root, "clone", "--quiet", "--bare", str(self.root), str(bare))
+        self.assertEqual({"notes.txt": [(2, SAMPLES["github-token"])]}, scanner.commit_added_lines(bare, [base], head))
 
     def test_working_tree_added_lines_from_a_subdirectory_read_the_top_level(self):
         self.init_repository()

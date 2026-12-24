@@ -774,7 +774,8 @@ def _file_text(root: Path, path: str, head: str | None) -> str | None:
 def check(root: Path, base: str, head: str | None = None) -> dict:
     """Return the findings on the lines added from `base` to `head`, or to the working tree."""
     try:
-        root = repository_top(root)
+        if head is None:
+            root = repository_top(root)
         added = added_lines(root, base, head)
     except ScanError as error:
         raise AuthoringError(str(error)) from error

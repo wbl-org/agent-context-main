@@ -769,6 +769,7 @@ class BriefTests(unittest.TestCase):
         for key, value in (
             ("core.attributesFile", str(attributes)),
             ("core.bigFileThreshold", "1"),
+            ("diff.default.binary", "true"),
             ("diff.orderFile", str(self.directory / "missing")),
         ):
             with self.subTest(key):
@@ -871,6 +872,7 @@ class BriefTests(unittest.TestCase):
             ("diff.srcPrefix", "old/"),
             ("diff.dstPrefix", "new/"),
             ("core.bigFileThreshold", "1"),
+            ("diff.default.xfuncname", "^[0-9].*"),
         ):
             run_git(self.repository, "config", key, value)
         output = self.directory / "brief.md"

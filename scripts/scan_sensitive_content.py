@@ -427,9 +427,16 @@ def read_text(path: Path) -> str | None:
     return decode_text(data)
 
 
+# The user's own attributes file, big-file threshold or default diff driver (of a path without a `diff` attribute)
+# would mark text files binary, or binary files text, and change which lines count as added.
+DIFF_CONFIG = ("-c", "core.attributesFile=", "-c", "core.bigFileThreshold=512m", "-c", "diff.default.binary=auto")
+
+
 def _git_bytes(root: Path, *arguments: str) -> bytes:
     try:
-        completed = run_bounded(["git", "-C", str(root), "-c", "core.quotePath=false", *arguments], binary=True)
+        completed = run_bounded(
+            ["git", "-C", str(root), "-c", "core.quotePath=false", *DIFF_CONFIG, *arguments], binary=True,
+        )
     except (OSError, subprocess.TimeoutExpired) as error:
         raise ScanError(f"git {' '.join(arguments[:2])} unavailable: {error}") from error
     if completed.returncode != 0:
@@ -602,12 +609,14 @@ def added_lines(root: Path, base: str, head: str | None = None) -> dict[str, lis
     skipped. Paths are relative to the repository top level, from which the
     working tree is read, even when `root` is a subdirectory.
     """
-    root = repository_top(root)
+    if head is None:
+        root = repository_top(root)
     revisions = [base, head] if head else [base]
     # Explicit prefixes keep the `+++ b/<path>` header under `diff.noprefix` or `diff.mnemonicPrefix`;
     # `--no-relative` keeps the paths outside a subdirectory `root` under `diff.relative`; an empty order file keeps a
-    # `diff.orderFile` that names a missing file from failing the scan; the hunk context and algorithm keep the added
-    # lines and their numbers whatever `diff.interHunkContext` and `diff.algorithm` say.
+    # `diff.orderFile` that names a missing file from failing the scan; the hunk context, algorithm and heuristic keep
+    # the added lines and their numbers whatever `diff.interHunkContext`, `diff.algorithm` and `diff.indentHeuristic`
+    # say; `--submodule=short` keeps `diff.submodule=diff` from adding a submodule's own file diffs.
     diff = _git(
         root,
         "diff",
@@ -619,6 +628,8 @@ def added_lines(root: Path, base: str, head: str | None = None) -> dict[str, lis
         "-O/dev/null",
         "--inter-hunk-context=0",
         "--diff-algorithm=myers",
+        "--indent-heuristic",
+        "--submodule=short",
         "--unified=0",
         "--src-prefix=a/",
         "--dst-prefix=b/",

@@ -165,15 +165,17 @@ PATCH_LONG_LINE = 2_000
 # Porcelain `git diff` and `git show` follow the user's Git settings and working directory: `diff.relative` from a
 # subdirectory and `diff.ignoreSubmodules` drop paths, `diff.orderFile` reorders them (and fails on a missing file),
 # `diff.renameLimit` decides which renames are found, and `diff.algorithm` changes line counts. An empty
-# `core.attributesFile` and the default `core.bigFileThreshold` keep the user's own attributes file or threshold from
-# marking text files binary; the checkout's `.git/info/attributes` and the diff drivers it names apply as in every
+# `core.attributesFile`, the default `core.bigFileThreshold` and `diff.default.binary=auto` (the driver of a path
+# without a `diff` attribute) keep the user's own attributes file, threshold or default driver from marking text files
+# binary or binary files text; the checkout's `.git/info/attributes` and the diff drivers it names apply as in every
 # Git command of that checkout. `git()` passes these settings and options to every `diff`, `show` and `diff-tree`.
-# A patch file also pins every other diff and log setting that changes its bytes to Git's defaults, and widens
-# `--stat` so that no path name is cut.
-DIFF_CONFIG = ("-c", "core.attributesFile=", "-c", "core.bigFileThreshold=512m")
+# A patch file also pins every other diff and log setting that changes its bytes to Git's defaults, among them the
+# default driver's hunk-header rule (Git's built-in one, as a pattern), and widens `--stat` so that no path name is cut.
+DIFF_CONFIG = ("-c", "core.attributesFile=", "-c", "core.bigFileThreshold=512m", "-c", "diff.default.binary=auto")
 PATH_LIST_OPTIONS = ("--no-relative", "--ignore-submodules=none", "-O/dev/null", "-l1000", "--diff-algorithm=myers")
 PATCH_CONFIG = (
     *DIFF_CONFIG, "-c", "diff.suppressBlankEmpty=false", "-c", "core.abbrev=auto", "-c", "core.quotePath=true",
+    "-c", "diff.default.xfuncname=^[A-Za-z_$].*$",
 )
 PATCH_OPTIONS = (
     "--no-color", "--no-ext-diff", "--no-textconv", "--find-renames", *PATH_LIST_OPTIONS, "--submodule=short",
