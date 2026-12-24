@@ -168,7 +168,9 @@ PATCH_LONG_LINE = 2_000
 # `core.attributesFile`, the default `core.bigFileThreshold` and `diff.default.binary=auto` (the driver of a path
 # without a `diff` attribute) keep the user's own attributes file, threshold or default driver from marking text files
 # binary or binary files text; the repository's attributes (`.gitattributes`, `.git/info/attributes`) and the diff
-# drivers they name, with the user's settings of those drivers, apply as in every Git command of that checkout. `git()` passes these settings and options to every `diff`, `show` and `diff-tree`.
+# drivers they name, with the user's settings of those drivers, apply as in every Git command of that checkout. `git()` passes these settings and options to every `diff`, `show` and `diff-tree`, except the settings for
+# `--remerge-diff`, which merges again with the user's attributes as `merge-tree` does. Patch commands run without
+# `GIT_DIFF_OPTS`, which would override their context width.
 # A patch file also pins every other diff and log setting that changes its bytes to Git's defaults, among them the
 # default driver's hunk-header rule (Git's built-in one, as a pattern), and widens `--stat` so that no path name is cut.
 DIFF_CONFIG = ("-c", "core.attributesFile=", "-c", "core.bigFileThreshold=512m", "-c", "diff.default.binary=auto")
@@ -664,9 +666,13 @@ def patch_id(old: str, new: str, verbatim: bool = False) -> str:
     return completed.stdout.decode("ascii", "replace").split(" ", 1)[0].strip()
 
 
+def patch_environment() -> dict[str, str]:
+    return {name: value for name, value in os.environ.items() if name != "GIT_DIFF_OPTS"}
+
+
 def _binary_git(command: list[str], *, input_data: bytes | None = None) -> subprocess.CompletedProcess:
     try:
-        return COMMAND_HELPERS.run_bounded(command, binary=True, input_data=input_data)
+        return COMMAND_HELPERS.run_bounded(command, binary=True, input_data=input_data, env=patch_environment())
     except (OSError, subprocess.TimeoutExpired) as exc:
         raise GateError(f"Git patch identity command failed: {exc}") from exc
 
@@ -1541,7 +1547,7 @@ def write_patches(output: Path | None, checkout: Path, base: str, head: str, com
     for stem, label, command in sources:
         shown = "git " + " ".join(command)
         try:
-            completed = COMMAND_HELPERS.run_bounded(["git", *command], binary=True)
+            completed = COMMAND_HELPERS.run_bounded(["git", *command], binary=True, env=patch_environment())
         except (OSError, subprocess.TimeoutExpired) as exc:
             raise GateError(f"{shown} failed: {exc}") from exc
         if completed.returncode != 0:

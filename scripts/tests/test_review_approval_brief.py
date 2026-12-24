@@ -783,6 +783,24 @@ class BriefTests(unittest.TestCase):
                 run_git(self.repository, "config", "--unset", key)
                 self.assertEqual(identity, expected)
 
+    def test_the_patch_identity_ignores_the_user_diff_context_width(self):
+        gate = load_gate()
+        self.addCleanup(os.chdir, os.getcwd())
+        os.chdir(self.repository)
+        lines = [f"line {number}\n" for number in range(20)]
+        self.write("context.txt", "".join(lines))
+        run_git(self.repository, "add", "-A")
+        run_git(self.repository, "commit", "-q", "-m", "feat: add a context file")
+        base = run_git(self.repository, "rev-parse", "HEAD").stdout.strip()
+        lines[10] = "changed\n"
+        self.write("context.txt", "".join(lines))
+        run_git(self.repository, "commit", "-q", "-am", "fix: change one line")
+        change = run_git(self.repository, "rev-parse", "HEAD").stdout.strip()
+        expected = gate.patch_id(base, change, verbatim=True)
+        with mock.patch.dict(os.environ, {"GIT_DIFF_OPTS": "--unified=0"}):
+            self.assertEqual(expected, gate.patch_id(base, change, verbatim=True))
+
+
     def object_id(self, *arguments: str, data: bytes = b"") -> str:
         return subprocess.run(["git", *arguments], cwd=self.repository, input=data, capture_output=True, check=True).stdout.decode().strip()
 
