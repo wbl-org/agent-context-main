@@ -216,6 +216,16 @@ class MainRevertTests(TrivialMergeTestCase):
         self.assert_pushed("task:main")
         self.assertEqual(self.record(merge)["kind"], "trivial-merge")
 
+    def test_a_light_removal_of_own_lines_stays_approved_once_on_main(self):
+        self.assertEqual(self.approve_with(self.commit(self.clone, NOTES, "intro\n", "docs: intro"), "--review", "light").returncode, 0)
+        self.assert_pushed()
+        self.commit(self.clone, NOTES, "intro\nsentence\n", "docs: add a sentence")
+        removal = self.commit(self.clone, NOTES, "intro\n", "docs: drop the sentence")
+        self.assertEqual(self.approve_with("--range", "origin/main..HEAD", "--review", "light").returncode, 0)
+        self.assert_pushed()
+        self.assertEqual(self.gate("status", removal).returncode, 0)
+        self.assertEqual(self.status(removal)["tier"], "light")
+
     def test_a_file_turned_folder_or_a_submodule_bump_is_read_without_error(self):
         self.assertEqual(self.approve_with(self.commit(self.clone, "docs/x.md", "file\n", "docs: x"), "--review", "light").returncode, 0)
         self.assert_pushed()

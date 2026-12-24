@@ -1275,7 +1275,8 @@ def _losses(commit: str, remote: str) -> list[str]:
     keeps, every such change that its parent holds and it no longer does
     (``change_kept``), from the newest down to the first one it keeps: a revert,
     or a squash made by a soft reset onto a newer remote. Work only on another
-    branch, or that the parent already lost, is not counted. Only the first
+    branch, or that the parent already lost, is not counted, and a commit the
+    default branch already holds takes nothing away. Only the first
     ``LOSS_PATH_LIMIT`` paths are read; the message says how many more there are.
     """
     parents = commit_parents(commit)
@@ -1289,10 +1290,12 @@ def _losses(commit: str, remote: str) -> list[str]:
             source = git("--literal-pathspecs", "rev-list", "-n", "1", *parents[1:], "--not", parents[0], "--", path).stdout.strip()
             found.append(f"may drop {path}, changed by {(source or parents[1])[:12]}")
         return found + unchecked(dropped)
-    if not parents:
+    tips = default_branch_tips(remote)
+    # A commit the default branch already holds takes nothing more away from it: its own branch's work is there too.
+    if not parents or not tips or not git("rev-list", "-n", "1", commit, "--not", *tips).stdout.strip():
         return []
     found = []
-    limit, tips = str(LOSS_HISTORY_LIMIT), default_branch_tips(remote)
+    limit = str(LOSS_HISTORY_LIMIT)
     for path in paths[:LOSS_PATH_LIMIT]:
         # Default history simplification lists a merge only when it differs from every parent: when it wrote the path.
         history = git("--literal-pathspecs", "rev-list", "-n", limit, parents[0], "--", path).stdout.split()
