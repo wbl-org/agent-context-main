@@ -15,7 +15,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: derived-repository-release-wbl-org/agent-context-main
+  group: derived-repository-wbl-org/agent-context-main
   cancel-in-progress: false
 
 jobs:
