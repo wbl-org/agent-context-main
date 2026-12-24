@@ -720,14 +720,17 @@ def _indent_width(line: str) -> int:
 
 
 def _unlink_withheld_targets_text(source_path: str, text: str, published: "Callable[[str], bool]") -> str:
-    """Replace each Markdown image or link to a withheld path by its text, outside code.
+    """Replace each Markdown image or link to a withheld path by its text.
+
+    Fenced code blocks and code spans are left unchanged; an indented code block
+    is not recognized, so a link in one is reduced like any other.
 
     A fence closes on a fence of the same character at least as long as the one
-    that opened it, or on a non-blank line with fewer `>` markers than its
+    that opened it with only whitespace after it, or on a non-blank line with fewer `>` markers than its
     opening line, or, for a fence opened on a list marker line outside a
     blockquote, indented less than the item's content. Any other fence stays
     open until its closing fence, which only keeps more text unchanged. A code
-    span is delimited by equal backtick runs.
+    span is delimited by equal backtick runs on one line.
     """
 
     lines = text.splitlines(keepends=True)
