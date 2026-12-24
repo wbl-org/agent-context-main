@@ -163,9 +163,9 @@ PATCH_PART_LINES = 1_500
 PATCH_TOTAL_BYTES = 16 * 1024 * 1024
 PATCH_LONG_LINE = 2_000
 # Porcelain `git diff` and `git show` follow the user's Git settings and working directory: `diff.relative` from a
-# subdirectory and `diff.ignoreSubmodules` drop paths. A path list passes these; a patch file also pins prefixes,
-# context, blank context lines, file order and submodule format to Git's defaults, and widens `--stat` so that
-# no path name is cut.
+# subdirectory and `diff.ignoreSubmodules` drop paths, so `git()` passes these options to every `diff`, `show` and
+# `diff-tree`. A patch file also pins prefixes, context, blank context lines, file order and submodule format to
+# Git's defaults, and widens `--stat` so that no path name is cut.
 PATH_LIST_OPTIONS = ("--no-relative", "--ignore-submodules=none")
 PATCH_CONFIG = ("-c", "diff.suppressBlankEmpty=false")
 PATCH_OPTIONS = (
@@ -210,6 +210,8 @@ COMMAND_HELPERS = _load_sibling("script_helpers.py", "review_gate_command_helper
 
 
 def git(*arguments: str, check: bool = True) -> subprocess.CompletedProcess:
+    if arguments[:1] in (("diff",), ("show",), ("diff-tree",)):
+        arguments = (arguments[0], *PATH_LIST_OPTIONS, *arguments[1:])
     return COMMAND_HELPERS.run_git(None, *arguments, error=GateError, check=check)
 
 
@@ -243,9 +245,9 @@ def changed_paths(commit: str) -> list[str]:
     """
     parents = git("rev-list", "--parents", "-n", "1", commit).stdout.split()[1:]
     if parents:
-        output = git("diff", *PATH_LIST_OPTIONS, "-z", "--name-only", "--no-renames", parents[0], commit).stdout
+        output = git("diff", "-z", "--name-only", "--no-renames", parents[0], commit).stdout
     else:
-        output = git("diff-tree", "--ignore-submodules=none", "-z", "--no-commit-id", "--name-only", "-r", "--root", commit).stdout
+        output = git("diff-tree", "-z", "--no-commit-id", "--name-only", "-r", "--root", commit).stdout
     return _nul_paths(output)
 
 
@@ -934,7 +936,7 @@ def merge_written_paths(commit: str) -> list[str] | None:
     `--remerge-diff` compares the merge with a fresh automatic merge of its
     parents, so what a parent already holds is not listed.
     """
-    shown = git("show", "--no-show-signature", *PATH_LIST_OPTIONS, "-z", "--format=", "--name-only", "--no-renames", "--remerge-diff", commit, check=False)
+    shown = git("show", "--no-show-signature", "-z", "--format=", "--name-only", "--no-renames", "--remerge-diff", commit, check=False)
     return _nul_paths(shown.stdout) if shown.returncode == 0 else None
 
 
@@ -1258,7 +1260,7 @@ def review_scope(commits: list[str], bundle: Path, context_supplied: bool) -> st
     for commit in commits:
         parents = git("rev-list", "--parents", "-n", "1", commit).stdout.split()[1:]
         base = parents[0] if parents else EMPTY_TREE
-        fields = iter(_nul_paths(git("diff", "--no-ext-diff", *PATH_LIST_OPTIONS, "--name-status", "-z", "--find-renames", base, commit).stdout))
+        fields = iter(_nul_paths(git("diff", "--no-ext-diff", "--name-status", "-z", "--find-renames", base, commit).stdout))
         inventory.append(f"- {commit}:")
         for status in fields:
             names = [next(fields)]
@@ -1266,7 +1268,7 @@ def review_scope(commits: list[str], bundle: Path, context_supplied: bool) -> st
                 names.append(next(fields))
             paths.update(names)
             inventory.append(f"  - {status}: " + " -> ".join(json.dumps(name, ensure_ascii=False) for name in names))
-        for record in _nul_paths(git("diff", "--no-ext-diff", "--no-textconv", *PATH_LIST_OPTIONS, "--numstat", "-z", "--no-renames", base, commit).stdout):
+        for record in _nul_paths(git("diff", "--no-ext-diff", "--no-textconv", "--numstat", "-z", "--no-renames", base, commit).stdout):
             a, d, _ = record.split("\t", 2)
             if a == "-" or d == "-":
                 binary = True
@@ -1345,7 +1347,7 @@ def build_brief(args: argparse.Namespace) -> tuple[str, dict[str, object]]:
         for relative, body in files
         if not (files_root / relative).is_file() or canonical_bytes((files_root / relative).read_bytes()) != body
     ]
-    range_paths = set(_nul_paths(git("diff", *PATH_LIST_OPTIONS, "-z", "--name-only", "--no-renames", base, head).stdout)) if in_agent_context else set()
+    range_paths = set(_nul_paths(git("diff", "-z", "--name-only", "--no-renames", base, head).stdout)) if in_agent_context else set()
     in_range = [relative for relative in changed if relative in range_paths]
     outside = [relative for relative in changed if relative not in range_paths]
     comparison = "the checkout" if in_agent_context else "that Agent Context checkout"
