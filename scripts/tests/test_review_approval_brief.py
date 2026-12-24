@@ -581,7 +581,7 @@ class BriefTests(unittest.TestCase):
         self.assertEqual(merge_patch.read_bytes(), self.show(merge, "--cc"))
         self.assertIn(b"diff --cc docs/guide.md\n", merge_patch.read_bytes())
         text = (self.directory / "brief.md").read_text(encoding="utf-8")
-        self.assertIn(f"`{merge[:12]}` merge, combined diff (`git show", text)
+        self.assertIn(f"`{merge[:12]}` merge, combined diff (`git -c diff.suppressBlankEmpty=false show", text)
         self.assertIn("check its paths in Review scope against the whole change.", text)
 
     def test_brief_splits_a_large_patch_into_listed_parts(self):
@@ -600,7 +600,7 @@ class BriefTests(unittest.TestCase):
             self.assertLessEqual(len(content), 60_000, path.name)
             self.assertLessEqual(content.count(b"\n"), 1_500, path.name)
         text = output.read_text(encoding="utf-8")
-        self.assertIn(f"- `{large[:12]}` (`git show", text)
+        self.assertIn(f"- `{large[:12]}` (`git -c diff.suppressBlankEmpty=false show", text)
         self.assertIn("), 3 parts:\n", text)
         for path in parts:
             self.assertIn(f"  - `{path}` (", text)
@@ -686,7 +686,7 @@ class BriefTests(unittest.TestCase):
         )
         self.assertEqual(left_out, ["git -c diff.suppressBlankEmpty=false diff " + " ".join(PATCH_OPTIONS) + f" --stat --patch {base} {head}"])
         self.assertIn(
-            f"- Left out: whole change `{base[:12]}..{head[:12]}`, the net diff, which also holds any commit of the range not listed above (`git diff",
+            f"- Left out: whole change `{base[:12]}..{head[:12]}`, the net diff, which also holds any commit of the range not listed above (`git -c diff.suppressBlankEmpty=false diff",
             text,
         )
         self.assertIn("300 bytes), past the 2700-byte total of patch files.", text)
