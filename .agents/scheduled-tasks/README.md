@@ -29,7 +29,7 @@ There is no jitter key: the desktop app delays every task by a few minutes after
 
 ## Installation
 
-Every setup run that selects Claude, and every Claude session sync, installs the tasks that hold a `task.json` in the Agent Context checkout and of each application checkout recorded with `-ClaudeRepositoryCheckouts`; `../../setup/claude-local/README.md` describes the procedure, and [`claude_scheduled_tasks.py`](../../setup/claude-local/claude_scheduled_tasks.py) implements it.
+Every setup run that selects Claude, and every Claude session sync, installs the tasks that hold a `task.json` in the Agent Context checkout and of each application checkout recorded with `-ClaudeRepositoryCheckouts`; [`../../setup/claude-local/README.md`](../../setup/claude-local/README.md#scheduled-tasks) describes the procedure, and [`claude_scheduled_tasks.py`](../../setup/claude-local/claude_scheduled_tasks.py) implements it.
 
 ## Tasks
 

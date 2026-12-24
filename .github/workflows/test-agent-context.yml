@@ -4,9 +4,10 @@ name: Test Agent Context
 # triggers stated in docs/runtime-profiles/local-agent-baseline.md (the `on:`
 # block below), on the self-hosted runner so it spends no hosted Actions minutes; Check Agent Context runs the other checks. Pushes and
 # pull requests run only the tests that cover their changes; the nightly run,
-# and a dispatched run without a base, run them all. The Windows setup suite
-# requires a separate trusted dispatch: this untrusted job never receives an
-# Actions write token.
+# and a dispatched run without a base, run them all. The Windows setup suites
+# run locally (`python scripts/run_checks.py --check powershell-tests` on
+# Windows), since check-setup-platforms.yml stays disabled; this untrusted job
+# never receives an Actions write token.
 
 # A dispatched run names its base, which the pre-push gate of
 # scripts/review_approval.py reads to accept a main push of tested code; other
@@ -90,8 +91,9 @@ jobs:
           fi
           echo "BASE=$BASE" >> "$GITHUB_ENV"
 
-      # The Windows setup suite needs a separate trusted dispatch. Never grant
-      # an Actions write token to a job executing pull-request code.
+      # The Windows setup suites run locally (check-setup-platforms.yml stays
+      # disabled). Never grant an Actions write token to a job executing
+      # pull-request code.
       - name: Run the tests that cover the changes
         shell: bash
         env:

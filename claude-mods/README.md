@@ -30,7 +30,7 @@ Claude Code tells a session neither which file defined an agent nor its turn lim
 - **Limits**: a resume, which would start a new turn count, a teammate, which has none, and a workflow or remote run, whose report the engine never shows the mod, are refused.
 - **Incomplete runs**: a report cut at the turn limit, failed, stopped or empty starts with `INCOMPLETE:`, so it is never a review verdict.
 - `ac-reviewer` and `ac-tester` are refused with the bound type to use.
-- **Reviewer limit**: the limit was set from measured reviews, so that one reviewer fits most full-tier ranges. A range that still hits it is split as the large-range rule says.
+- **Reviewer limit**: the limit was set from measured reviews, so that one reviewer fits most full-tier ranges. A range that still hits it is split as the [large-range rule](../setup/claude-local/README.md#bounded-review-handoff) says.
 
 Both default to Sonnet at medium effort, so [`agent-model-guard`](#agent-model-guard) asks for neither; the parent's `model` argument overrides the model. The tester's Bash can modify files, so it is not a filesystem sandbox: permission rules still apply. Without the mod, the two types do not exist and reviews use the item-6 subagent of [`docs/review-workflows.md`](../docs/review-workflows.md). The mod's hooks run in the user tier: a managed plugin that skips them also leaves the types unregistered.
 

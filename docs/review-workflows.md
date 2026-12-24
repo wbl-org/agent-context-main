@@ -33,7 +33,7 @@ Check existing behavior the change can affect, consumers outside the diff includ
 
 #### Bounded Claude review handoff
 
-Applies only when `bounded-roles:reviewer` is listed; otherwise Claude uses the item-6 subagent above. Its procedure is in the Claude setup guide.
+Applies only when `bounded-roles:reviewer` is listed; otherwise Claude uses the item-6 subagent above. Its procedure is in the [Claude setup guide](../setup/claude-local/README.md#bounded-review-handoff).
 
 ### Repeat-until-clean review loop
 
