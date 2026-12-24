@@ -366,11 +366,13 @@ def declares_dependencies(manifest: Path) -> bool:
 
 
 def local_dependencies(manifest: Path) -> list[str]:
-    """The dependencies of `manifest` taken from a local path, such as `file:../shared` or `link:./lib`.
+    """The dependencies of `manifest` taken from a local path, such as `file:../shared` or `link:./lib`, in its
+    dependency sections or in its `overrides`, `resolutions` or `pnpm.overrides`, however nested.
 
-    npm links such a dependency to the folder of the worktree that installs it,
-    so a store entry shared with the other worktrees would hand them that
-    worktree's source.
+    npm links a local folder to the worktree that installs it, so a store entry
+    shared with the other worktrees would hand them that worktree's source; a
+    local tarball is blocked too, since the store fingerprint covers only the
+    manifests, not the tarball's content.
     """
     try:
         content = json.loads(manifest.read_text(encoding="utf-8-sig"))
@@ -378,11 +380,19 @@ def local_dependencies(manifest: Path) -> list[str]:
         return []
     if not isinstance(content, dict):
         return []
-    names = []
-    for key in DEPENDENCY_KEYS:
-        section = content.get(key)
-        if isinstance(section, dict):
-            names += [name for name, spec in section.items() if isinstance(spec, str) and LOCAL_SPEC.match(spec.strip())]
+    names: list[str] = []
+
+    def collect(section: object, depth: int = 0) -> None:
+        if not isinstance(section, dict) or depth > 20:
+            return
+        for name, spec in section.items():
+            if isinstance(spec, str) and LOCAL_SPEC.match(spec.strip()):
+                names.append(name)
+            collect(spec, depth + 1)
+
+    pnpm = content.get("pnpm")
+    for section in [*(content.get(key) for key in (*DEPENDENCY_KEYS, "overrides", "resolutions")), pnpm.get("overrides") if isinstance(pnpm, dict) else None]:
+        collect(section)
     return sorted(set(names))
 
 

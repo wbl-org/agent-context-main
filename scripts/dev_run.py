@@ -980,6 +980,7 @@ def publish(args: argparse.Namespace) -> tuple[dict[str, object], int]:
     store_root = snapshot_store_root(snapshot) or root
     store = configured_store(store_root)
     receipt_path = snapshot / "receipt.json"
+    original_receipt_path = receipt_path
     if store is not None:
         scope = PurePosixPath(json.loads(receipt_path.read_text(encoding="utf-8"))["target"])
         if not all(path.is_relative_to(scope) for path in logical):
@@ -1021,6 +1022,12 @@ def publish(args: argparse.Namespace) -> tuple[dict[str, object], int]:
             return report, 1
     paths = [path.as_posix() for path in logical]
     report["publication"] = store.publish(receipt_path, paths, args.message, run_id=report["runId"])
+    if receipt_path != original_receipt_path:
+        # The original snapshot remembers what its moved files published, so that its next publication expects them.
+        published = json.loads(receipt_path.read_text(encoding="utf-8")).get("published", {})
+        original = json.loads(original_receipt_path.read_text(encoding="utf-8"))
+        original["published"] = {**original.get("published", {}), **{path: published[path] for path in paths if path in published}}
+        original_receipt_path.write_text(json.dumps(original), encoding="utf-8")
     return report, 0
 
 

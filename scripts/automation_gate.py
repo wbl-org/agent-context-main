@@ -117,14 +117,27 @@ def attempted(api: GitHubApi, workflow: str, candidates: list[str], since: datet
 
 
 def references(text: str, number: int, repository: str) -> bool:
-    """Whether `text` refers to issue `number` of `repository`: a bare `#N`, or `owner/name#N` or a GitHub issue or pull
-    request link that names that repository; `wbl-org/agent-context-logs#12` refers to another repository's issue."""
-    if re.search(rf"(?<![\w/.-])#{number}(?![0-9])", text):
-        return True
-    qualified = re.finditer(
-        rf"(?<![\w.-])([\w.-]+/[\w.-]+)#{number}(?![0-9])|github\.com/([\w.-]+/[\w.-]+)/(?:issues|pull)/{number}(?![0-9])", text
-    )
-    return any(same_repository(match.group(1) or match.group(2), repository) for match in qualified)
+    """Whether `text` refers to issue `number` of `repository`: a bare `#N`, also in a list such as `#11/#12` or
+    `#11-#12` and as `issue#N` or `PR#N`; `name#N` with the repository's own name; `owner/name#N` or a GitHub issue or
+    pull request link that names that repository; or a relative `/issues/N` link. `wbl-org/agent-context-logs#12` and
+    `agent-context-ui#12` refer to another repository's issue."""
+    name = repository.rsplit("/", 1)[-1].lower()
+    for match in re.finditer(rf"#{number}(?![0-9])", text):
+        # A bounded look back: a repository name is short, and a whole body searched per match would be quadratic.
+        before = text[max(0, match.start() - 300) : match.start()]
+        chain = re.search(r"#\d+(?:[/-]#\d+)*[/-]\Z", before)
+        if chain:
+            before = before[: chain.start()]
+        token = re.search(r"[\w./-]*\Z", before).group(0)
+        if not token:
+            return True
+        if "/" in token:
+            if re.fullmatch(r"[\w.-]+/[\w.-]+", token) and same_repository(token, repository):
+                return True
+        elif token.lower() in ("issue", "issues", "pr", "pull", name):
+            return True
+    links = re.finditer(rf"(?:github\.com/(?:repos/)?([\w.-]+/[\w.-]+))?/(?:issues|pull)/{number}(?![0-9])", text)
+    return any(match.group(1) is None or same_repository(match.group(1), repository) for match in links)
 
 
 def issue_refusal(issue: dict[str, Any], pulls: list[dict[str, Any]], active: set[int], repository: str) -> str | None:

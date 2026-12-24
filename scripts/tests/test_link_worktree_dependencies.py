@@ -560,9 +560,10 @@ class LinkWorktreeDependenciesTests(unittest.TestCase):
         self.assertFalse(self.worktree_folder.exists())
 
     def test_a_local_path_dependency_blocks_every_install(self):
-        for spec in ("file:../shared", "link:./lib", "../shared", "portal:../shared"):
-            with self.subTest(spec=spec):
-                manifest = {"dependencies": {"left-pad": "~1.3.0"}, "devDependencies": {"shared": spec}}
+        for spec, place in (("file:../shared", "devDependencies"), ("link:./lib", "devDependencies"), ("../shared", "devDependencies"),
+                            ("portal:../shared", "devDependencies"), ("file:../shared", "overrides"), ("file:../shared", "resolutions")):
+            with self.subTest(spec=spec, place=place):
+                manifest = {"dependencies": {"left-pad": "~1.3.0"}, place: {"shared": spec}}
                 (self.worktree / "package.json").write_text(json.dumps(manifest) + "\n", encoding="utf-8")
 
                 entry = self.folder(self.run_script("apply", code=1))

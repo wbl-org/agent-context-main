@@ -125,8 +125,11 @@ class EvidenceReaderTests(EvidenceStoreTestCase):
         self.assertEqual([], result["pending"])
         self.assertNotEqual(stale["head"], result["evidence"]["head"])
 
+    def remote_text(self, path: str) -> str:
+        return subprocess.run(self.remote_git_command("show", f"main:{path}"), capture_output=True, check=True).stdout.decode("utf-8")
+
     def run_record(self, head: str) -> str:
-        record = json.loads((ROOT / "templates/development/run.json").read_text())
+        record = json.loads((ROOT / "templates/development/run.json").read_text(encoding="utf-8"))
         record.update(runId=RUN, startedAt="2026-10-23T12:00:00Z", completedAt="2026-10-23T12:01:00Z",
                       workflow="agent-context-maintainer", mode="mutation", runtimeProfile="codex-local",
                       planPath=f"plans/{RUN}/implementation-plan.md", repositoryStatus="repository-complete",
@@ -153,7 +156,7 @@ class EvidenceReaderTests(EvidenceStoreTestCase):
         code, output = self.publish_with_dev_run(plan, record)
         self.assertEqual(2, code, output)
         self.assertIn(f"concurrent evidence conflict: {plan_path}", output)
-        self.assertEqual(newer, self.remote_git("show", f"main:{plan_path}") + "\n")
+        self.assertEqual(newer, self.remote_text(plan_path))
         self.assertNotIn(f"{TARGET}/runs/{RUN}.json", self.remote_git("ls-tree", "-r", "--name-only", "main"))
 
     def test_a_moved_plan_that_only_this_snapshot_changed_publishes_with_its_record(self):
@@ -168,7 +171,12 @@ class EvidenceReaderTests(EvidenceStoreTestCase):
         record = self.write(snapshot, f"{TARGET}/runs/{RUN}.json", self.run_record(snapshot["head"]))
         code, output = self.publish_with_dev_run(plan, record)
         self.assertEqual(0, code, output)
-        self.assertEqual(amended, self.remote_git("show", f"main:{plan_path}") + "\n")
+        self.assertEqual(amended, self.remote_text(plan_path))
+        again = amended.replace("amended here?", "amended twice?")
+        self.write(snapshot, plan_path, again)
+        code, output = self.publish_with_dev_run(plan, record)
+        self.assertEqual(0, code, output)
+        self.assertEqual(again, self.remote_text(plan_path))
 
     def test_os_lock_is_released_when_the_holding_process_exits(self):
         lock = self.base / "process.lock"
