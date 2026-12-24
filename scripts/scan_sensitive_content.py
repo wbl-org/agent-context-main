@@ -428,7 +428,10 @@ def read_text(path: Path) -> str | None:
 
 
 # The user's own attributes file, big-file threshold or default diff driver (of a path without a `diff` attribute)
-# would mark text files binary, or binary files text, and change which lines count as added.
+# would mark text files binary, or binary files text, and change which lines count as added. A working-tree scan
+# also loses the user's `text`, `eol` and `filter` attributes, so a CRLF file under a global `* text=auto` can show
+# every line as added; that only adds findings, while keeping them would let a user filter or diff attribute hide
+# added content. `review_approval.py` holds an equal copy, which a test keeps equal.
 DIFF_CONFIG = ("-c", "core.attributesFile=", "-c", "core.bigFileThreshold=512m", "-c", "diff.default.binary=auto")
 
 
