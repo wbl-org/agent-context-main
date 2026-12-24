@@ -796,6 +796,26 @@ class CommandLineTests(unittest.TestCase):
             git(self.root, "config", key, value)
         self.assertEqual(expected, scanner.commit_added_lines(self.root / "scripts", [base], head))
 
+    def test_working_tree_added_lines_from_a_subdirectory_read_the_top_level(self):
+        self.init_repository()
+        self.write("sub/wide.ps1", utf16("first\r\n"))
+        self.write("notes.txt", "one\n")
+        base = self.commit_all("docs: base")
+        self.write("sub/wide.ps1", utf16("first\r\n" + SAMPLES["secret-assignment"] + "\r\n"))
+        self.write("notes.txt", "one\n" + SAMPLES["github-token"] + "\n")
+        self.write("sub/untracked.txt", SAMPLES["signed-url"] + "\n")
+        expected = {
+            "notes.txt": [(2, SAMPLES["github-token"])],
+            "sub/untracked.txt": [(1, SAMPLES["signed-url"])],
+            "sub/wide.ps1": [(2, SAMPLES["secret-assignment"])],
+        }
+        self.assertEqual(expected, scanner.added_lines(self.root, base))
+        git(self.root, "config", "diff.relative", "true")
+        self.assertEqual(expected, scanner.added_lines(self.root / "sub", base))
+        code, output, _ = run("scan", "--base", base, "--repository-root", str(self.root / "sub"))
+        self.assertEqual(1, code)
+        self.assertEqual({"notes.txt", "sub/untracked.txt", "sub/wide.ps1"}, {finding["path"] for finding in json.loads(output)["findings"]})
+
     def test_scan_base_reads_every_added_line(self):
         self.init_repository()
         self.write("committed.txt", f"export API_TOKEN={VALUE}\n")

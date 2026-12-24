@@ -442,6 +442,11 @@ def _git(root: Path, *arguments: str) -> str:
     return _git_bytes(root, *arguments).decode("utf-8", "replace")
 
 
+def repository_top(root: Path) -> Path:
+    """The top level of the working tree that holds `root`."""
+    return Path(_git(root, "rev-parse", "--show-toplevel").strip())
+
+
 def _diff_path(header: str) -> str | None:
     """Return the path of a `+++ b/<path>` header, or None for `/dev/null`.
 
@@ -594,8 +599,10 @@ def added_lines(root: Path, base: str, head: str | None = None) -> dict[str, lis
     A file that Git diffs as binary but that decodes as text, such as a UTF-16
     one, gets the lines its decoded versions add. Untracked entries that are
     not regular files, such as a nested repository or a symbolic link, are
-    skipped.
+    skipped. Paths are relative to the repository top level, from which the
+    working tree is read, even when `root` is a subdirectory.
     """
+    root = repository_top(root)
     revisions = [base, head] if head else [base]
     # Explicit prefixes keep the `+++ b/<path>` header under `diff.noprefix` or `diff.mnemonicPrefix`;
     # `--no-relative` keeps the paths outside a subdirectory `root` under `diff.relative`; an empty order file keeps a

@@ -665,6 +665,16 @@ class CommandLineTests(unittest.TestCase):
         self.assertEqual((1, 1), (code, report["checkedFiles"]))
         self.assertEqual(["tests/test_orders.py"], [item["path"] for item in report["findings"]])
 
+    def test_a_subdirectory_checkout_checks_the_whole_working_tree(self):
+        self.write("tests/test_orders.py", "value = 1  # note\n")
+        self.write("src/tool.py", "value = 2\n")
+        for setting in ("true", "false"):
+            with self.subTest(diff_relative=setting):
+                git(self.root, "config", "diff.relative", setting)
+                code, report, _ = run("--repository", str(self.root / "src"), "--base", self.base)
+                self.assertEqual((1, 2), (code, report["checkedFiles"]))
+                self.assertEqual([("tests/test_orders.py", 1, "test-comment")], [(item["path"], item["line"], item["rule"]) for item in report["findings"]])
+
     def test_a_committed_utf16_file_is_checked_like_the_working_tree(self):
         (self.root / "tests").mkdir()
         (self.root / "tests" / "test_wide.py").write_bytes("value = 1  # note\n".encode("utf-16"))
