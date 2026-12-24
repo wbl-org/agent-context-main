@@ -781,6 +781,7 @@ class CommandLineTests(unittest.TestCase):
         self.write("scripts/tool.py", "x = 1\n")
         self.write("indent.txt", "1\n2\na\n\nb\n3\n4\n")
         self.write("moved.txt", "a\nb\nc\n")
+        self.write("docs/wide.ps1", utf16("first\r\n"))
         base = self.commit_all("docs: base")
         lines = [f"line {number}\n" for number in range(10)]
         lines[2] = SAMPLES["github-token"] + "\n"
@@ -788,6 +789,7 @@ class CommandLineTests(unittest.TestCase):
         self.write("docs/notes.txt", "".join(lines))
         self.write("indent.txt", "1\n2\na\n\nb\na\n\nb\n3\n4\n")
         self.write("moved.txt", "c\na\nb\n")
+        self.write("docs/wide.ps1", utf16("first\r\n" + SAMPLES["secret-assignment"] + "\r\n"))
         git(self.root, "add", "--all")
         git(self.root, "update-index", "--add", "--cacheinfo", f"160000,{base},vendor")
         git(self.root, "commit", "--quiet", "-m", "docs: change the notes")
@@ -796,6 +798,7 @@ class CommandLineTests(unittest.TestCase):
         self.assertEqual(
             {
                 "docs/notes.txt": [(3, SAMPLES["github-token"]), (6, "changed")],
+                "docs/wide.ps1": [(2, SAMPLES["secret-assignment"])],
                 "indent.txt": [(5, "b"), (6, "a"), (7, "")],
                 "moved.txt": [(1, "c")],
                 "vendor": [(1, f"Subproject commit {base}")],
