@@ -587,14 +587,11 @@ class FakeStore:
         self.synced: list[str] = []
         self.remote: dict[str, str] = {}
 
-    def entries(self, head: str, scope: str) -> dict[str, tuple[str, str]]:
-        return {}
-
     def sync(self, target: str) -> dict:
         self.synced.append(target)
         root = self.base / "resynced"
         root.mkdir()
-        (root / "receipt.json").write_text(json.dumps({"target": target, "head": "f" * 40}), encoding="utf-8")
+        (root / "receipt.json").write_text(json.dumps({"target": target}), encoding="utf-8")
         for logical, text in self.remote.items():
             published = root.joinpath(*logical.split("/"))
             published.parent.mkdir(parents=True, exist_ok=True)
@@ -629,7 +626,7 @@ class PublishTests(unittest.TestCase):
         self.addCleanup(self.temporary.cleanup)
 
     def write_receipt(self, target: str) -> None:
-        (self.snapshot / "receipt.json").write_text(json.dumps({"target": target, "head": "f" * 40}), encoding="utf-8")
+        (self.snapshot / "receipt.json").write_text(json.dumps({"target": target}), encoding="utf-8")
 
     def publish(self, *arguments: str) -> tuple[int, dict]:
         output = io.StringIO()
