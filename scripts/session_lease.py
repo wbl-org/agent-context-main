@@ -42,6 +42,7 @@ import json
 import math
 import os
 import re
+import secrets
 import subprocess
 import sys
 import time
@@ -410,7 +411,20 @@ def holder_state(lease: dict, now: float | None = None) -> tuple[bool, str]:
 
 def read_lease(path: Path) -> dict | None:
     """The lease at `path`, or None when there is none; an unreadable one raises LeaseError."""
-    return machine_lock.read_json_object(path, f"lease {path}", LeaseError)
+    for attempt in range(20):
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+        except FileNotFoundError:
+            return None
+        except PermissionError:
+            time.sleep(0.05)  # Windows, while the file is being replaced
+            continue
+        except (OSError, ValueError) as error:
+            raise LeaseError(f"unreadable lease {path}: {error}") from error
+        if not isinstance(data, dict):
+            raise LeaseError(f"unreadable lease {path}: not an object")
+        return data
+    raise LeaseError(f"lease {path} stayed locked")
 
 
 def _describe(lease: dict, now: float | None = None) -> dict:
@@ -438,11 +452,31 @@ def _guard(path: Path) -> Iterator[None]:
 
 
 def _write(path: Path, lease: dict) -> None:
-    machine_lock.write_json_atomic(path, lease, WRITE_PATIENCE_SECONDS)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = path.with_name(f"{path.name}.{secrets.token_hex(6)}.tmp")
+    temporary.write_text(json.dumps(lease, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    deadline = time.monotonic() + WRITE_PATIENCE_SECONDS
+    while True:
+        try:
+            os.replace(temporary, path)
+            return
+        except PermissionError:
+            if time.monotonic() >= deadline:
+                temporary.unlink(missing_ok=True)
+                raise
+            time.sleep(0.05)
 
 
 def _unlink(path: Path) -> None:
-    machine_lock.unlink_patiently(path, WRITE_PATIENCE_SECONDS)
+    deadline = time.monotonic() + WRITE_PATIENCE_SECONDS
+    while True:
+        try:
+            path.unlink(missing_ok=True)
+            return
+        except PermissionError:
+            if time.monotonic() >= deadline:
+                raise
+            time.sleep(0.05)
 
 
 def _session(session: str) -> str:

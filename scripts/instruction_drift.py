@@ -615,7 +615,7 @@ def same_value(expected: object, actual: object) -> bool:
 
 
 def same_keys(expected: object, actual: object) -> bool:
-    """A whole object leaf (a marketplace entry or an empty object) holds exactly the fragment's keys, at every depth."""
+    """A whole object leaf (a marketplace entry) holds exactly the fragment's keys, at every depth."""
     if isinstance(expected, dict) and isinstance(actual, dict):
         return set(expected) == set(actual) and all(same_keys(value, actual[key]) for key, value in expected.items())
     return True
