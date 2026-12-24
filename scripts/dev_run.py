@@ -930,6 +930,26 @@ def check_handoff(
             result.update(valid=False, errors=[f"local handoff check failed: {(handoff.stdout + handoff.stderr).strip()[-2000:]}"])
 
 
+def moved_file_conflicts(store, original: dict, files: list[Path], logical: list[PurePosixPath], copies: list[Path]) -> None:
+    """Refuse to move a file over a newer version that another writer published after its own snapshot.
+
+    `original` is the receipt of the snapshot that holds `files`; `copies` are their places in the fresh snapshot. A
+    copy whose bytes differ both from what the original snapshot expected there (its published bytes, else its head's)
+    and from the local file is a concurrent write, which the move would otherwise replace without a conflict, since the
+    publication then compares the candidate with the fresh snapshot's head.
+    """
+    from evidence_store import EvidenceError, blob_id, logical_path
+
+    expected = {path: blob for path, (_, blob) in store.entries(original["head"], logical_path(original["target"])).items()}
+    expected.update(original.get("published", {}))
+    for path, relative, copy in zip(files, logical, copies):
+        if not copy.is_file():
+            continue
+        current = blob_id(copy.read_bytes())
+        if current not in (expected.get(relative.as_posix()), blob_id(path.read_bytes())):
+            raise EvidenceError(f"concurrent evidence conflict: {relative.as_posix()}; local candidate preserved")
+
+
 def publish(args: argparse.Namespace) -> tuple[dict[str, object], int]:
     """Check the given run records of one run, then publish them with its plans in one commit; the store checks the plans."""
     from evidence_store import configured_store, snapshot_store_root
@@ -968,9 +988,11 @@ def publish(args: argparse.Namespace) -> tuple[dict[str, object], int]:
             targets = {target_of(path) for path in logical}
             if len(targets) != 1:
                 raise ValueError(f"files of more than one target: {sorted(map(str, targets))}")
+            original = json.loads(receipt_path.read_text(encoding="utf-8"))
             evidence = store.sync(next(iter(targets)).as_posix())
             receipt_path = Path(evidence["receipt"])
             copies = [receipt_path.parent.joinpath(*relative.parts) for relative in logical]
+            moved_file_conflicts(store, original, files, logical, copies)
             for path, copy in zip(files, copies):
                 copy.parent.mkdir(parents=True, exist_ok=True)
                 copy.write_bytes(path.read_bytes())

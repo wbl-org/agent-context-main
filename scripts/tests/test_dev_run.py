@@ -155,7 +155,7 @@ class RecordValidationTests(unittest.TestCase):
                 self.assertIn(error, self.errors(valid_record(**changes)))
 
     def test_workflow_starts_with_a_known_skill(self):
-        for workflow in ("bug-fixer -> regression-finder", "review-follow-up/pr-reviewer", "task-resolver→pr-reviewer", "regression-finder, pr-reviewer"):
+        for workflow in ("bug-fixer -> regression-finder", "review-follow-up/pr-reviewer", "task-resolver→yeet", "yeet, pr-reviewer"):
             with self.subTest(workflow=workflow):
                 self.assertEqual(self.errors(valid_record(workflow=workflow)), [])
         error = "workflow must start with a route owner or skill of .agents/routing.json or .agents/skills, not 'repo-test-writer'"
@@ -587,11 +587,14 @@ class FakeStore:
         self.synced: list[str] = []
         self.remote: dict[str, str] = {}
 
+    def entries(self, head: str, scope: str) -> dict[str, tuple[str, str]]:
+        return {}
+
     def sync(self, target: str) -> dict:
         self.synced.append(target)
         root = self.base / "resynced"
         root.mkdir()
-        (root / "receipt.json").write_text(json.dumps({"target": target}), encoding="utf-8")
+        (root / "receipt.json").write_text(json.dumps({"target": target, "head": "f" * 40}), encoding="utf-8")
         for logical, text in self.remote.items():
             published = root.joinpath(*logical.split("/"))
             published.parent.mkdir(parents=True, exist_ok=True)
@@ -626,7 +629,7 @@ class PublishTests(unittest.TestCase):
         self.addCleanup(self.temporary.cleanup)
 
     def write_receipt(self, target: str) -> None:
-        (self.snapshot / "receipt.json").write_text(json.dumps({"target": target}), encoding="utf-8")
+        (self.snapshot / "receipt.json").write_text(json.dumps({"target": target, "head": "f" * 40}), encoding="utf-8")
 
     def publish(self, *arguments: str) -> tuple[int, dict]:
         output = io.StringIO()

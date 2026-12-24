@@ -125,6 +125,51 @@ class EvidenceReaderTests(EvidenceStoreTestCase):
         self.assertEqual([], result["pending"])
         self.assertNotEqual(stale["head"], result["evidence"]["head"])
 
+    def run_record(self, head: str) -> str:
+        record = json.loads((ROOT / "templates/development/run.json").read_text())
+        record.update(runId=RUN, startedAt="2026-10-23T12:00:00Z", completedAt="2026-10-23T12:01:00Z",
+                      workflow="agent-context-maintainer", mode="mutation", runtimeProfile="codex-local",
+                      planPath=f"plans/{RUN}/implementation-plan.md", repositoryStatus="repository-complete",
+                      target={"repository": "owner/repo", "branch": "main"}, result="completed",
+                      sourceSnapshot={"instructionFingerprint": "sha256:" + "0" * 64, "processedHead": head})
+        return json.dumps(record)
+
+    def publish_with_dev_run(self, *files: Path) -> tuple[int, str]:
+        output, errors = io.StringIO(), io.StringIO()
+        with patch.object(evidence, "configured_store", return_value=self.first), patch.object(dev_run, "target_checkout", return_value=None):
+            with contextlib.redirect_stdout(output), contextlib.redirect_stderr(errors):
+                code = dev_run.main(["publish", *map(str, files), "--no-handoff", "--repository-root", str(self.first.root)])
+        return code, output.getvalue() + errors.getvalue()
+
+    def test_a_moved_plan_never_replaces_a_newer_remote_version(self):
+        plans = f"{TARGET}/plans/{RUN}"
+        plan_path = f"{plans}/implementation-plan.md"
+        snapshot = self.first.sync(plans)
+        plan = self.write(snapshot, plan_path, self.plan())
+        self.assertEqual(0, self.publish_with_dev_run(plan)[0])
+        newer = self.plan().replace("which scope?", "which scope, and which order?")
+        self.publish(self.second, self.second.sync(plans), plan_path, newer)
+        record = self.write(snapshot, f"{TARGET}/runs/{RUN}.json", self.run_record(snapshot["head"]))
+        code, output = self.publish_with_dev_run(plan, record)
+        self.assertEqual(2, code, output)
+        self.assertIn(f"concurrent evidence conflict: {plan_path}", output)
+        self.assertEqual(newer, self.remote_git("show", f"main:{plan_path}") + "\n")
+        self.assertNotIn(f"{TARGET}/runs/{RUN}.json", self.remote_git("ls-tree", "-r", "--name-only", "main"))
+
+    def test_a_moved_plan_that_only_this_snapshot_changed_publishes_with_its_record(self):
+        plans = f"{TARGET}/plans/{RUN}"
+        plan_path = f"{plans}/implementation-plan.md"
+        snapshot = self.first.sync(plans)
+        plan = self.write(snapshot, plan_path, self.plan())
+        self.assertEqual(0, self.publish_with_dev_run(plan)[0])
+        self.publish(self.second, self.second.sync(TARGET), f"{TARGET}/note.md", "unrelated\n")
+        amended = self.plan().replace("which scope?", "which scope, amended here?")
+        self.write(snapshot, plan_path, amended)
+        record = self.write(snapshot, f"{TARGET}/runs/{RUN}.json", self.run_record(snapshot["head"]))
+        code, output = self.publish_with_dev_run(plan, record)
+        self.assertEqual(0, code, output)
+        self.assertEqual(amended, self.remote_git("show", f"main:{plan_path}") + "\n")
+
     def test_os_lock_is_released_when_the_holding_process_exits(self):
         lock = self.base / "process.lock"
         code = "import os,sys; from pathlib import Path; sys.path.insert(0,sys.argv[1]); from evidence_store import CacheLock; lock=CacheLock(Path(sys.argv[2])); lock.__enter__(); print('locked',flush=True); sys.stdin.read(); os._exit(0)"
