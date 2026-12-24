@@ -547,6 +547,21 @@ class PreflightTests(unittest.TestCase):
         self.assertEqual(status, 1)
         self.assertTrue(report["needs"][0]["detail"].endswith(": JIRA_API_TOKEN"))
 
+    def test_dotenv_comments_and_backticks_read_as_the_evidence_loader(self):
+        (self.workspace / ".env").write_text(
+            'EMPTY_QUOTED="" # note\nEMPTY_BACKTICK=``\nEMPTY_SPACES="   "\nSET_BACKTICK=`fixture-value`\n'
+            "SET_AFTER_COMMENT=fixture-value # note\nSET_COLON: fixture-value\nSET_SINGLE='fixture-value'\n",
+            encoding="utf-8",
+        )
+        self.assertEqual(
+            env_preflight.dotenv_names(self.workspace / ".env"),
+            {"SET_BACKTICK", "SET_AFTER_COMMENT", "SET_COLON", "SET_SINGLE"},
+        )
+
+    def test_a_dotenv_with_a_byte_order_mark_keeps_its_first_name(self):
+        (self.workspace / ".env").write_text("FIRST_NAME=fixture-value\n", encoding="utf-8-sig")
+        self.assertEqual(env_preflight.dotenv_names(self.workspace / ".env"), {"FIRST_NAME"})
+
     def test_repository_needs_merge_with_named_needs(self):
         needs_file = self.root / "needs.json"
         needs_file.write_text(json.dumps({"repositories": {"app": {"needs": ["docker", "disk", "node"]}}}), encoding="utf-8")

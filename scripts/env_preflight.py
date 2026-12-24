@@ -358,24 +358,33 @@ def check_memory(system: System, options: argparse.Namespace) -> dict:
     )
 
 
+DOTENV_LINE = re.compile(
+    r"^\s*(?:export\s+)?([\w.-]+)(?:\s*=\s*?|:\s+?)"
+    r"(\s*'(?:\\'|[^'])*'|\s*\"(?:\\\"|[^\"])*\"|\s*`(?:\\`|[^`])*`|[^#\r\n]+)?\s*(?:#.*)?$",
+    re.MULTILINE | re.ASCII,
+)
+
+
 def dotenv_names(path: Path) -> set[str]:
     """The names a `.env` file sets to a non-empty value; the values are never kept.
 
-    For the `KEY=value` lines it reads, it follows the evidence script's loader: the
-    first definition of a name wins and an unquoted value that starts with `#` is empty.
+    It reads the file as the evidence script's `parseEnv` does (`DOTENV_LINE`): the first
+    definition of a name wins, a `#` outside quotes starts a comment, so `KEY="" # note`
+    and an unquoted `# note` are empty, and one pair of matching quotes or backticks is removed;
+    a value of only spaces is empty, as the evidence script trims the values it uses.
     """
     seen: dict[str, bool] = {}
     try:
-        lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
+        text = path.read_text(encoding="utf-8-sig", errors="replace").replace("\r\n", "\n").replace("\r", "\n")
     except OSError:
         return set()
-    for line in lines:
-        match = re.match(r"\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*)$", line)
-        if not match or match.group(1) in seen:
+    for match in DOTENV_LINE.finditer(text):
+        if match.group(1) in seen:
             continue
-        value = match.group(2).strip()
-        quoted = value[:1] in ("'", '"')
-        seen[match.group(1)] = bool(value.strip("'\"").strip()) and (quoted or not value.startswith("#"))
+        value = (match.group(2) or "").strip()
+        if len(value) >= 2 and value[0] in "'\"`" and value[-1] == value[0]:
+            value = value[1:-1]
+        seen[match.group(1)] = bool(value.strip())
     return {name for name, set_ in seen.items() if set_}
 
 

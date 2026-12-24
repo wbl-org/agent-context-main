@@ -1,10 +1,9 @@
 #!/usr/bin/env python3
 """Whether this machine has room for one more agent session or a heavy test suite.
 
-Reads the available memory (on Windows, never more than the memory the commit
-limit still allows: at that limit programs fail while physical memory remains),
-the free disk space of each `--path` (the user's home folder by default, where
-the agent clients and T3 Code keep their state) and the running agent sessions: Claude Code and Codex processes whose
+Reads the available physical memory, the free disk space of each `--path` (the
+user's home folder by default, where the agent clients and T3 Code keep their
+state) and the running agent sessions: Claude Code and Codex processes whose
 parent is not a process of the same program, whether or not they hold a session
 lease. A session's own helper processes (a Claude Code `rg` search server runs
 from its own executable) and the Claude desktop app are not counted. The Codex
@@ -52,7 +51,7 @@ CLAUDE_DESKTOP_MARKERS = ("anthropicclaude", "\\windowsapps\\", "/windowsapps/",
 
 
 def memory_gib() -> tuple[float | None, float | None]:
-    """(total physical, available) memory in GiB, None when unknown; available is capped by the Windows commit limit."""
+    """(total, available) physical memory in GiB, None when unknown."""
     if os.name == "nt":
         class MemoryStatus(ctypes.Structure):
             _fields_ = [
@@ -66,7 +65,7 @@ def memory_gib() -> tuple[float | None, float | None]:
         status = MemoryStatus()
         status.length = ctypes.sizeof(MemoryStatus)
         if ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(status)):
-            return status.total / GIB, min(status.available, status.availablePage) / GIB
+            return status.total / GIB, status.available / GIB
         return None, None
     meminfo = Path("/proc/meminfo")
     if meminfo.is_file():

@@ -1008,5 +1008,78 @@ class ScriptHelpersTest(unittest.TestCase):
         process.wait.assert_called_once_with(timeout=None)
 
 
+class NetworkGitTests(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name)
+        subprocess.run(["git", "init", "--quiet", str(self.root)], check=True)
+        self.marker = self.root / "askpass-ran"
+        self.askpass = self.root / "askpass.sh"
+        self.askpass.write_text(f"#!/bin/sh\necho ran > '{self.marker.as_posix()}'\necho fixture-user\n", encoding="utf-8", newline="\n")
+        self.askpass.chmod(0o755)
+        askpass = self.askpass.as_posix()
+        subprocess.run(["git", "-C", str(self.root), "config", "core.askPass", askpass], check=True)
+        environment = {"GIT_ASKPASS": askpass, "SSH_ASKPASS": askpass, "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}
+        patcher = mock.patch.dict(os.environ, environment)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        for name in ("GIT_SSH_COMMAND", "GIT_SSH"):
+            os.environ.pop(name, None)
+
+    def fill(self, environment: dict[str, str], *configuration: str) -> subprocess.CompletedProcess:
+        return subprocess.run(
+            ["git", "-C", str(self.root), "-c", "credential.helper=", *configuration, "credential", "fill"],
+            input=b"protocol=https\nhost=example.invalid\n\n",
+            capture_output=True,
+            env=environment,
+            timeout=60,
+            check=False,
+        )
+
+    def test_no_askpass_program_runs(self):
+        allowed = self.fill({**os.environ, "GIT_TERMINAL_PROMPT": "0"})
+        self.assertEqual((allowed.returncode, self.marker.exists()), (0, True))
+        self.marker.unlink()
+
+        refused = self.fill(script_helpers.network_git_environment(self.root))
+        self.assertNotEqual(refused.returncode, 0)
+        self.assertFalse(self.marker.exists())
+
+    def test_a_credential_helper_still_answers(self):
+        secret = "fixture-" + "secret"
+        helper = f"!f() {{ echo username=fixture-user; echo pass{'word'}={secret}; }}; f"
+        completed = self.fill(script_helpers.network_git_environment(self.root), "-c", f"credential.helper={helper}")
+        self.assertEqual(completed.returncode, 0, completed.stderr)
+        self.assertIn(b"username=fixture-user", completed.stdout)
+        self.assertFalse(self.marker.exists())
+
+    def test_ssh_runs_in_batch_mode_only_when_no_ssh_program_is_configured(self):
+        self.assertEqual(script_helpers.network_git_environment(self.root)["GIT_SSH_COMMAND"], "ssh -o BatchMode=yes")
+        with mock.patch.dict(os.environ, {"GIT_SSH": "fixture-ssh"}):
+            self.assertNotIn("GIT_SSH_COMMAND", script_helpers.network_git_environment(self.root))
+        with mock.patch.dict(os.environ, {"GIT_SSH_COMMAND": "fixture-ssh -v"}):
+            self.assertEqual(script_helpers.network_git_environment(self.root)["GIT_SSH_COMMAND"], "fixture-ssh -v")
+        subprocess.run(["git", "-C", str(self.root), "config", "core.sshCommand", "fixture-ssh"], check=True)
+        self.assertNotIn("GIT_SSH_COMMAND", script_helpers.network_git_environment(self.root))
+
+    def test_the_runner_returns_the_exit_code_and_both_outputs(self):
+        self.assertEqual(script_helpers.run_network_git(self.root, "rev-parse", "--is-inside-work-tree", capture_stdout=True), (0, "true\n", ""))
+        self.assertEqual(script_helpers.run_network_git(self.root, "rev-parse", "--is-inside-work-tree"), (0, "", ""))
+        code, _, error = script_helpers.run_network_git(self.root, "rev-parse", "--verify", "missing-revision")
+        self.assertNotEqual(code, 0)
+        self.assertIn("fatal:", error)
+
+
+    def test_a_given_base_keeps_the_callers_variables_and_still_guards_the_prompts(self):
+        base = {"FIXTURE_TOKEN_HEADER": "fixture-value", "GIT_ASKPASS": "fixture-program", "PATH": os.environ.get("PATH", "")}
+        with mock.patch.dict(os.environ, {"FIXTURE_ONLY_IN_THE_PROCESS": "1"}):
+            environment = script_helpers.network_git_environment(self.root, base)
+        self.assertEqual(environment["FIXTURE_TOKEN_HEADER"], "fixture-value")
+        self.assertEqual(environment["GIT_ASKPASS"], "")
+        self.assertEqual(environment["GIT_TERMINAL_PROMPT"], "0")
+        self.assertNotIn("FIXTURE_ONLY_IN_THE_PROCESS", environment)
+
+
 if __name__ == "__main__":
     unittest.main()

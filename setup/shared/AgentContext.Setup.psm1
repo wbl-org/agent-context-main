@@ -4130,44 +4130,6 @@ function Invoke-ClaudeManagedAgentAction {
     return $result.Json
 }
 
-function Get-NextPlaywrightWarnings {
-    param(
-        [Parameter(Mandatory = $true)][string]$RepositoryPath,
-        [Parameter(Mandatory = $true)][string]$AgentsPath,
-        [Parameter(Mandatory = $true)][ValidateSet('install', 'check')][string]$Action,
-        [switch]$NoNpm
-    )
-
-    # setup/shared/agent_context_setup/next_playwright.py owns the pinned Playwright of
-    # the Next handoff script of a skill, shared with the Python setup core. Every problem
-    # is a warning: a machine that never uses Next still completes setup, and a checkout
-    # whose skills ship no next-task.mjs skips the step.
-    $skillsRoot = Join-Path $RepositoryPath '.agents\skills'
-    $handoffScripts = @(Get-ChildItem -LiteralPath $skillsRoot -Directory -ErrorAction SilentlyContinue |
-        Where-Object { Test-Path -LiteralPath (Join-Path $_.FullName 'scripts\next-task.mjs') -PathType Leaf })
-    if ($handoffScripts.Count -eq 0) {
-        return @()
-    }
-    $helperArguments = @('next-playwright', $Action, '--repository-path', $RepositoryPath, '--agents-path', $AgentsPath)
-    if ($NoNpm) { $helperArguments += '--no-npm' }
-    try {
-        $result = Invoke-PythonHelper `
-            -RepositoryPath $RepositoryPath `
-            -RelativePath 'setup\agent_context_setup.py' `
-            -RequiredBy 'the Next handoff Playwright' `
-            -HelperLabel 'Agent Context setup helper' `
-            -Arguments $helperArguments
-    }
-    catch {
-        return @("The Next handoff Playwright $Action failed: $($_.Exception.Message)")
-    }
-    if (($result.ExitCode -ne 0) -or ($null -eq $result.Json)) {
-        $detail = if ($result.Error) { $result.Error } else { "exit code $($result.ExitCode)" }
-        return @("The Next handoff Playwright $Action failed: $detail")
-    }
-    return @(@(Get-ObjectProperty $result.Json 'warnings' @()) | Where-Object { $_ } | ForEach-Object { [string]$_ })
-}
-
 function Get-MainSigningWarning {
     param([Parameter(Mandatory = $true)][string]$RepositoryPath)
 
@@ -4672,9 +4634,6 @@ function Test-AgentContextSetup {
         catch {
             $errors.Add($_.Exception.Message) | Out-Null
         }
-        foreach ($playwrightWarning in @(Get-NextPlaywrightWarnings -RepositoryPath $RepositoryPath -AgentsPath $AgentsPath -Action 'check')) {
-            $warnings.Add($playwrightWarning) | Out-Null
-        }
     }
 
     if (@($clientsToValidate).Count -gt 0) {
@@ -4752,8 +4711,6 @@ function Invoke-AgentContextSetup {
         [switch]$ReplaceExistingSkills,
         [switch]$SkipRepositoryUpdate,
         [switch]$SkipClientInstructions,
-        # The session-start sync sets it: its hook time limit leaves no room for an npm download.
-        [switch]$SkipNextPlaywrightInstall,
         [switch]$AllowUnrelatedLocalChanges,
         # A session sync holds the lock for seconds; a manual setup waits for it.
         [ValidateRange(0, 3600)][int]$LockTimeoutSeconds = 120
@@ -4805,7 +4762,6 @@ function Invoke-AgentContextSetupUnlocked {
         [switch]$ReplaceExistingSkills,
         [switch]$SkipRepositoryUpdate,
         [switch]$SkipClientInstructions,
-        [switch]$SkipNextPlaywrightInstall,
         [switch]$AllowUnrelatedLocalChanges
     )
 
@@ -5355,11 +5311,6 @@ function Invoke-AgentContextSetupUnlocked {
             $setupWarnings.Add([string]$warning) | Out-Null
         }
     }
-    if ($claudeSelected) {
-        foreach ($warning in @(Get-NextPlaywrightWarnings -RepositoryPath $RepositoryPath -AgentsPath $AgentsPath -Action 'install' -NoNpm:$SkipNextPlaywrightInstall)) {
-            $setupWarnings.Add($warning) | Out-Null
-        }
-    }
 
     $adapters = @()
     foreach ($client in @('Codex', 'Claude', 'Copilot', 'Antigravity')) {
@@ -5825,7 +5776,6 @@ function Invoke-AgentContextSkillSync {
                     -GitUserName $GitUserName `
                     -SkipRepositoryUpdate `
                     -SkipClientInstructions:(-not $includeFragments) `
-                    -SkipNextPlaywrightInstall `
                     -AllowUnrelatedLocalChanges
                 foreach ($warning in @($validation.warnings)) { $warnings.Add($warning) | Out-Null }
                 $nativeCount = @($validation.surfaces | Where-Object { $_.id -eq 'claude-native' } | ForEach-Object { $_.installedSkillCount }) | Select-Object -First 1

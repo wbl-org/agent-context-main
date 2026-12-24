@@ -54,15 +54,9 @@
       }
     ]
   },
-  "extraKnownMarketplaces": {
-    "agent-context": {
-      "source": { "source": "directory", "path": "{{repositoryPath}}" }
-    }
-  },
   "enabledPlugins": {
     "agent-context@agent-context": false,
-    "finisher@agent-context": false,
-    "shell-guard@agent-context": true
+    "finisher@agent-context": false
   },
   "permissions": {
     "deny": ["mcp__computer-use", "mcp__claude-in-chrome", "mcp__codegraph"]

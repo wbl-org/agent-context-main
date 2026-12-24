@@ -52,29 +52,6 @@ class AgentSessionsTests(unittest.TestCase):
         self.assertIsNone(machine_load.disk_free_gib(Path.home() / "no-such-folder-for-machine-load"))
 
 
-class WindowsMemoryTests(unittest.TestCase):
-    def memory(self, available, commit, succeeds=1):
-        def fill(reference):
-            status = reference._obj
-            status.total, status.available, status.availablePage = (int(value * machine_load.GIB) for value in (32, available, commit))
-            return succeeds
-
-        windll = mock.Mock()
-        windll.kernel32.GlobalMemoryStatusEx.side_effect = fill
-        with mock.patch.object(machine_load.os, "name", "nt"), \
-                mock.patch.object(machine_load.ctypes, "windll", windll, create=True):
-            return machine_load.memory_gib()
-
-    def test_commit_limit_caps_available_memory(self):
-        self.assertEqual(self.memory(available=16, commit=2), (32.0, 2.0))
-
-    def test_physical_memory_caps_available_memory(self):
-        self.assertEqual(self.memory(available=3, commit=20), (32.0, 3.0))
-
-    def test_failed_call_is_unknown(self):
-        self.assertEqual(self.memory(available=16, commit=20, succeeds=0), (None, None))
-
-
 class CheckTests(unittest.TestCase):
     def check(self, kind="session", memory=(32.0, 16.0), disks=None, running=2, cpus=12):
         return machine_load.check(kind, memory, disks if disks is not None else {"home": 50.0},

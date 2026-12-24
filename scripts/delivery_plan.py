@@ -110,9 +110,7 @@ STATE_KEYS = {field.casefold(): field for field in STATE_FIELDS}
 COUNT_FIELDS = ("Correction cycles used", "Review iterations started")
 TERMINAL_STATUSES = tuple(status for status in SESSION_STATUSES if status != "RUNNING")
 FIXED_WAITS = ("nothing", "external review session", "user decision", "coordinator merge turn")
-# A handoff to a new session, or another session's Docker stack, named by the compose project whose `docker` lease
-# that session holds: the delivery resumes once that lease is released.
-WAIT_PATTERN = re.compile(rf"new session from handoff (?:{'|'.join(HANDOFF_PHASES)})|docker stack [a-z0-9][a-z0-9_-]*")
+WAIT_PATTERN = re.compile(rf"new session from handoff (?:{'|'.join(HANDOFF_PHASES)})")
 COUNT_PATTERN = re.compile(r"[0-9]+")
 KEY_SEPARATORS = re.compile(r"[\s_-]+")
 TIME_FORMAT = "%Y-%m-%dT%H:%M:%SZ"
@@ -246,7 +244,7 @@ def state_value_error(field: str, value: str) -> str | None:
     if field == "Instruction fingerprint" and not FINGERPRINT_PATTERN.fullmatch(value):
         return "the instruction fingerprint must be sha256:<64 lowercase hexadecimal digits>"
     if field == "Waiting for" and value not in FIXED_WAITS and not WAIT_PATTERN.fullmatch(value):
-        return "Waiting for must be nothing, external review session, user decision, coordinator merge turn, new session from handoff <phase>, or docker stack <compose project>"
+        return "Waiting for must be nothing, external review session, user decision, coordinator merge turn, or new session from handoff <phase>"
     return None
 
 

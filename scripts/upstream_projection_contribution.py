@@ -23,7 +23,7 @@ from publish_repository_projection import (
     projection_source_sha,
 )
 from repository_identity import canonical_repository
-from script_helpers import run_bounded, GIT_TIMEOUT_SECONDS
+from script_helpers import run_bounded, GIT_TIMEOUT_SECONDS, network_git_environment
 from sync_repository_content import SyncError, SyncRule, path_is_included
 from classify_changed_paths import is_upstream_sensitive
 from validate_commit_message import is_conventional_subject, jira_keys
@@ -102,6 +102,8 @@ def _git(
     """Run Git with the caller's identity and credentials, never prompting."""
 
     command_environment = dict(environment or os.environ)
+    if arguments and arguments[0] in ("fetch", "push", "ls-remote", "clone"):
+        command_environment = network_git_environment(repository_root, command_environment)
     command_environment["GIT_TERMINAL_PROMPT"] = "0"
     try:
         result = run_bounded(["git", "-C", os.fspath(repository_root), *arguments], binary=True, input_data=input_bytes, env=command_environment, timeout=timeout)

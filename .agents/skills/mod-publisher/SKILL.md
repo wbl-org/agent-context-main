@@ -87,7 +87,7 @@ Pass `--repository-root <worktree>` before the command, and `--claude <path>` wh
   - Never register a temporary worktree.
   - Never uninstall a mod the marketplace stopped listing. The report names it under `unlisted`; the user decides.
 - The `/plugin install <mod> --marketplace wbl-org/agent-context` line installs a frozen copy from GitHub. It is for a machine without the checkout. On a machine with the checkout, prefer `install`.
-- This skill never edits the bundled `plugin-authoring` skill, the claude.ai skill copies, or the local setup. The Claude setup registers the marketplace and enables only `shell-guard`, so run `install` once per machine for the other mods.
+- This skill never edits the bundled `plugin-authoring` skill, the claude.ai skill copies, or the local setup. The setup does not register the marketplace by itself, so run `install` once per machine.
 
 ## Report
 

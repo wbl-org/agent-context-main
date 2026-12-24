@@ -35,8 +35,8 @@ refusing deletion of such a head), and, for a main update that adds code, a
 passing Linux ``test-agent-context.yml`` run (``check_main_linux_tests``).
 The repository checks, the skill-sync lock, and the sensitive-content scan run
 in GitHub Actions (``check-agent-context.yml``)
-on every push to main and pull request. ``sensitive_findings`` serves the push
-preflight of ``git_state.py`` and ``brief``.
+on every push to main and pull request. ``sensitive_findings`` stays for the push
+preflight of ``git_state.py``.
 
 ``brief`` fills ``templates/development/independent-review-brief.md`` for the
 commits of a range that need a review. It first checks the instruction bundle
@@ -52,10 +52,7 @@ of the evidence repository is resolved under ``--logs-root``, else
 that repository; the brief then names its absolute path. The author pre-review
 gate makes the author's validation mandatory: ``--validation-file`` names a
 file that holds the check results, or ``--no-validation`` gives the reason
-none ran. For a range of Agent Context, the brief also scans the lines each
-commit of the range adds, as the push preflight does, and refuses with the
-commit, path, line, and rule of each match, so a flagged value is replaced
-before any review rather than after its approval.
+none ran.
 
 A merge that only brings a session's approved change up to date with the
 remote needs no new review when it is provably trivial (``trivial_merge``):
@@ -93,7 +90,6 @@ APPROVAL_DIRECTORY = "agent-context-approvals"
 VERDICT_LINE = "VERDICT: APPROVE"
 EMPTY_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
 SCANNER = "scan_sensitive_content.py"
-MAX_SENSITIVE_SHOWN = 20
 # A copy of `repository_identity.LOGS_ROOT_VARIABLE`: `git_state.py` loads this gate by path from another
 # checkout, where a plain import could find an older module. `test_script_helpers.py` keeps them equal.
 LOGS_ROOT_VARIABLE = "AGENT_CONTEXT_LOGS"
@@ -1083,19 +1079,6 @@ def sensitive_findings(commits: list[str]) -> list[dict[str, object]]:
     return findings
 
 
-def sensitive_refusal(findings: list[dict[str, object]]) -> str:
-    """Name the commit, path, line and rule of each finding, never the value."""
-    shown = "; ".join(
-        f"{str(finding['commit'])[:12]} {finding['path']}:{finding['line']} {finding['rule']}" for finding in findings[:MAX_SENSITIVE_SHOWN]
-    )
-    more = f" and {len(findings) - MAX_SENSITIVE_SHOWN} more" if len(findings) > MAX_SENSITIVE_SHOWN else ""
-    return (
-        f"{len(findings)} line(s) that the range adds match a credential or secret rule: {shown}{more}. "
-        "The push preflight refuses to push such a commit, and a later commit that only removes a value does not clear it. "
-        "Replace the value in the commit that adds it, with a placeholder such as `%PASSWORD%`, before any review."
-    )
-
-
 def read_bundle(path: Path, expected: str) -> list[tuple[str, bytes]]:
     """Return the files of the complete instruction bundle at `path` once it proves to have fingerprint `expected`."""
     data = path.read_bytes()
@@ -1255,10 +1238,6 @@ def build_brief(args: argparse.Namespace) -> tuple[str, dict[str, object]]:
     # Agent Context, even in another worktree, holds their newest copies; a range in
     # another repository holds none of them, so they are read from this script's checkout.
     in_agent_context = same_repository(root, AGENT_CONTEXT_ROOT)
-    if in_agent_context:
-        flagged = sensitive_findings(range_commits(base, head, exclude_remote_defaults=True))
-        if flagged:
-            raise GateError(sensitive_refusal(flagged))
     files_root = root if in_agent_context else AGENT_CONTEXT_ROOT
     plan = args.plan
     if plan is not None:
