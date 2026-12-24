@@ -14,7 +14,7 @@ reaches the commit while the real index keeps the previous one.
 index to the committed README when it still holds the replaced one.
 
 Neither command refuses a commit: each failure is a warning, and the Refresh
-Knowledge Index workflow corrects a stale index pushed to main.
+Knowledge Index workflow, held for now, corrects a stale index pushed to main.
 
 Usage:
   python scripts/refresh_knowledge_index.py staged

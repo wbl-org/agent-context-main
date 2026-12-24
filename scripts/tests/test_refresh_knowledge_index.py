@@ -39,6 +39,7 @@ Only the named tool.
 
 def run_git(repository: Path, *arguments: str, check: bool = True) -> subprocess.CompletedProcess:
     environment = {key: value for key, value in os.environ.items() if not key.startswith("GIT_")}
+    environment["PYTHONDONTWRITEBYTECODE"] = "1"
     environment["PATH"] = os.path.dirname(sys.executable) + os.pathsep + environment.get("PATH", "")
     completed = subprocess.run(
         ["git", "-C", str(repository), *arguments],

@@ -2,7 +2,8 @@
 # Agent Context knowledge-base index (see setup/README.md): a commit that changes
 # a common-problems or code-quality entry also carries both regenerated README
 # indexes (scripts/refresh_knowledge_index.py). The hook never refuses a commit;
-# the Refresh Knowledge Index workflow corrects a stale index pushed to main.
+# the Refresh Knowledge Index workflow, held for now, corrects a stale index
+# pushed to main.
 git diff --cached --quiet HEAD -- common-problems code-quality 2>/dev/null && exit 0
 repository_root=$(git rev-parse --show-toplevel) || exit 0
 script="$repository_root/scripts/refresh_knowledge_index.py"
