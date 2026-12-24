@@ -577,6 +577,7 @@ class BriefTests(unittest.TestCase):
         self.assertEqual(Path(expected[2]).read_bytes(), self.git_bytes("diff", *PATCH_OPTIONS, "--stat", "--patch", self.base, tool))
         text = output.read_text(encoding="utf-8")
         self.assertIn("## Patches\n\nRead these files of", text)
+        self.assertIn("The commands are quoted for a POSIX shell, which Git Bash, zsh and PowerShell read and cmd.exe does not.", text)
         for path in expected:
             self.assertIn(f"`{path}` (", text)
         self.assertIn("- Nothing is left out.\n\n## Instructions to read", text)

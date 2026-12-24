@@ -1532,7 +1532,8 @@ def write_patches(output: Path | None, checkout: Path, base: str, head: str, com
     sources.append(("whole-change", whole, [*PATCH_CONFIG, "diff", *PATCH_OPTIONS, "--stat", "--patch", base, head]))
     lines = [
         f"Read these files of `{folder}` instead of running Git: each holds exactly what the command named after it prints, "
-        f"split into parts of at most {PATCH_PART_LINES} lines and {PATCH_PART_BYTES} bytes, cut between files, hunks or lines."
+        f"split into parts of at most {PATCH_PART_LINES} lines and {PATCH_PART_BYTES} bytes, cut between files, hunks or lines. "
+        "The commands are quoted for a POSIX shell, which Git Bash, zsh and PowerShell read and cmd.exe does not."
         + (
             " A merge's combined diff leaves out what the merge took whole from one parent and is empty for a clean merge: "
             "check its paths in Review scope against the whole change."
