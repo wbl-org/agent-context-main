@@ -49,7 +49,7 @@ jobs:
         (github.event.pull_request.user.login != 'dependabot[bot]' || (github.event.action == 'labeled' && github.event.label.name == 'run-ci')) &&
         (github.event.action != 'labeled' || github.event.label.name == 'run-ci')))
     runs-on: [self-hosted, Linux, ci]
-    # A full local run is killed after 90 minutes.
+    # A full local run may take longer: see `full_timeout_seconds` in scripts/local_checks.py.
     timeout-minutes: 100
     steps:
       - name: Check out the commits to check
