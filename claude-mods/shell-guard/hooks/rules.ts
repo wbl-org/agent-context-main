@@ -685,18 +685,30 @@ const LOCATION_COMMANDS: Record<Shell, Map<string, 'set' | 'push' | 'pop'>> = {
   ]),
 }
 
-/** PowerShell common parameters that leave a location command's folder unchanged: switches, then those taking a value. */
-const LOCATION_SWITCH = /^-(passthru|verbose|debug)$/i
-const LOCATION_VALUED = /^-(erroraction|ea|warningaction|wa|informationaction|infa)$/i
+/**
+ * PowerShell common parameters that leave a location command's folder unchanged: switches, then those taking a value.
+ * Either may carry its value after a colon (`-Verbose:$false`, `-ErrorAction:Stop`).
+ */
+const LOCATION_SWITCH = /^-(passthru|verbose|vb|debug|db)(:.*)?$/i
+const LOCATION_VALUED = /^-(erroraction|ea|warningaction|wa|informationaction|infa|errorvariable|ev|warningvariable|wv|informationvariable|iv|outvariable|ov|outbuffer|ob|pipelinevariable|pv)(:.*)?$/i
+/** The Bash `cd` options that keep the folder it names: `-L`, `-P`, `-e` and `-@`, alone or grouped. */
+const BASH_CD_OPTION = /^-[LPe@]+$/
 
-/** The arguments of a location command without the PowerShell common parameters that do not choose its folder. */
-const locationArgs = (args: string[], shell: Shell): string[] => {
-  if (shell !== 'powershell') return args
+/** The arguments of a location command without the options and PowerShell common parameters that do not choose its folder. */
+const locationArgs = (args: string[], shell: Shell, name: string): string[] => {
+  if (shell !== 'powershell') {
+    if (name !== 'cd') return args
+    let k = 0
+    while (k < args.length && BASH_CD_OPTION.test(args[k] ?? '')) k++
+    return args.slice(k)
+  }
   const kept: string[] = []
   for (let k = 0; k < args.length; k++) {
     const arg = args[k] ?? ''
-    if (LOCATION_VALUED.test(arg)) k++
-    else if (!LOCATION_SWITCH.test(arg)) kept.push(arg)
+    const valued = LOCATION_VALUED.exec(arg)
+    if (valued) {
+      if (valued[2] === undefined) k++
+    } else if (!LOCATION_SWITCH.test(arg)) kept.push(arg)
   }
   return kept
 }
@@ -738,7 +750,7 @@ export const removedWorktrees = (command: string, shell: Shell): string[] => {
       if (at < 0) continue
       const location = LOCATION_COMMANDS[shell].get(name)
       if (location) {
-        const args = locationArgs(stage.words.slice(at + 1).map(w => unquote(w.text)), shell)
+        const args = locationArgs(stage.words.slice(at + 1).map(w => unquote(w.text)), shell, name)
         if (location === 'pop') {
           const previous = args.length === 0 ? pushed.pop() : undefined
           if (previous) ({ directory, unknown } = previous)

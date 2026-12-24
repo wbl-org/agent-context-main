@@ -374,6 +374,13 @@ describe('git worktree remove through a link', () => {
     expect(removedWorktrees('pushd C:/repo; popd; git worktree remove wt', 'powershell')).toEqual(['wt'])
     expect(removedWorktrees('cd C:/a; Push-Location C:/b; Pop-Location; git worktree remove wt', 'powershell')).toEqual(['C:/a/wt'])
     expect(removedWorktrees('Set-Location C:/repo -ErrorAction Stop -PassThru; git worktree remove wt', 'powershell')).toEqual(['C:/repo/wt'])
+    for (const options of ['-ErrorAction:Stop', '-ea SilentlyContinue -ev err', '-Verbose:$false -OutVariable:o', '-wv w -pv p']) {
+      expect(removedWorktrees(`Set-Location C:/repo ${options}; git worktree remove wt`, 'powershell')).toEqual(['C:/repo/wt'])
+    }
+    for (const options of ['-P', '-L', '-Pe', '-P --']) {
+      expect(removedWorktrees(`cd ${options} /c/repo && git worktree remove wt`, 'bash')).toEqual(['/c/repo/wt'])
+    }
+    expect(removedWorktrees('cd /c/a && pushd -n /c/b && git worktree remove wt', 'bash')).toEqual([])
     expect(removedWorktrees('cd C:/a; Push-Location; cd C:/b; Pop-Location; git worktree remove wt', 'powershell')).toEqual(['C:/a/wt'])
     expect(removedWorktrees('cd /c/a && pushd && git worktree remove wt', 'bash')).toEqual([])
   })
