@@ -16,7 +16,8 @@ Applies sections 4, 10, and 12 of
 - `close` synchronizes the whole target directory, writes `--run-record` at
   `<target>/runs/<run-id>.json`, and applies the rows, states, and handoff as
   `record` does; they must end with a `close` row and set a terminal session
-  status. It then runs the checks of `dev_run.py validate` and
+  status. It then runs the checks of `dev_run.py validate`, the pipeline gates
+  of `pipeline_gate.py` on a record not yet published, and
   `validate_local_handoff.py`, and publishes the plan, the record, and the
   handoff in one publication only when every check passes. When the record is
   already published, `--run-record` is optional and, when given, must hold the
@@ -66,6 +67,7 @@ from pathlib import Path, PurePosixPath
 
 from dev_run import FINGERPRINT_PATTERN, DevRunError, handoff_checkout, load_index, target_checkout, validate_file
 from evidence_store import EvidenceError, EvidenceStore, configured_store, logical_path, safe_file
+from pipeline_gate import gate_errors
 from project_development_state import RUN_ID_RE
 from resolve_lifecycle_mode import LifecycleError
 from validate_commit_message import message_errors
@@ -168,7 +170,8 @@ def check_text(value: str, name: str) -> None:
     if not value.strip():
         raise DeliveryPlanError(f"{name} is empty")
     if value.splitlines() != [value]:
-        raise DeliveryPlanError(f"{name} must fit on one line, without a line break or a line separator such as U+2028")
+        boundary = next(character for character in value if len(f"a{character}b".splitlines()) > 1)
+        raise DeliveryPlanError(f"{name} must fit on one line, without a line break or a line separator: it holds U+{ord(boundary):04X}")
     if SHA_PATTERN.search(value):
         raise DeliveryPlanError(
             f"{name} holds a full 40-character commit SHA; record a 12-character abbreviation, since full SHAs belong in the run record"
@@ -631,6 +634,9 @@ def close(
         record_file.write_bytes(request.run_record)
     report.update(runRecordPath=record_path, runRecordAlreadyPublished=published, projectionDir=projection_dir)
     run_check = validate_file(record_file, index)
+    if run_check["valid"] and not published:
+        run_check["errors"] = gate_errors(json.loads(record_file.read_text(encoding="utf-8")))
+        run_check["valid"] = not run_check["errors"]
     checks = {
         "deliveryPlan": plan_check(plan_file),
         "runRecord": {"valid": run_check["valid"], "errors": run_check["errors"]},
