@@ -1,5 +1,3 @@
-"""The push gate refuses a push that drops work already on the remote unless a review saw it (#797)."""
-
 from __future__ import annotations
 
 import json
@@ -61,8 +59,7 @@ class MainRevertTests(TrivialMergeTestCase):
         lines[number - 1] = f"{text}\n"
         return self.commit(repository, NOTES, "".join(lines), message)
 
-    def conflicting_notes(self) -> None:
-        """An approved edit of line 10 of the notes, a remote edit of the same line, and a merge stopped on it."""
+    def merge_stopped_on_both_edits_of_line_ten(self) -> None:
         notes = self.commit(self.clone, NOTES, NUMBERED, "docs: notes")
         self.approve(notes)
         self.assert_pushed()
@@ -135,14 +132,14 @@ class MainRevertTests(TrivialMergeTestCase):
         self.assertEqual(self.remote_main(), fix)
 
     def test_a_conflict_resolution_that_keeps_both_sides_keeps_its_tier(self):
-        self.conflicting_notes()
+        self.merge_stopped_on_both_edits_of_line_ten()
         merge = self.commit(self.clone, NOTES, NUMBERED.replace("line 10\n", "own edit\nremote edit\n"), "docs: merge")
         self.assertEqual(self.status(merge)["tier"], "light")
         self.assertEqual(self.approve_with("--range", "origin/main..HEAD", "--review", "light").returncode, 0)
         self.assert_pushed()
 
     def test_a_conflict_resolution_that_keeps_only_the_own_side_needs_the_full_review(self):
-        self.conflicting_notes()
+        self.merge_stopped_on_both_edits_of_line_ten()
         self.git(self.clone, "checkout", "--ours", "--", NOTES)
         self.git(self.clone, "add", "-A")
         self.git(self.clone, "commit", "-q", "--no-edit")
