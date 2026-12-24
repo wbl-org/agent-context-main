@@ -79,6 +79,8 @@ class InstallOptions:
     replace_existing_skills: bool = False
     skip_repository_update: bool = False
     skip_client_instructions: bool = False
+    # The session-start sync sets it: its hook time limit leaves no room for an npm download.
+    skip_next_playwright_install: bool = False
     allow_unrelated_local_changes: bool = False
 
 
@@ -530,7 +532,8 @@ def run_install(options: InstallOptions) -> dict[str, object]:
         if task_result["errors"]:
             raise SetupError("Scheduled task installation failed:\n - " + "\n - ".join(task_result["errors"]))
         warnings += task_result["warnings"]
-        warnings += next_playwright.install(repository_path, agents_path)["warnings"]
+        warnings += next_playwright.install(repository_path, agents_path,
+                                            run_npm=not options.skip_next_playwright_install)["warnings"]
 
     state = build_state(
         identity,

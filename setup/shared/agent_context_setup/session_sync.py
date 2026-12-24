@@ -625,6 +625,7 @@ def _sync_locked(
                     git_user_name=git_user_name,
                     skip_repository_update=True,
                     skip_client_instructions=not include_fragments,
+                    skip_next_playwright_install=True,
                     allow_unrelated_local_changes=True,
                 )
             )
