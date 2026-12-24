@@ -197,7 +197,7 @@ from measure_instruction_budget import label as combination_label
 from measure_instruction_budget import measure as measure_budget
 from permission_profiles import PermissionRegistryError, check_registry, registry_path
 from scan_sensitive_content import ScanError, commit_added_lines, scan_lines
-from validate_commit_message import CommitMessageError, inspect_commit, read_commits
+from validate_commit_message import CommitMessageError, message_findings, read_commits
 from validate_development_records import RecordsError, TreeCheck
 from script_helpers import git_output, run_bounded
 
@@ -1223,16 +1223,7 @@ def check_authoring_rules(root: Path, base: str) -> dict:
 
 
 def check_commit_messages(commits: list[dict[str, object]]) -> dict:
-    errors, warnings = [], []
-    for commit in commits:
-        inspection = inspect_commit(commit, None)
-        if inspection.get("skipped") or not inspection["errors"]:
-            continue
-        entry = {"commit": inspection["source"], "subject": inspection["subject"], "errors": inspection["errors"]}
-        if any(requires_review(path) for path in commit["paths"]):
-            errors.append(entry)
-        else:
-            warnings.append(entry)
+    errors, warnings = message_findings(commits, requires_review)
     return result("commit-messages", f"{len(commits)} commits", errors, warnings)
 
 
