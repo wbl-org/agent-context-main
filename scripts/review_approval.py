@@ -17,7 +17,8 @@ the reviewed change unchanged needs no new review. The verbatim patch-id keeps
 whitespace and three lines of context, so any edit of the change or next to it
 needs a review. Range keys are written only when the range's base is an
 ancestor of its head: from a base the head forked from, ``base..head`` also
-undoes the base's later work, which no reviewed commit touched. A merge also
+undoes the base's later work, which no reviewed commit touched, and a range key
+from such a base written earlier is ignored (``range_key_valid``). A merge also
 writes a key over every parent's tree and its own (``merge_key``); a merge
 that writes anything itself is reused only by that key, since its first-parent
 change does not show what it drops from another parent.
@@ -33,9 +34,12 @@ merge which drops another parent's change outside ``logs/**`` (``merge_drops``:
 a path it writes itself or that Git's automatic merge leaves in conflict, as
 ``git merge -s ours`` or a conflict resolved with ``--ours`` does, that its
 first-parent diff does not list) or that Git cannot remerge needs the full
-review. The gate prints each commit's tier and how it was approved, and a
-refusal names the exact review that is missing and what the commit would take
-away from the remote (``losses``); the brief lists the paths a merge drops.
+review, and so does a commit that undoes a change a remote already holds
+(``undoes_remote_work``), which ``approve --review light`` refuses. The gate
+prints each commit's tier and how it was approved, and a refusal names the
+exact review that is missing and what the commit would take away from the
+remote (``losses``). The brief lists the paths a merge may drop, the other
+paths it resolves itself, and what each other commit undoes.
 
 The pre-push entry point also refuses non-fast-forward or unverifiable branch
 updates and replacements of existing non-branch refs. Ref deletions are not
@@ -321,14 +325,14 @@ def light_refusal(commits: list[str]) -> GateError:
     return GateError(
         f"A light review cannot approve {named}: it changes a path that needs the full review "
         "(scripts, hooks, setup, workflows, routing, permissions or other non-documentation files), "
-        "or it is a merge that drops another parent's change. "
+        "it is a merge that drops another parent's change, or it undoes a change already on a remote. "
         "Have the full review done and record it without --review light."
     )
 
 
 def approve(revision: str, verdict_file: Path, reviewer: str, review: str = REVIEW_FULL) -> dict[str, object]:
     sha = resolve_commit(revision)
-    if review == REVIEW_LIGHT and commit_tier(sha) == REVIEW_FULL:
+    if review == REVIEW_LIGHT and (commit_tier(sha) == REVIEW_FULL or undoes_remote_work(sha)):
         raise light_refusal([sha])
     text = read_verdict(verdict_file)
     record = reviewer_record(sha, text, reviewer, review)
@@ -352,7 +356,7 @@ def approve_range(
     if not reviewed:
         raise GateError(f"No commit of {base[:12]}..{head[:12]} changes a path outside logs/**, so none needs a review.")
     if review == REVIEW_LIGHT:
-        full = [commit for commit in reviewed if tiers[commit] == REVIEW_FULL]
+        full = [commit for commit in reviewed if tiers[commit] == REVIEW_FULL or undoes_remote_work(commit)]
         if full:
             raise light_refusal(full)
     text = read_verdict(verdict_file)
@@ -633,6 +637,18 @@ def write_keys(keys: list[tuple[str, str]], commit: str, extra: dict[str, object
             continue
 
 
+def range_key_valid(label: object) -> bool:
+    """Whether a key written for a range, if it is one, comes from a range whose base its head descends from.
+
+    Keys written before ``approve_range`` checked this can still name a range
+    from a diverged base, whose change undoes the base's later work.
+    """
+    if not label:
+        return True
+    base, separator, head = str(label).partition("..")
+    return bool(separator) and git("merge-base", "--is-ancestor", base, head, check=False).returncode == 0
+
+
 def approval_by_content(commit: str) -> dict[str, object] | None:
     """A `content-reuse` approval of `commit` from a valid approval whose change has one of its content keys."""
     tier = commit_tier(commit)
@@ -643,7 +659,7 @@ def approval_by_content(commit: str) -> dict[str, object] | None:
         except (OSError, ValueError):
             continue
         source = alias.get("commit") if isinstance(alias, dict) and alias.get("key") == key else None
-        if not isinstance(source, str) or source == commit:
+        if not isinstance(source, str) or source == commit or not range_key_valid(alias.get("range")):
             continue
         approval = load_approval(source)
         if approval is None or not covers(approval, tier):
@@ -1155,6 +1171,7 @@ def evaluate_push(remote: str, lines: list[str]) -> list[dict[str, object]]:
 
 
 LOSS_PATH_LIMIT = 50
+LOSS_HISTORY_LIMIT = 20
 
 
 def blob_of(revision: str, path: str) -> str | None:
@@ -1162,14 +1179,60 @@ def blob_of(revision: str, path: str) -> str | None:
     return completed.stdout.strip() if completed.returncode == 0 else None
 
 
-def losses(commit: str, remote: str) -> list[str]:
-    """What a refused commit would take away, in the words the gate prints.
+def blob_bytes(blob: str | None) -> bytes:
+    """The content of `blob`, empty for an absent file."""
+    if blob is None:
+        return b""
+    completed = _binary_git(["git", "cat-file", "blob", blob])
+    if completed.returncode != 0:
+        raise GateError(f"git cat-file blob {blob[:12]} failed.")
+    return completed.stdout
 
-    A merge names each path it drops another parent's change from and the
-    newest commit of that side that changed it. Any other commit names each
-    path it puts back as it was before the newest change to it that the remote
-    already holds: a revert of that change, such as a squash made by a soft
-    reset onto a newer remote. Only the first ``LOSS_PATH_LIMIT`` paths are read.
+
+def change_kept(current: str | None, change: str, path: str) -> bool | None:
+    """Whether a file whose blob is `current` (None: absent) still holds what commit `change` did to `path`.
+
+    Git merges the change into the file, as a cherry-pick of it would: when the
+    merge is clean and leaves the file as it is, the change is there; when it
+    alters the file, the change is missing. A conflict or a binary file gives None.
+    """
+    before = blob_of(f"{change}^", path) if commit_parents(change) else None
+    after = blob_of(change, path)
+    if current is None or after is None:
+        return current == after
+    if current == after:
+        return True
+    with tempfile.TemporaryDirectory() as directory:
+        names = []
+        for name, blob in (("current", current), ("before", before), ("after", after)):
+            target = Path(directory) / name
+            target.write_bytes(blob_bytes(blob))
+            names.append(str(target))
+        try:
+            merged = _binary_git(["git", "merge-file", "-p", "-q", *names])
+        except GateError:
+            return None
+        if merged.returncode != 0:
+            return None
+        return merged.stdout == Path(names[0]).read_bytes()
+
+
+def unchecked(paths: list[str]) -> list[str]:
+    extra = len(paths) - LOSS_PATH_LIMIT
+    return [f"{extra} more path(s) were not checked"] if extra > 0 else []
+
+
+def losses(commit: str, remote: str) -> list[str]:
+    """What a commit would take away from a remote (of any remote when `remote` is empty), in the gate's words.
+
+    A merge names each path it may drop another parent's change from and the
+    newest commit of that side that changed it. Any other commit names, for
+    each path it changes, every commit the remote already holds among the last
+    ``LOSS_HISTORY_LIMIT`` changes of that path in its history whose change it
+    no longer holds (``change_kept``), from the newest down to the first one it
+    keeps: a revert, or a squash made by a soft reset onto a newer remote. Only
+    the first ``LOSS_PATH_LIMIT`` paths are read; the message says how many more
+    there are.
     """
     parents = commit_parents(commit)
     paths = changed_paths(commit)
@@ -1180,19 +1243,30 @@ def losses(commit: str, remote: str) -> list[str]:
         found = []
         for path in dropped[:LOSS_PATH_LIMIT]:
             source = git("--literal-pathspecs", "rev-list", "-n", "1", *parents[1:], "--not", parents[0], "--", path).stdout.strip()
-            found.append(f"drops {path}, changed by {(source or parents[1])[:12]}")
-        return found
+            found.append(f"may drop {path}, changed by {(source or parents[1])[:12]}")
+        return found + unchecked(dropped)
     if not parents:
         return []
     found = []
     for path in paths[:LOSS_PATH_LIMIT]:
-        last = git("--literal-pathspecs", "rev-list", "-n", "1", parents[0], "--", path).stdout.strip()
-        if not last or not on_remote(last, remote):
-            continue
-        earlier = commit_parents(last)
-        if blob_of(commit, path) == (blob_of(earlier[0], path) if earlier else None):
-            found.append(f"undoes {path} of {last[:12]}")
-    return found
+        current = blob_of(commit, path)
+        history = git(
+            "--literal-pathspecs", "rev-list", "--no-merges", "-n", str(LOSS_HISTORY_LIMIT), parents[0], "--", path
+        ).stdout.split()
+        for change in history:
+            if not on_remote(change, remote):
+                continue
+            kept = change_kept(current, change, path)
+            if kept:
+                break
+            if kept is False:
+                found.append(f"undoes {path} of {change[:12]}")
+    return found + unchecked(paths)
+
+
+def undoes_remote_work(commit: str) -> bool:
+    """Whether a commit that is not a merge takes away a change that a remote already holds."""
+    return len(commit_parents(commit)) < 2 and any(not loss.endswith("not checked") for loss in losses(commit, ""))
 
 
 def missing_of(decisions: list[dict[str, object]]) -> list[dict[str, object]]:
@@ -1350,9 +1424,21 @@ def review_scope(commits: list[str], bundle: Path, context_supplied: bool) -> st
             for path in dropped or []:
                 paths.add(path)
                 inventory.append(
-                    f"  - drops {json.dumps(path, ensure_ascii=False)}: keeps the first parent's version against Git's "
-                    f"automatic merge, discarding the change of {parents[1][:12]} (`git show --remerge-diff {commit[:12]}`)"
+                    f"  - may drop {json.dumps(path, ensure_ascii=False)}: keeps the first parent's version against Git's "
+                    f"automatic merge, which may discard the change of {parents[1][:12]} (`git show --remerge-diff {commit[:12]}`)"
                 )
+            if dropped is not None:
+                # Its first-parent diff hides which side's lines a resolution kept: a hunk kept from one side only
+                # shows there as the other side's change, or not at all.
+                resolved = dict.fromkeys([*(merge_written_paths(commit) or []), *(merge_conflicts(commit, parents) or [])])
+                for path in (path for path in resolved if path not in dropped):
+                    inventory.append(
+                        f"  - resolves {json.dumps(path, ensure_ascii=False)} itself: check with "
+                        f"`git show --remerge-diff {commit[:12]}` that no side's lines are lost"
+                    )
+        elif parents:
+            for loss in losses(commit, ""):
+                inventory.append(f"  - {loss}: check that taking away this work, already on a remote, is intended")
         for record in _nul_paths(git("diff", "--no-ext-diff", "--no-textconv", "--numstat", "-z", "--no-renames", base, commit).stdout):
             a, d, _ = record.split("\t", 2)
             if a == "-" or d == "-":
@@ -1635,7 +1721,8 @@ def report_push(decisions: list[dict[str, object]]) -> int:
     for decision in missing:
         commit = str(decision["commit"])
         subject = git("log", "--no-show-signature", "-1", "--format=%s", commit).stdout.strip()
-        needed = "a full independent review" if decision["tier"] == REVIEW_FULL else "a light (checklist) review or a full one"
+        undoes = any(str(loss).startswith("undoes ") for loss in decision.get("losses", []))
+        needed = "a full independent review" if decision["tier"] == REVIEW_FULL or undoes else "a light (checklist) review or a full one"
         print(
             f"  {commit[:12]} {subject}\n    tier {decision['tier']}: needs {needed}; "
             "no approval by SHA, tree or patch-id, and not a trivial merge of approved work",
@@ -1643,7 +1730,10 @@ def report_push(decisions: list[dict[str, object]]) -> int:
         )
         for loss in decision.get("losses", []):
             print(f"    {loss}", file=sys.stderr)
-    light = all(decision["tier"] == REVIEW_LIGHT for decision in missing)
+    light = all(
+        decision["tier"] == REVIEW_LIGHT and not any(str(loss).startswith("undoes ") for loss in decision.get("losses", []))
+        for decision in missing
+    )
     review = " --review light" if light else ""
     updates = sorted({(str(decision["remoteSha"]), str(decision["localSha"])) for decision in missing})
     ranges = [f"{remote_sha[:12]}..{local_sha[:12]}" for remote_sha, local_sha in updates if not _is_zero(remote_sha)]
