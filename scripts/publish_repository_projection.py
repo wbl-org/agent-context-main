@@ -882,7 +882,7 @@ def _prune_script_catalogs(
     source path the projection withholds, and a `discovered` path or glob goes when
     it matches such a path and no published one, read as the launcher reads it
     (slashes either way, case ignored). A catalog left whole keeps its bytes; one
-    whose pruned text matches the denylist is withheld like any denied file.
+    whose pruned text matches the denylist is withheld alone (its mod stays published).
     """
 
     present = [entry for entry in snapshot.entries if entry.path in catalogs]
