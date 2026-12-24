@@ -405,6 +405,23 @@ def accept(run_id: str, intent_key: str, generation: str, job_id: str, *, root: 
     return _update(run_id, intent_key, generation, change, root=root, patience=patience)
 
 
+def succeed(run_id: str, intent_key: str, generation: str, previous_job: str, job_id: str, *, fencing_evidence: str,
+            root: Path | None = None, patience: float = GUARD_PATIENCE_SECONDS) -> dict:
+    """Record the job of a later phase in place of `previous_job`, proven ended; no session owns it until its claim."""
+    if not job_id.strip():
+        raise DelegationError("succeed needs the accepted job ID")
+    if not (fencing_evidence or "").strip():
+        return {"status": "blocked", "reason": "fencing-evidence-missing"}
+
+    def change(reservation):
+        if reservation["state"] not in ("accepted", "worker-active") or reservation.get("jobId") != previous_job:
+            return None, {"status": "refused", "reason": "job-mismatch"}
+        reservation.update(state="accepted", jobId=job_id, ownerSession="", ownerKind="worker")
+        return reservation, None
+
+    return _update(run_id, intent_key, generation, change, root=root, patience=patience)
+
+
 def claim(run_id: str, intent_key: str, generation: str, job_id: str, session: str, *, root: Path | None = None,
           patience: float = GUARD_PATIENCE_SECONDS) -> dict:
     """The accepted worker becomes the reservation's owner once no other session holds a live lease on the target."""
