@@ -85,9 +85,10 @@
           "shell": "bash",
           "env": {
             "SOURCE_SHA": "${{ steps.gate.outputs.sha }}",
-            "LAST_SOURCE": "${{ steps.gate.outputs.last }}"
+            "LAST_SOURCE": "${{ steps.gate.outputs.last }}",
+            "TARGET_PROFILE": "${{ matrix.profile }}"
           },
-          "run": "set -euo pipefail\npython scripts/projection_schedule.py plan \\\n  --source-root . \\\n  --source-sha \"$SOURCE_SHA\" \\\n  --last \"$LAST_SOURCE\" \\\n  --github-output \"$GITHUB_OUTPUT\"\n"
+          "run": "set -euo pipefail\npython scripts/projection_schedule.py plan \\\n  --source-root . \\\n  --source-sha \"$SOURCE_SHA\" \\\n  --last \"$LAST_SOURCE\" \\\n  --profile \"$TARGET_PROFILE\" \\\n  --github-output \"$GITHUB_OUTPUT\"\n"
         },
         {
           "name": "Create derived-repository installation token",

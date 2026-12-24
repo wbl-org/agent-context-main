@@ -121,7 +121,7 @@ class PlanTests(unittest.TestCase):
         return self.git("rev-parse", "HEAD")
 
     def plan(self, source, last):
-        return projection_schedule.plan(self.root, source_sha=source, last=last)
+        return projection_schedule.plan(self.root, source_sha=source, last=last, profile="public")
 
     def test_release_commits_after_the_last_source_end_their_own_chain(self):
         last = self.commit("base")
@@ -132,13 +132,13 @@ class PlanTests(unittest.TestCase):
         self.git("tag", "-a", "v1.1.0", "-m", "v1.1.0")
         self.git("tag", "not-a-release")
         head = self.commit("head")
-        self.assertEqual(self.plan(head, last), {"sources": f"{first} {second} {head}", "tags": "v1.0.0 v1.1.0"})
+        self.assertEqual(self.plan(head, last), {"sources": f"{first} {second} {head}", "tags": "v1.0.0 v1.1.0", "held": ""})
 
     def test_a_tagged_head_is_listed_once(self):
         last = self.commit("base")
         head = self.commit("release")
         self.git("tag", "v2.0.0")
-        self.assertEqual(self.plan(head, last), {"sources": head, "tags": "v2.0.0"})
+        self.assertEqual(self.plan(head, last), {"sources": head, "tags": "v2.0.0", "held": ""})
 
     def test_releases_at_or_before_the_last_source_are_not_published_again(self):
         self.commit("old release")
@@ -146,13 +146,13 @@ class PlanTests(unittest.TestCase):
         last = self.commit("base")
         self.git("tag", "v1.1.0")
         head = self.commit("head")
-        self.assertEqual(self.plan(head, last), {"sources": head, "tags": ""})
+        self.assertEqual(self.plan(head, last), {"sources": head, "tags": "", "held": ""})
 
     def test_without_a_recorded_source_only_main_is_published(self):
         self.commit("release")
         self.git("tag", "v1.0.0")
         head = self.commit("head")
-        self.assertEqual(self.plan(head, ""), {"sources": head, "tags": ""})
+        self.assertEqual(self.plan(head, ""), {"sources": head, "tags": "", "held": ""})
 
     def merge_branch(self, name, commits):
         self.git("checkout", "-q", "-b", name)
@@ -169,9 +169,9 @@ class PlanTests(unittest.TestCase):
         third = self.merge_branch("three", 2)
         head = self.commit("head")
         self.assertEqual(self.plan(head, last)["sources"], head)
-        cut = projection_schedule.plan(self.root, source_sha=head, last=last, max_replay=6)
-        self.assertEqual(cut, {"sources": f"{second} {head}", "tags": ""})
-        cut = projection_schedule.plan(self.root, source_sha=head, last=last, max_replay=1)
+        cut = projection_schedule.plan(self.root, source_sha=head, last=last, profile="public", max_replay=6)
+        self.assertEqual(cut, {"sources": f"{second} {head}", "tags": "", "held": ""})
+        cut = projection_schedule.plan(self.root, source_sha=head, last=last, profile="public", max_replay=1)
         self.assertEqual(cut["sources"], f"{first} {second} {third} {head}")
 
     def test_a_release_restarts_the_replay_count(self):
@@ -180,8 +180,45 @@ class PlanTests(unittest.TestCase):
         self.git("tag", "v1.0.0")
         self.merge_branch("two", 2)
         head = self.commit("head")
-        cut = projection_schedule.plan(self.root, source_sha=head, last=last, max_replay=5)
-        self.assertEqual(cut, {"sources": f"{release} {head}", "tags": "v1.0.0"})
+        cut = projection_schedule.plan(self.root, source_sha=head, last=last, profile="public", max_replay=5)
+        self.assertEqual(cut, {"sources": f"{release} {head}", "tags": "v1.0.0", "held": ""})
+
+    def write_rule(self, name, text):
+        path = self.root / ".agents" / name
+        path.parent.mkdir(exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+        self.git("add", "-A")
+        self.git("commit", "-q", "-m", f"rules {name}")
+        return self.git("rev-parse", "HEAD")
+
+    def test_a_commit_with_other_publication_rules_never_ends_a_chain(self):
+        last = self.write_rule("public-denylist.txt", "first\n")
+        release = self.commit("release")
+        self.git("tag", "v1.0.0")
+        self.commit("after release")
+        self.write_rule("public-denylist.txt", "first\nsecond\n")
+        head = self.commit("head")
+        self.assertEqual(self.plan(head, last), {"sources": head, "tags": "", "held": "v1.0.0"})
+        cut = projection_schedule.plan(self.root, source_sha=head, last=last, profile="public", max_replay=1)
+        self.assertNotIn(release, cut["sources"].split())
+        self.assertEqual(cut["held"], "v1.0.0")
+        for name in ("public-paths.txt", "public-author-emails.txt"):
+            with self.subTest(rule=name):
+                base = self.commit(f"base {name}")
+                tagged = self.commit(f"release {name}")
+                self.git("tag", f"v2.0.{len(name)}")
+                self.write_rule(name, "changed\n")
+                tip = self.commit(f"tip {name}")
+                planned = self.plan(tip, base)
+                self.assertNotIn(tagged, planned["sources"].split())
+                self.assertEqual(planned["held"], f"v2.0.{len(name)}")
+
+    def test_a_commit_with_the_same_publication_rules_still_ends_a_chain(self):
+        last = self.write_rule("public-denylist.txt", "first\n")
+        release = self.commit("release")
+        self.git("tag", "v1.0.0")
+        head = self.commit("head")
+        self.assertEqual(self.plan(head, last), {"sources": f"{release} {head}", "tags": "v1.0.0", "held": ""})
 
     def test_a_last_source_off_the_main_history_publishes_only_main(self):
         self.commit("base")
@@ -191,7 +228,7 @@ class PlanTests(unittest.TestCase):
         self.commit("release")
         self.git("tag", "v1.0.0")
         head = self.commit("head")
-        self.assertEqual(self.plan(head, last), {"sources": head, "tags": ""})
+        self.assertEqual(self.plan(head, last), {"sources": head, "tags": "", "held": ""})
 
 
 if __name__ == "__main__":
