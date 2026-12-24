@@ -672,6 +672,11 @@ def unit_timeout(directory: Path, pattern: str) -> int:
     return UNIT_TIMEOUT_SECONDS * max(1, len(list(directory.glob(pattern))))
 
 
+UNIT_GIT_CONFIG = (
+    "[commit]\n\tgpgsign = false\n[tag]\n\tgpgsign = false\n\tforceSignAnnotated = false\n[push]\n\tgpgSign = false\n"
+)
+
+
 def run_test_unit(root: Path, directory: Path, pattern: str, slots: Path | None = None, slot_count: int = 0) -> dict:
     """Run one discover subprocess, killed after `UNIT_TIMEOUT_SECONDS` per test module it finds.
 
@@ -688,7 +693,10 @@ def run_test_unit(root: Path, directory: Path, pattern: str, slots: Path | None 
     budget = machine_lock.slot(slots, slot_count) if slots is not None else contextlib.nullcontext()
     with budget, tempfile.TemporaryDirectory(prefix="agent-context-unit-state-", ignore_cleanup_errors=True) as state, tempfile.TemporaryFile() as stream:
         started = time.perf_counter()
-        environment = {**child_environment(), "PYTHONDONTWRITEBYTECODE": "1", machine_lock.STATE_VARIABLE: state}
+        git_config = Path(state) / "unit-gitconfig"
+        git_config.write_text(UNIT_GIT_CONFIG, encoding="utf-8")
+        environment = {**child_environment(), "PYTHONDONTWRITEBYTECODE": "1", machine_lock.STATE_VARIABLE: state,
+                       "GIT_CONFIG_GLOBAL": str(git_config), "GIT_CONFIG_NOSYSTEM": "1"}
         try:
             completed = run_bounded(
                 [sys.executable, "-B", "-m", "unittest", "discover", "-s", str(directory), "-p", pattern],
