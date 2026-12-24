@@ -697,7 +697,7 @@ def build_parser() -> argparse.ArgumentParser:
         sub.add_argument("--session", required=True, help="This session's stable id (Claude: its CLI session id or local_ id)")
         if command == "acquire":
             sub.add_argument("--ttl", type=float, default=DEFAULT_TTL_SECONDS, help="Seconds until the lease expires unless renewed; 0 never expires")
-            sub.add_argument("--pid", type=int, help="Holder process (default: the nearest ancestor that is not a shell or Python)")
+            sub.add_argument("--pid", type=int, help="Holder process (default: the nearest ancestor that is not a shell, a wrapper or Python)")
             sub.add_argument("--note", default="", help="What the lease is for, shown by list")
         if command in ("acquire", "check"):
             sub.add_argument("--run-id", help="The delivery's run ID: with the owner session, passes a delegated delivery's reservation")
