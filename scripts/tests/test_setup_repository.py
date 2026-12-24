@@ -245,16 +245,16 @@ class RepositoryTests(SetupTestCase):
         self.assertNotIn(token, str(error))
 
     def test_a_failed_git_command_never_reports_a_token_of_its_url(self):
-        token = "ghx" + "0123456789"
-        url = f"https://deploy:{token}@example.invalid/o/r.git"
-        echoed = (128, [f"fatal: unable to access '{url}/': Could not resolve host: example.invalid"])
-        with mock.patch.object(repository, "git_result", return_value=echoed):
-            with self.assertRaises(repository.SetupError) as raised:
-                repository.git(["clone", "--", url, str(self.base / "fresh")])
-        self.assertNotIn(token, str(raised.exception))
-        self.assertNotIn("deploy", str(raised.exception))
-        self.assertIn("git clone -- https://example.invalid/o/r.git", str(raised.exception))
-        self.assertIn("unable to access 'https://example.invalid/o/r.git/'", str(raised.exception))
+        for token in ("ghx" + "0123456789", "fake'quote", 'fake"double', "fake space"):
+            url = f"https://deploy:{token}@example.invalid/o/r.git"
+            echoed = (128, [f"fatal: unable to access '{url}/': Could not resolve host: example.invalid"])
+            with self.subTest(token=token), mock.patch.object(repository, "git_result", return_value=echoed):
+                with self.assertRaises(repository.SetupError) as raised:
+                    repository.git(["clone", "--", url, str(self.base / "fresh")])
+                self.assertNotIn(token, str(raised.exception))
+                self.assertNotIn("deploy", str(raised.exception))
+                self.assertIn("git clone -- https://example.invalid/o/r.git", str(raised.exception))
+                self.assertIn("unable to access 'https://example.invalid/o/r.git/'", str(raised.exception))
 
     def test_a_local_commit_ahead_is_refused_or_followed(self):
         self.clone()

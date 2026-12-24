@@ -196,6 +196,9 @@ foreach ($userInfoUrl in @('https://deploy@github.com/wbl-org/other.git', 'https
 $redact = { param($Text) Remove-UrlUserInfo $Text }
 $echoed = "git clone -- https://deploy:%PASSWORD%@example.invalid/o/r.git`nfatal: unable to access 'https://deploy:%PASSWORD%@example.invalid/o/r.git/'"
 Assert-True ((& $SetupModule $redact $echoed) -eq "git clone -- https://example.invalid/o/r.git`nfatal: unable to access 'https://example.invalid/o/r.git/'") 'every URL of a message should lose its user information'
+foreach ($password in @("fake'quote", 'fake"double', 'fake space')) {
+    Assert-True ((& $SetupModule $redact "Expected: https://deploy:$password@example.invalid/o/r.git.") -eq 'Expected: https://example.invalid/o/r.git.') "a password holding $password should be removed whole"
+}
 $gitError = $null
 try { & $SetupModule { Invoke-Git -Arguments @('ls-remote', '--', 'https://deploy:%PASSWORD%@127.0.0.1:9/o/r.git') } } catch { $gitError = $_.Exception.Message }
 Assert-True ($gitError -like '*Git command failed: git ls-remote -- https://127.0.0.1:9/o/r.git*' -and $gitError -notlike '*%PASSWORD%*' -and $gitError -notlike '*deploy*') 'a failed Git command must never print the user information of its URL'

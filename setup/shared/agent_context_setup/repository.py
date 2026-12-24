@@ -250,8 +250,12 @@ def without_user_info(remote_url: str) -> str:
 
 
 def without_url_user_info(text: str) -> str:
-    """Return `text` without the user name or token of any URL in it, such as a clone URL or Git's echo of it."""
-    return re.sub(r"([A-Za-z][A-Za-z0-9+.-]*://)[^@/\s'\"]+@", r"\1", text)
+    """Return `text` without the user name or token of any URL in it, such as a clone URL or Git's echo of it.
+
+    The user information runs to the last `@` before the next `/` on its line, whatever
+    characters a password holds (quotes and spaces included).
+    """
+    return re.sub(r"([A-Za-z][A-Za-z0-9+.-]*://)[^/\r\n]*@", r"\1", text)
 
 
 def remote_identity(remote_url: str) -> str:

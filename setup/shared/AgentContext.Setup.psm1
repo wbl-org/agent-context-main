@@ -323,8 +323,9 @@ function Remove-UrlUserInfo {
     param([AllowEmptyString()][string]$Text)
 
     # A URL can carry a user name or token before its host (a clone URL, Git's echo of it);
-    # a message never repeats it.
-    return [Regex]::Replace($Text, '([A-Za-z][A-Za-z0-9+.-]*://)[^@/\s''"]+@', '$1')
+    # a message never repeats it. The user information runs to the last @ before the next /
+    # on its line, whatever characters a password holds (quotes and spaces included).
+    return [Regex]::Replace($Text, '([A-Za-z][A-Za-z0-9+.-]*://)[^/\r\n]*@', '$1')
 }
 
 # GitHub transferred WBLD4A/agent-context to wbl-org/agent-context on 2026-11-03.
