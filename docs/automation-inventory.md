@@ -9,7 +9,7 @@ Hosted agent tasks share the `run-agent-task.yml` ceiling of 240 minutes and a c
 | Workflow file | Trigger and purpose | Existing bound or duplicate control | Outcome to count |
 | --- | --- | --- | --- |
 | `check-agent-context.yml` | Main push, PR events, nightly, manual. Validate repository rules. | 100 minutes. Qualifying PR runs supersede older runs for the same ref. | Validation result by event and SHA. |
-| `test-agent-context.yml` | Main push, PR events, nightly, manual. Run tests. | 100 minutes. Qualifying PR runs supersede older runs for the same ref. | Tests executed and result by event and SHA. |
+| `test-agent-context.yml` | Main push, PR events, nightly, manual. Run tests. | 135 minutes. Qualifying PR runs supersede older runs for the same ref. | Tests executed and result by event and SHA. |
 | `check-runner.yml` | Manual or reusable call. Check self-hosted runner availability. | 10 minutes, repository concurrency group. | Runner smoke result. |
 | `check-setup-platforms.yml` | Disabled on purpose (#685): its GitHub-hosted runs spend the limited Actions quota, so it is never dispatched. After a setup-platform input change, `python scripts/run_checks.py --check powershell-tests` on Windows is the required step instead. | 45 minutes per matrix job, keyed by SHA and platform input. | None while disabled. |
 | `ci-red-fixer.yml` | Weekdays hourly from 08:15 through 17:15, manual. Recover current main CI failures. | Shared ceiling. The gate skips green and superseded heads, failures already linked to an open fix PR, and a head that already had its attempt. | Attempts per failed run, no-op reason, linked repair and CI recovery. |
@@ -59,47 +59,7 @@ Desktop task times are local. Desktop task definitions and hosted run records pr
 
 ## Measured baseline
 
-Observed Actions history for December 7–20, 2026 UTC inclusive, read on December 21. Counts include skipped, cancelled and unfinished runs. Across 843 records, Check Agent Context and Test Agent Context account for 500 (59.3%), including 237 manual dispatches across those two workflows. The table uses all observed events for each listed workflow. Zero means no matching run appeared in this query.
-
-| Workflow | Runs | Success | Failure | Skipped | Cancelled | Unfinished |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| Daily improvement PR | 3 | 1 | 0 | 1 | 1 | 0 |
-| CI red fixer | 7 | 2 | 0 | 3 | 2 | 0 |
-| Daily issue fixer | 3 | 1 | 0 | 1 | 1 | 0 |
-| New issue fixer | 20 | 13 | 0 | 6 | 1 | 0 |
-| Weekly agent release watch | 0 | 0 | 0 | 0 | 0 | 0 |
-| Weekly Anthropic docs watch | 0 | 0 | 0 | 0 | 0 | 0 |
-| Weekly instruction drift | 1 | 1 | 0 | 0 | 0 | 0 |
-| Refresh Knowledge Index | 1 | 1 | 0 | 0 | 0 | 0 |
-| Refresh Skill Sync Lock | 25 | 10 | 0 | 15 | 0 | 0 |
-| Update Pull Request Branches | 70 | 5 | 20 | 39 | 3 | 3 |
-| Publish Agent Context Release | 42 | 16 | 0 | 19 | 7 | 0 |
-| Publish Derived Agent Context Repositories | 41 | 16 | 0 | 19 | 6 | 0 |
-| Publish Derived Repository Releases | 81 | 27 | 0 | 50 | 4 | 0 |
-
-Five completed agent runs with accessible result lines reported the following `total_cost_usd` estimates. These measure model usage values reported by the action. Invoiced cost and the financial value of avoided runs remain unknown.
-
-| Run | Estimated USD |
-| --- | ---: |
-| [Daily improvement](https://github.com/wbl-org/agent-context/actions/runs/49946519544) | 0.1751 |
-| [Daily issue fixer](https://github.com/wbl-org/agent-context/actions/runs/49930369203) | 4.5505 |
-| [CI red fixer](https://github.com/wbl-org/agent-context/actions/runs/49912029567) | 0.1679 |
-| [CI red fixer](https://github.com/wbl-org/agent-context/actions/runs/49958765395) | 0.1674 |
-| [Instruction drift](https://github.com/wbl-org/agent-context/actions/runs/49924943146) | 4.1535 |
-| Total, calculated from unrounded values | 9.2144 |
-
-Use the workflow creation time and first executed job's start time as a start-delay proxy. The completed improvement and catch-up samples each show a two-second start delay, with job spans of 46 seconds and 18 minutes 16 seconds, respectively. One [cancelled improvement run](https://github.com/wbl-org/agent-context/actions/runs/50178421741) shows a one-second start delay and a recorded span of 24 hours. This elapsed span alone cannot establish active runner time or why GitHub cancelled the run. Workflow-level `run_started_at` often equals `created_at` and hides job-level timing. Separate GitHub dispatch lag from runner wait when collecting future measurements.
-
-The sampled result lines did not supply reliable run-to-PR mappings. Accepted, abandoned and duplicate PR counts are **unknown** for this window. A successful workflow conclusion can include a no-op. Closed-unmerged and merged PRs should be counted only after linking a PR to its producing run. Likewise, skipped or cancelled invocations show overhead at the scheduling layer, but do not establish duplicated changes or repeated agent execution.
-
-### Reproduce the baseline
-
-```sh
-gh api --paginate 'repos/wbl-org/agent-context/actions/runs?per_page=100&created=2026-12-07..2026-12-20' --jq '.workflow_runs[] | [.workflow_id,.name,.event,.conclusion,.created_at,.run_attempt,.html_url] | @tsv'
-gh api 'repos/wbl-org/agent-context/actions/runs/49946519544/jobs' --jq '.jobs[] | [.name,.started_at,.completed_at,.conclusion] | @tsv'
-```
-
-Group by workflow ID and verify the workflow name against the Actions registry. Keep a blank conclusion as unfinished at extraction. If pagination reaches GitHub's result ceiling, partition by day or workflow and deduplicate by run ID. Use the jobs endpoint for timing. Extract only the numeric usage field from available result logs. Join confirmed PR numbers to live PR state and record the observation time. Publish summary counts and stable IDs without raw transcripts.
+The Actions run counts, sampled costs and start delays of December 7–20, 2026, and the commands that reproduce them, are in the automation baseline.
 
 ## Adopted decisions
 
@@ -111,6 +71,6 @@ Adopted on December 22, 2026. Every schedule stays: the gate removes agent start
 4. **Generated files and branches:** no change. The shared generator already skips a no-op, and the baseline does not show that the failed or skipped branch updates were redundant work. Preserve fresh-head reconciliation and bounded update attempts.
 5. **Watch and release jobs:** no change. Documentation snapshots and release notes produce different outcomes, and the drift task already has its deterministic scan. Dependabot merge and PR review and merge get the same gate as the other daily tasks.
 
-The hosted agents and this gate stay disabled until [runner isolation #226](https://github.com/wbl-org/agent-context/issues/226) allows them, so the saving is measurable only after that. Then compare agent starts, accepted PRs and estimated usage per scheduled opportunity with the baseline above.
+The hosted agents and this gate stay disabled until [runner isolation #226](https://github.com/wbl-org/agent-context/issues/226) allows them, so the saving is measurable only after that. Then compare agent starts, accepted PRs and estimated usage per scheduled opportunity with the measured baseline.
 
 Related work: [trusted-runner queues #317](https://github.com/wbl-org/agent-context/issues/317), [runner isolation #226](https://github.com/wbl-org/agent-context/issues/226) and [the workstation health schedule change #394](https://github.com/wbl-org/agent-context/pull/394).
