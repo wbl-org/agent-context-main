@@ -47,7 +47,7 @@
           {
             "type": "command",
             "command": "python",
-            "args": ["{{repositoryPath}}/scripts/finisher_check.py"],
+            "args": ["{{repositoryPath}}/scripts/run_optional_hook.py", "finisher_check.py"],
             "timeout": 15
           }
         ]

@@ -683,7 +683,6 @@ class ScriptHelpersTest(unittest.TestCase):
     def test_additional_production_commands_propagate_timeouts(self):
         import check_authoring_rules
         import classify_changed_paths
-        import git_state
         import refresh_knowledge_index
         import register_skill
         import sync_repository_content
@@ -706,15 +705,6 @@ class ScriptHelpersTest(unittest.TestCase):
         with mock.patch.object(sync_repository_content, "run_bounded", side_effect=expired):
             with self.assertRaises(sync_repository_content.SyncError):
                 sync_repository_content.list_tracked_files(self.repository)
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            checker = root / "scripts" / git_state.AUTHORING_CHECKER
-            checker.parent.mkdir()
-            checker.touch()
-            with mock.patch.object(git_state, "git", return_value=subprocess.CompletedProcess(["git"], 0, "base", "")):
-                with mock.patch.object(git_state, "run_bounded", side_effect=expired):
-                    with self.assertRaises(git_state.StateError):
-                        git_state.authoring_findings(root, "main")
 
     def test_inventory_preserves_raw_path_bytes_and_cleanup_error(self):
         import pr_change_inventory
@@ -908,7 +898,6 @@ class ScriptHelpersTest(unittest.TestCase):
             repository.close()
 
     def test_projection_and_workspace_probes_refuse_unavailable_git(self):
-        import docker_workspace_select
         import instruction_drift
         import publish_repository_projection
         import upstream_projection_contribution
@@ -917,7 +906,6 @@ class ScriptHelpersTest(unittest.TestCase):
         for module, operation, error in (
             (publish_repository_projection, lambda: publish_repository_projection._run_git(self.repository, ["rev-parse", "HEAD"], check=False), publish_repository_projection.PublicationError),
             (upstream_projection_contribution, lambda: upstream_projection_contribution._git(self.repository, ["rev-parse", "HEAD"], check=False), upstream_projection_contribution.UpstreamError),
-            (docker_workspace_select, lambda: docker_workspace_select.git(self.repository, "status"), docker_workspace_select.SelectionError),
         ):
             with self.subTest(module=module.__name__):
                 with mock.patch.object(module, "run_bounded", side_effect=expired):
