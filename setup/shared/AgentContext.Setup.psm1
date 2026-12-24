@@ -4142,7 +4142,10 @@ function Get-NextPlaywrightWarnings {
     # the Next handoff script of a skill, shared with the Python setup core. Every problem
     # is a warning: a machine that never uses Next still completes setup, and a checkout
     # whose skills ship no next-task.mjs skips the step.
-    if (-not (Test-Path -Path (Join-Path $RepositoryPath '.agents\skills\*\scripts\next-task.mjs') -PathType Leaf)) {
+    $skillsRoot = Join-Path $RepositoryPath '.agents\skills'
+    $handoffScripts = @(Get-ChildItem -LiteralPath $skillsRoot -Directory -ErrorAction SilentlyContinue |
+        Where-Object { Test-Path -LiteralPath (Join-Path $_.FullName 'scripts\next-task.mjs') -PathType Leaf })
+    if ($handoffScripts.Count -eq 0) {
         return @()
     }
     $helperArguments = @('next-playwright', $Action, '--repository-path', $RepositoryPath, '--agents-path', $AgentsPath)

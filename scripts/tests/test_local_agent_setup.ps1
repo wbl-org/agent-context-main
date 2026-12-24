@@ -260,7 +260,17 @@ foreach ($name in @('NEXT_PROFILE_DIR', 'NEXT_PLAYWRIGHT_MODULE', 'npm_config_pr
 try {
     $playwrightCheck = { param($Repository, $Agents) @(Get-NextPlaywrightWarnings -RepositoryPath $Repository -AgentsPath $Agents -Action 'check') }
     Assert-True ((@(& $SetupModule $playwrightCheck $playwrightAgents $playwrightAgents)).Count -eq 0) 'a checkout without the handoff script should get no Playwright warning'
-    $handoffScripts = @(Get-ChildItem -Path (Join-Path $RepositoryRoot '.agents\skills\*\scripts\next-task.mjs') -File -ErrorAction SilentlyContinue)
+    foreach ($bracketName in @('example[1]', 'example[x')) {
+        $bracketCheckout = Join-Path $playwrightAgents $bracketName
+        Assert-True ((@(& $SetupModule $playwrightCheck $bracketCheckout $playwrightAgents)).Count -eq 0) "a bracketed checkout $bracketName without the handoff script should get no Playwright warning"
+        $bracketScripts = Join-Path $bracketCheckout '.agents\skills\example-handoff\scripts'
+        $null = [System.IO.Directory]::CreateDirectory($bracketScripts)
+        Set-Content -LiteralPath (Join-Path $bracketScripts 'next-task.mjs') -Value 'export {};' -Encoding ASCII
+        Assert-True ((@(& $SetupModule $playwrightCheck $bracketCheckout $playwrightAgents)).Count -ge 1) "a bracketed checkout $bracketName with the handoff script should reach the Playwright check"
+    }
+    $handoffScripts = @(Get-ChildItem -LiteralPath (Join-Path $RepositoryRoot '.agents\skills') -Directory -ErrorAction SilentlyContinue |
+        ForEach-Object { Get-Item -LiteralPath (Join-Path $_.FullName 'scripts\next-task.mjs') -ErrorAction SilentlyContinue } |
+        Where-Object { -not $_.PSIsContainer })
     $playwrightWarnings = @(& $SetupModule $playwrightCheck $RepositoryRoot $playwrightAgents)
     if ($handoffScripts.Count -ne 1) {
         Assert-True ($playwrightWarnings.Count -eq [int]($handoffScripts.Count -gt 1)) 'a checkout without exactly one handoff script should skip the Playwright check'
