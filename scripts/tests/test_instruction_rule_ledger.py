@@ -1586,7 +1586,6 @@ class LedgerTests(unittest.TestCase):
             self.assertEqual(1, len(list(directory.glob("*.json.gz"))))
             with mock.patch.object(ledger, "follow_survivors", wraps=follow) as resumed:
                 self.assertEqual(cold, ledger.coverage(self.root, False, cache=True))
-            # The last commit and the working tree: the first two commits come from the checkpoint.
             self.assertEqual(2, resumed.call_count)
 
     def test_a_long_replay_keeps_only_its_last_checkpoint(self):
