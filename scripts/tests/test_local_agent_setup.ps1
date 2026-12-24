@@ -250,6 +250,43 @@ Assert-True (($missingRipgrep.Count -eq 1) -and ($missingRipgrep[0] -like 'rg (r
 Assert-True ((@(& $SetupModule $toolWarnings '' $false))[0] -like "*your package manager's ripgrep package*") 'a missing rg outside Windows should name the package manager'
 Assert-True ((@(& $SetupModule $toolWarnings 'C:\tools\rg.exe' $true)).Count -eq 0) 'an rg on PATH should not be warned about'
 
+$playwrightAgents = Join-Path ([System.IO.Path]::GetTempPath()) ("agent-context-next-playwright-" + [guid]::NewGuid().ToString('N'))
+$savedNextVariables = @{}
+foreach ($name in @('NEXT_PROFILE_DIR', 'NEXT_PLAYWRIGHT_MODULE', 'npm_config_prefix')) {
+    $savedNextVariables[$name] = [Environment]::GetEnvironmentVariable($name, 'Process')
+    [Environment]::SetEnvironmentVariable($name, $null, 'Process')
+}
+[Environment]::SetEnvironmentVariable('npm_config_prefix', (Join-Path $playwrightAgents 'global-npm'), 'Process')
+try {
+    $playwrightCheck = { param($Repository, $Agents) @(Get-NextPlaywrightWarnings -RepositoryPath $Repository -AgentsPath $Agents -Action 'check') }
+    Assert-True ((@(& $SetupModule $playwrightCheck $playwrightAgents $playwrightAgents)).Count -eq 0) 'a checkout without the handoff script should get no Playwright warning'
+    $handoffScripts = @(Get-ChildItem -Path (Join-Path $RepositoryRoot '.agents\skills\*\scripts\next-task.mjs') -File -ErrorAction SilentlyContinue)
+    $playwrightWarnings = @(& $SetupModule $playwrightCheck $RepositoryRoot $playwrightAgents)
+    if ($handoffScripts.Count -ne 1) {
+        Assert-True ($playwrightWarnings.Count -eq [int]($handoffScripts.Count -gt 1)) 'a checkout without exactly one handoff script should skip the Playwright check'
+    }
+    else {
+        $handoffFolder = Join-Path $playwrightAgents $handoffScripts[0].Directory.Parent.Name
+        Assert-True (($playwrightWarnings.Count -eq 2) -and ($playwrightWarnings[0] -like 'Playwright * is missing from*') -and ($playwrightWarnings[1] -like '*sign-in profile*next-task.mjs login*')) 'validation should warn about a missing Playwright and a missing Next sign-in profile'
+        $playwrightDeferred = { param($Repository, $Agents) @(Get-NextPlaywrightWarnings -RepositoryPath $Repository -AgentsPath $Agents -Action 'install' -NoNpm) }
+        $deferredWarnings = @(& $SetupModule $playwrightDeferred $RepositoryRoot $playwrightAgents)
+        Assert-True (($deferredWarnings.Count -eq 1) -and ($deferredWarnings[0] -like '*session-start sync does not run npm*')) 'the session-start sync should only report a missing Playwright'
+        Assert-True (-not (Test-Path -LiteralPath (Join-Path $handoffFolder 'playwright'))) 'the session-start sync should run no npm install'
+        $pinnedModules = Join-Path $handoffFolder 'playwright\node_modules'
+        New-Item -ItemType Directory -Force (Join-Path $pinnedModules 'playwright-core') | Out-Null
+        $pinnedVersion = [regex]::Match((Get-Content -LiteralPath (Join-Path $RepositoryRoot 'setup\shared\agent_context_setup\next_playwright.py') -Raw), '(?m)^VERSION = "([^"]+)"').Groups[1].Value
+        Assert-True ($pinnedVersion -match '^\d+\.\d+\.\d+$') 'the pinned Playwright version should be readable from next_playwright.py'
+        Set-Content -LiteralPath (Join-Path $pinnedModules 'playwright-core\package.json') -Value "{`"version`":`"$pinnedVersion`"}" -Encoding ASCII
+        Set-Content -LiteralPath (Join-Path $pinnedModules '.package-lock.json') -Value "{`"packages`":{`"node_modules/playwright-core`":{`"version`":`"$pinnedVersion`"}}}" -Encoding ASCII
+        $playwrightInstall = { param($Repository, $Agents) @(Get-NextPlaywrightWarnings -RepositoryPath $Repository -AgentsPath $Agents -Action 'install') }
+        Assert-True ((@(& $SetupModule $playwrightInstall $RepositoryRoot $playwrightAgents)).Count -eq 0) 'an installed pinned Playwright should give setup no warning'
+    }
+}
+finally {
+    foreach ($name in @($savedNextVariables.Keys)) { [Environment]::SetEnvironmentVariable($name, $savedNextVariables[$name], 'Process') }
+    Remove-Item -LiteralPath $playwrightAgents -Recurse -Force -ErrorAction SilentlyContinue
+}
+
 $temporaryRoot = Join-Path ([System.IO.Path]::GetTempPath()) ('agent-context-setup-test-' + [Guid]::NewGuid().ToString('N'))
 $emptyInput = New-Object System.IO.FileStream([System.IO.Path]::GetTempFileName(), [System.IO.FileMode]::Open, [System.IO.FileAccess]::Read, ([System.IO.FileShare]'ReadWrite, Delete, Inheritable'), 1, [System.IO.FileOptions]::DeleteOnClose)
 $standardInput = Add-Type -Namespace AgentContextSuite -Name StandardInput -PassThru -MemberDefinition @'
@@ -673,6 +710,17 @@ skills:
     }
     $cacheInstall = Invoke-AgentContextSetup @cacheHomes -Clients Claude -RepositoryUrl $remote -SkillInstallMode Mirror -ClaudeNativeSkills Enable -SkipRepositoryUpdate -AllowUnrelatedLocalChanges
     Assert-True ($cacheInstall.status -eq 'passed') "a mirror install beside a bytecode cache should pass: $(@($cacheInstall.errors) -join '; ')"
+    $global:PlaywrightNoNpmCalls = [System.Collections.Generic.List[string]]::new()
+    & $SetupModule { $script:RealGetNextPlaywrightWarnings = ${function:Get-NextPlaywrightWarnings}; function script:Get-NextPlaywrightWarnings { param($RepositoryPath, $AgentsPath, $Action, [switch]$NoNpm) $global:PlaywrightNoNpmCalls.Add("$Action $([bool]$NoNpm)"); @() } }
+    try {
+        $null = Invoke-AgentContextSetup @cacheHomes -Clients Claude -RepositoryUrl $remote -SkillInstallMode Mirror -ClaudeNativeSkills Enable -SkipRepositoryUpdate -AllowUnrelatedLocalChanges
+        $null = Invoke-AgentContextSetup @cacheHomes -Clients Claude -RepositoryUrl $remote -SkillInstallMode Mirror -ClaudeNativeSkills Enable -SkipRepositoryUpdate -SkipNextPlaywrightInstall -AllowUnrelatedLocalChanges
+    }
+    finally {
+        & $SetupModule { Set-Item -Path function:script:Get-NextPlaywrightWarnings -Value $script:RealGetNextPlaywrightWarnings }
+    }
+    Assert-True ((@($global:PlaywrightNoNpmCalls | Where-Object { $_ -like "install *" }) -join ",") -eq "install False,install True") "a setup run should install Playwright and a session-start run should not: $($global:PlaywrightNoNpmCalls -join ',')"
+    Remove-Variable -Name PlaywrightNoNpmCalls -Scope Global
     foreach ($cacheMirror in @((Join-Path $cacheAgents 'skills\alpha'), (Join-Path $cacheClaude 'skills\alpha'))) {
         Assert-True ((Get-Item -LiteralPath $cacheMirror -Force).LinkType -ne 'Junction') "the bytecode fixture should install a mirror: $cacheMirror"
         Assert-True (@(Get-ChildItem -LiteralPath $cacheMirror -Recurse -Force -File | Where-Object { $_.FullName.Contains('__pycache__') -or ($_.Extension -in @('.pyc', '.pyo')) }).Count -eq 0) "the mirror should leave out bytecode caches: $cacheMirror"
@@ -1525,7 +1573,16 @@ skills:
         Invoke-TestGit @('-C', $syncCheckout, 'config', '--local', 'agentcontext.allowedSignersFile', $syncSigners) | Out-Null
 
         Write-Utf8NoBom -Path (Join-Path $syncCheckout 'logs\unrelated.txt') -Content "unrelated local work`n"
-        $syncUpdated = Invoke-AgentContextSkillSync @syncHomes -SkipClaudeAiReport -SkipSkillsUpload -FetchIntervalMinutes 0 -LockTimeoutSeconds 30
+        $global:SyncPlaywrightCalls = [System.Collections.Generic.List[string]]::new()
+        & $SetupModule { $script:RealGetNextPlaywrightWarnings = ${function:Get-NextPlaywrightWarnings}; function script:Get-NextPlaywrightWarnings { param($RepositoryPath, $AgentsPath, $Action, [switch]$NoNpm) $global:SyncPlaywrightCalls.Add("$Action $([bool]$NoNpm)"); @() } }
+        try {
+            $syncUpdated = Invoke-AgentContextSkillSync @syncHomes -SkipClaudeAiReport -SkipSkillsUpload -FetchIntervalMinutes 0 -LockTimeoutSeconds 30
+        }
+        finally {
+            & $SetupModule { Set-Item -Path function:script:Get-NextPlaywrightWarnings -Value $script:RealGetNextPlaywrightWarnings }
+        }
+        Assert-True (($global:SyncPlaywrightCalls -contains 'install True') -and (-not ($global:SyncPlaywrightCalls -contains 'install False'))) "the session sync should install Playwright only in no-npm mode: $($global:SyncPlaywrightCalls -join ',')"
+        Remove-Variable -Name SyncPlaywrightCalls -Scope Global
         Assert-True ((@($syncUpdated.warnings | Where-Object { $_ -like 'Signature verification of origin/main failed*' })).Count -eq 1) 'advisory sync should report failed verification'
         Invoke-TestGit @('-C', $syncCheckout, 'config', '--local', '--unset', 'agentcontext.syncSignaturePolicy') | Out-Null
         Invoke-TestGit @('-C', $syncCheckout, 'config', '--local', '--unset', 'agentcontext.allowedSignersFile') | Out-Null
