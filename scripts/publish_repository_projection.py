@@ -6,10 +6,12 @@ from __future__ import annotations
 import argparse
 import base64
 import codecs
+import fnmatch
 import json
 import os
 import posixpath
 import re
+import shlex
 import subprocess
 import sys
 import tempfile
@@ -46,12 +48,11 @@ PROJECTION_PROFILE_RULE_FILES = {
 }
 # A profile with a denylist drops every file whose path or text matches one of its
 # case-insensitive patterns, read from the same source commit as its rules. Under a
-# unit root, the whole unit (one skill, skill evaluation, scheduled task, or mod
-# directory) goes.
+# unit root, the whole unit (one skill, skill evaluation, or mod directory) goes.
 PROFILE_DENYLIST_FILES = {
     "public": ".agents/public-denylist.txt",
 }
-CONTENT_EXCLUSION_UNIT_ROOTS = (".agents/skills/", ".agents/skill-evals/", ".agents/scheduled-tasks/", "claude-mods/")
+CONTENT_EXCLUSION_UNIT_ROOTS = (".agents/skills/", ".agents/skill-evals/", "claude-mods/")
 # Registries a denylist profile publishes pruned instead of withholding them: every
 # entry that matches the denylist or names a withheld skill is removed, so the
 # published registry stays consistent with the published tree. A registry that still
@@ -65,6 +66,12 @@ PROFILE_PRUNED_REGISTRIES = {
         ".agents/routing.json",
         "setup/required/environment.json",
     ),
+}
+# Script-launcher catalogs of this repository that a profile publishes without the
+# entries naming a withheld path, so the published catalog lists only scripts of the
+# published tree.
+PROFILE_PRUNED_SCRIPT_CATALOGS = {
+    "public": ("claude-mods/script-launcher/catalog/wbl-org__agent-context.json",),
 }
 SKILLS_ROOT = ".agents/skills/"
 # The seams of two source string literals (`"a" + "b"`, `"a" "b"`, `"a" + f"b"`): quote,
@@ -648,15 +655,11 @@ def _prune_registries(
     )
 
 
-# A Markdown inline image, then an inline link whose text may hold two levels of
-# brackets (such as an image badge) and backslash escapes: a target without spaces
-# or parentheses and an optional title in double quotes, single quotes or parentheses.
+# A Markdown inline image, then an inline link whose text may hold one level of
+# brackets (such as an image badge): a target without spaces or parentheses and an
+# optional title in double quotes, single quotes or parentheses.
 _MARKDOWN_LINK_TARGET = r"\((?P<target>[^()\s]+)(?:\s+(?:\"[^\"\n]*\"|'[^'\n]*'|\([^()\n]*\)))?\s*\)"
-_MARKDOWN_TEXT_CHAR = r"(?:\\[^\n]|[^\[\]\\\n])"
-_MARKDOWN_LINK_TEXT = (
-    r"\[(?P<text>(?:" + _MARKDOWN_TEXT_CHAR
-    + r"|\[(?:" + _MARKDOWN_TEXT_CHAR + r"|\[" + _MARKDOWN_TEXT_CHAR + r"*\])*\])*)\]"
-)
+_MARKDOWN_LINK_TEXT = r"\[(?P<text>(?:[^\[\]\n]|\[[^\[\]\n]*\])*)\]"
 _MARKDOWN_IMAGE_PATTERN = re.compile(r"!" + _MARKDOWN_LINK_TEXT + _MARKDOWN_LINK_TARGET)
 _MARKDOWN_LINK_PATTERN = re.compile(_MARKDOWN_LINK_TEXT + _MARKDOWN_LINK_TARGET)
 # A fence may follow blockquote markers, list markers and indentation; a backtick
@@ -664,8 +667,6 @@ _MARKDOWN_LINK_PATTERN = re.compile(_MARKDOWN_LINK_TEXT + _MARKDOWN_LINK_TARGET)
 _MARKDOWN_FENCE_PATTERN = re.compile(
     r"^(?:[ \t]*(?:>|(?:[-*+]|\d+[.)])(?=[ \t])))*[ \t]*(?P<fence>`{3,}(?![^\n]*`)|~{3,})"
 )
-_MARKDOWN_QUOTE_PREFIX_PATTERN = re.compile(r"(?:[ \t]*>)*")
-_MARKDOWN_LIST_MARKER_PATTERN = re.compile(r"(?:^|[ \t>])(?:[-*+]|\d+[.)])[ \t]")
 _MARKDOWN_CODE_SPAN_PATTERN = re.compile(r"(?<!`)(?P<ticks>`+)(?!`).*?(?<!`)(?P=ticks)(?!`)")
 _URL_SCHEME_PATTERN = re.compile(r"^[A-Za-z][A-Za-z0-9+.-]*:")
 
@@ -690,66 +691,32 @@ def _withheld_link_target(source_path: str, target: str, published: "Callable[[s
 
 
 def _unlink_line(source_path: str, line: str, published: "Callable[[str], bool]") -> str:
-    """Replace each image, then each link, of one line that targets a withheld path by its text.
-
-    The text of every image or link is reduced in turn, so a link nested in the
-    text of a kept or reduced one is reduced too.
-    """
+    """Replace each image, then each link, of one line that targets a withheld path by its text."""
 
     for pattern in (_MARKDOWN_IMAGE_PATTERN, _MARKDOWN_LINK_PATTERN):
         code_spans = [span.span() for span in _MARKDOWN_CODE_SPAN_PATTERN.finditer(line)]
 
         def unlink(match: re.Match[str]) -> str:
-            if any(start <= match.start() < end for start, end in code_spans):
-                return match.group(0)
-            text = _unlink_line(source_path, match.group("text"), published)
-            if _withheld_link_target(source_path, match.group("target"), published):
-                return text
-            whole, offset = match.group(0), match.start()
-            return whole[: match.start("text") - offset] + text + whole[match.end("text") - offset :]
+            in_code = any(start <= match.start() < end for start, end in code_spans)
+            if not in_code and _withheld_link_target(source_path, match.group("target"), published):
+                return match.group("text")
+            return match.group(0)
 
         line = pattern.sub(unlink, line)
     return line
 
 
-def _indent_width(line: str) -> int:
-    """Return the width of the leading whitespace of `line`, a tab stopping every four columns."""
-
-    expanded = line.expandtabs(4)
-    return len(expanded) - len(expanded.lstrip(" "))
-
-
 def _unlink_withheld_targets_text(source_path: str, text: str, published: "Callable[[str], bool]") -> str:
-    """Replace each Markdown image or link to a withheld path by its text.
+    """Replace each Markdown image or link to a withheld path by its text, outside code.
 
-    Fenced code blocks and code spans are left unchanged; an indented code block
-    is not recognized, so a link in one is reduced like any other.
-
-    A fence closes on a fence of the same character at least as long as the one
-    that opened it with only whitespace after it, or on a non-blank line with fewer `>` markers than its
-    opening line, or, for a fence opened on a list marker line outside a
-    blockquote, indented less than the item's content. Any other fence stays
-    open until its closing fence, which only keeps more text unchanged. A code
-    span is delimited by equal backtick runs on one line.
+    A fence closes only on a fence of the same character at least as long as the
+    one that opened it; a code span is delimited by equal backtick runs.
     """
 
     lines = text.splitlines(keepends=True)
     fence = ""
-    quotes = 0
-    content_indent = 0
     for index, line in enumerate(lines):
-        if fence and line.strip():
-            prefix = _MARKDOWN_QUOTE_PREFIX_PATTERN.match(line).group(0)
-            if prefix.count(">") < quotes or (
-                not quotes and _indent_width(line) < content_indent
-            ):
-                fence = ""
         match = _MARKDOWN_FENCE_PATTERN.match(line)
-        if match and not fence:
-            container = line[: match.start("fence")]
-            quotes = container.count(">")
-            listed = _MARKDOWN_LIST_MARKER_PATTERN.search(container) is not None
-            content_indent = len(container.expandtabs(4)) if listed and not quotes else 0
         if match:
             marker = match.group("fence")
             if not fence:
@@ -844,6 +811,80 @@ def _unlink_withheld_targets(
         excluded_paths=tuple(sorted(excluded)),
         rewritten=tuple(sorted(rewritten.items())),
     )
+
+
+def _prune_script_catalog_text(text: str, excluded: set[str], published: set[str]) -> str:
+    try:
+        catalog = json.loads(text)
+    except json.JSONDecodeError:
+        return text
+    if not isinstance(catalog, dict):
+        return text
+
+    def names_withheld(command: object) -> bool:
+        if not isinstance(command, str):
+            return False
+        try:
+            words = shlex.split(command)
+        except ValueError:
+            words = command.split()
+        return any(word.removeprefix("./") in excluded for word in words)
+
+    def keeps(pattern: object) -> bool:
+        if not isinstance(pattern, str):
+            return True
+        if any(fnmatch.fnmatchcase(path, pattern) for path in published):
+            return True
+        return not any(fnmatch.fnmatchcase(path, pattern) for path in excluded)
+
+    pruned = dict(catalog)
+    scripts = catalog.get("scripts")
+    if isinstance(scripts, list):
+        pruned["scripts"] = [
+            entry
+            for entry in scripts
+            if not (isinstance(entry, dict) and names_withheld(entry.get("command")))
+        ]
+    discovered = catalog.get("discovered")
+    if isinstance(discovered, dict):
+        pruned["discovered"] = {
+            key: [pattern for pattern in value if keeps(pattern)] if isinstance(value, list) else value
+            for key, value in discovered.items()
+        }
+    if pruned == catalog:
+        return text
+    return json.dumps(pruned, indent=2, ensure_ascii=False) + "\n"
+
+
+def _prune_script_catalogs(
+    source_root: Path,
+    snapshot: ProjectionSnapshot,
+    catalogs: frozenset[str],
+) -> ProjectionSnapshot:
+    """Publish each script-launcher catalog without the entries that name a withheld path.
+
+    Run on the final tree: a `scripts` entry goes when a word of its command is a
+    source path the projection withholds, and a `discovered` path or glob goes when
+    it matches such a path and no published one. A catalog left whole keeps its bytes.
+    """
+
+    present = [entry for entry in snapshot.entries if entry.path in catalogs]
+    if not present:
+        return snapshot
+    published = set(snapshot.included_paths)
+    excluded = set(snapshot.excluded_paths) - published
+    rewritten = dict(snapshot.rewritten)
+    sources = _read_blobs(source_root, [entry for entry in present if entry.path not in rewritten])
+    sources.update((entry.path, rewritten[entry.path]) for entry in present if entry.path in rewritten)
+    for path, blob in sources.items():
+        try:
+            text = blob.decode("utf-8")
+        except UnicodeDecodeError:
+            continue
+        pruned = _prune_script_catalog_text(text, excluded, published)
+        if pruned != text:
+            rewritten[path] = pruned.encode("utf-8")
+    return replace(snapshot, rewritten=tuple(sorted(rewritten.items())))
 
 
 def _store_rewritten_blobs(
@@ -1418,6 +1459,9 @@ def _filtered_replay_tree(
     snapshot = _unlink_withheld_targets(
         repository_root, snapshot, policy.patterns, blob_cache=policy.markdown_blobs
     )
+    snapshot = _prune_script_catalogs(
+        repository_root, snapshot, frozenset(PROFILE_PRUNED_SCRIPT_CATALOGS.get(policy.profile, ()))
+    )
     snapshot = _store_rewritten_blobs(repository_root, snapshot)
     return _write_projection_tree(repository_root, snapshot, index_name="filtered.index")
 
@@ -1719,6 +1763,9 @@ def _prepare_projection(
     )
     snapshot = _prune_registries(source_root, snapshot, patterns, registries)
     snapshot = _unlink_withheld_targets(source_root, snapshot, patterns, blob_cache=markdown_blobs)
+    snapshot = _prune_script_catalogs(
+        source_root, snapshot, frozenset(PROFILE_PRUNED_SCRIPT_CATALOGS.get(profile, ()))
+    )
     _initialize_projection_repository(repository_root)
     _import_source_objects(repository_root, source_root, source_sha)
     snapshot = _store_rewritten_blobs(repository_root, snapshot)
