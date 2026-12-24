@@ -17,10 +17,10 @@ run them. This script reproduces the nightly run on this machine, by hand:
   for the running one instead of leaving. A run whose checks could not run
   records ``error`` and is retried by the next full run of the same tip.
 
-The checks are killed with every process they started after 90 minutes,
-which then records ``error``. The full-run lock
-frees itself at once when the process that took it no longer runs, and after
-two hours in any case.
+The checks are killed with every process they started after the longest limit
+that ``run_checks.py`` gives one of its checks (``full_timeout_seconds``), which
+then records ``error``. The full-run lock frees itself at once when the process
+that took it no longer runs, and 30 minutes after that limit in any case.
 
 ``status`` prints the last full result; ``--wait SECONDS`` first waits for a
 running one. With ``--tip <sha>`` it prints the result of that commit instead, waiting until a
@@ -43,6 +43,7 @@ invalid arguments.
 from __future__ import annotations
 
 import argparse
+import functools
 import importlib.util
 import json
 import os
@@ -68,10 +69,8 @@ PASSED_DIRECTORY = "passed"
 FULL_RESULT = "full.json"
 FULL_LOG = "full.log"
 FULL_LOCK = "full.lock"
-# A full run's checks are killed after FULL_TIMEOUT_SECONDS, so a lock older
-# than LOCK_STALE_SECONDS belongs to a holder that hangs outside them.
-FULL_TIMEOUT_SECONDS = 90 * 60
-LOCK_STALE_SECONDS = 2 * 60 * 60
+# What a full run may spend outside its checks, such as on its worktree, while it holds the lock.
+LOCK_MARGIN_SECONDS = 30 * 60
 LOCK_DENIED_RETRIES = 12
 # Without waiting, a denied creation is retried this often, this far apart, before it is raised.
 LOCK_DENIED_QUICK_RETRIES = 3
@@ -269,8 +268,28 @@ def checked_tree(root: Path, tip: str) -> Iterator[Path]:
                 print(f"Agent Context checks: the worktree record {record} could not be removed: {exc}", file=sys.stderr)
 
 
+@functools.lru_cache(maxsize=None)
+def full_timeout_seconds() -> int:
+    """How long the checks of a full run may take: the longest check deadline, its preparation and its repeated selection.
+
+    The unit tests count for the minimum deadline of a full selection. Their
+    computed one adds the worst case of every module and reaches hours, too
+    long to stop a run that hangs.
+    """
+    import run_checks as checks  # Not at the top: run_checks.py imports this script.
+
+    root = Path(__file__).resolve().parents[1]
+    native = (checks.check_deadline(root, name, False, None, None) for name in checks.NATIVE_CHECKS)
+    return max(checks.FULL_UNIT_CHECK_TIMEOUT_SECONDS, *native) + 2 * checks.CHECK_TIMEOUT_SECONDS
+
+
+def lock_stale_seconds() -> int:
+    """The age from which a full-run lock belongs to a holder that hangs outside its checks."""
+    return full_timeout_seconds() + LOCK_MARGIN_SECONDS
+
+
 def run_checks(
-    tree: Path, base: str | None, extra: list[str], log_stream=None, tests: str = "always", timeout: float = FULL_TIMEOUT_SECONDS
+    tree: Path, base: str | None, extra: list[str], log_stream=None, tests: str = "always", *, timeout: float
 ) -> tuple[int, dict[str, object] | None, str]:
     """Run the tip's own checks; return the exit code, the JSON report, and a failure description.
 
@@ -424,12 +443,12 @@ def _process_alive(pid: int, token_ns: int) -> bool:
 
 
 def _lock_is_live(lock: Path) -> bool:
-    """Whether a run holds the lock: written less than `LOCK_STALE_SECONDS` ago by a holder that still runs.
+    """Whether a run holds the lock: written less than `lock_stale_seconds()` ago by a holder that still runs.
 
     A token that does not name its holder, as while the holder writes it, leaves the age alone to decide.
     """
     try:
-        if time.time() - lock.stat().st_mtime >= LOCK_STALE_SECONDS:
+        if time.time() - lock.stat().st_mtime >= lock_stale_seconds():
             return False
         fields = lock.read_text(encoding="utf-8").split()
     except FileNotFoundError:
@@ -584,7 +603,7 @@ def full(
                     with checked_tree(root, tip) as tree:
                         native = supports_native_tests(tree)
                         extra = ["--native-tests"] if native else ["--powershell"] if powershell else []
-                        code, report, failure = run_checks(tree, base, extra, log_stream, tests, FULL_TIMEOUT_SECONDS)
+                        code, report, failure = run_checks(tree, base, extra, log_stream, tests, timeout=full_timeout_seconds())
                 except (LocalChecksError, OSError) as exc:
                     code, report, failure = 2, None, str(exc)
             passed = code == 0 and report is not None
