@@ -68,7 +68,9 @@ Decisions, one per dependency folder:
 - `skip`: the `package.json` declares no dependency, or nothing shows the
   package is needed (name it with `--only`).
 - `blocked`: a `package.json` of the worktree declares `workspaces` (an install
-  there writes outside the package), or another process installs the entry
+  there writes outside the package), the package takes a dependency from a
+  local path such as `file:` or `link:` (npm links it to the installing
+  worktree's folder), or another process installs the entry
   (its lock is younger than three hours); nothing is changed.
 
 Every deletion and install refuses a path that is, or lies under, a link. The install command is `npm ci` when
@@ -144,6 +146,13 @@ DEPENDENCY_KEYS = (
     "bundledDependencies",
     "bundleDependencies",
     "workspaces",
+)
+LOCAL_SPEC = re.compile(
+    # npm reads a spec starting with `.`, a bare tarball name, a name ending with `/` and a path of two or more slashes
+    # as local, but `user/repo` as a GitHub repository.
+    r"(?:file|link|portal):|\.|~[/\\]|[/\\]|[A-Za-z]:[/\\]"
+    r"|[^\s/\\:@#]+\.(?:tgz|tar\.gz|tar)$|[^\s/\\:@#]+/$|[^\s/\\:@#]+/[^\s/\\:#]+/",
+    re.IGNORECASE,
 )
 # The first lock file the worktree tracks selects the install command; without one
 # the lock file is ignored or absent, so a frozen install cannot run.
@@ -362,6 +371,37 @@ def declares_dependencies(manifest: Path) -> bool:
     return not isinstance(content, dict) or any(content.get(key) for key in DEPENDENCY_KEYS)
 
 
+def local_dependencies(manifest: Path) -> list[str]:
+    """The dependencies of `manifest` taken from a local path, such as `file:../shared` or `link:./lib`, in its
+    dependency sections or in its `overrides`, `resolutions` or `pnpm.overrides`, however nested.
+
+    npm links a local folder to the worktree that installs it, so a store entry
+    shared with the other worktrees would hand them that worktree's source; a
+    local tarball is blocked too, since the store fingerprint covers only the
+    manifests, not the tarball's content.
+    """
+    try:
+        content = json.loads(manifest.read_text(encoding="utf-8-sig"))
+    except (OSError, ValueError):
+        return []
+    if not isinstance(content, dict):
+        return []
+    names: list[str] = []
+
+    def collect(section: object, depth: int = 0) -> None:
+        if not isinstance(section, dict) or depth > 20:
+            return
+        for name, spec in section.items():
+            if isinstance(spec, str) and LOCAL_SPEC.match(spec.strip()):
+                names.append(name)
+            collect(spec, depth + 1)
+
+    pnpm = content.get("pnpm")
+    for section in [*(content.get(key) for key in (*DEPENDENCY_KEYS, "overrides", "resolutions")), pnpm.get("overrides") if isinstance(pnpm, dict) else None]:
+        collect(section)
+    return sorted(set(names))
+
+
 def install_command(directory: str, tracked: set[str], override: str | None) -> str:
     if override:
         return override
@@ -482,6 +522,8 @@ def decide(worktree: Path, main: Path, store: Path, directory: str, tracked: set
         return decided(entry, "skip", "the package.json declares no dependency")
     if workspaces:
         return decided(entry, "blocked", f"the package.json of {', '.join(workspaces)} declares workspaces; an install there writes outside the package, so this script never installs or links")
+    if local := local_dependencies(package / PACKAGE_MANIFEST):
+        return decided(entry, "blocked", f"the package.json takes {', '.join(local)} from a local path; npm links or unpacks it from the installing worktree's folder, so a shared store entry would hand other worktrees that copy, and this script never installs or links")
     command = install_command(directory, tracked, override)
     manifests = package_manifests(directory, tracked)
     store_entry = store / entry_name(directory, fingerprint(package, manifests, command, node))

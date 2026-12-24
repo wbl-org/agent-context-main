@@ -59,8 +59,9 @@ jobs:
     runs-on: [self-hosted, Linux, ci, ci-full]
     permissions:
       contents: read
-    # A full local run is killed after 90 minutes.
-    timeout-minutes: 100
+    # The longest check limit of scripts/run_checks.py here (the 90-minute minimum of
+    # a full unit-test selection, plus 30 to select the tests) and 15 for the setup.
+    timeout-minutes: 135
     steps:
       - name: Check out the commits to test
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
