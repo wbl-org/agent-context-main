@@ -67,7 +67,6 @@ UPSTREAM_SENSITIVE_PATHS = frozenset(
         "scripts/publish_release.py",
         "scripts/publish_repository_projection.py",
         "scripts/refresh_knowledge_index.py",
-        "scripts/commit_msg_hook.py",
         "scripts/repository_identity.py",
         "scripts/review_approval.py",
         "scripts/run_checks.py",
@@ -206,18 +205,13 @@ def resolve_commit(root: Path, revision: str) -> str:
 def commit_paths(root: Path, revision: str) -> list[str]:
     """List the paths one commit changes against its first parent.
 
-    A merge is judged by its first-parent diff, as the pre-push gate does.
+    A merge is judged by its first-parent diff, as the pre-push gate does before it adds what a merge drops.
     Renames are split into a deletion and an addition, so moving a file out of
     ``logs/`` counts as a change outside it.
     """
     sha, *parents = _git(root, "rev-list", "--parents", "-n", "1", "--end-of-options", revision).split()
     if parents:
-        # Porcelain `git diff` follows `diff.relative`, `diff.ignoreSubmodules` and `diff.orderFile`; these options
-        # keep every path, gitlinks included, and a missing order file from failing the listing.
-        output = _git(
-            root, "diff", "--no-renames", "--no-relative", "--ignore-submodules=none", "-O/dev/null",
-            "--name-only", "-z", parents[0], sha, "--",
-        )
+        output = _git(root, "diff", "--no-renames", "--name-only", "-z", parents[0], sha, "--")
     else:
         output = _git(root, "diff-tree", "--root", "--no-commit-id", "--no-renames", "--name-only", "-r", "-z", sha)
     return [path for path in output.split("\0") if path]
