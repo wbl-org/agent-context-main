@@ -1,6 +1,6 @@
 # Automation inventory and measured baseline
 
-This inventory addresses [issue #406](https://github.com/wbl-org/agent-context/issues/406). The source snapshot is `5170afda9247`; the "Adopted decisions" below postdate it, and the bounds they changed are updated in the table. The snapshot contains 22 tracked workflow files and 12 task skill files (eight hosted task definitions and four desktop tasks). The hosted PR review and merge task uses a prompt outside those 12 files. GitHub reported two tracked workflows as manually disabled on December 21, 2026: New issue fixer and Check Setup Platforms. The source still defines both.
+This inventory addresses [issue #406](https://github.com/wbl-org/agent-context/issues/406). The source snapshot is `5170afda9247`; the "Adopted decisions" below postdate it, and the bounds they changed are updated in the table. The snapshot contains 22 tracked workflow files and 12 task skill files (eight hosted task definitions and four desktop tasks). The hosted PR review and merge task uses a prompt outside those 12 files. GitHub reported two tracked workflows as manually disabled on December 21, 2026: New issue fixer and Check Setup Platforms. The source still defines both; Check Setup Platforms stays disabled by the user's decision of December 23 (#685).
 
 ## GitHub Actions inventory
 
@@ -11,7 +11,7 @@ Hosted agent tasks share the `run-agent-task.yml` ceiling of 240 minutes and a c
 | `check-agent-context.yml` | Main push, PR events, nightly, manual. Validate repository rules. | 100 minutes. Qualifying PR runs supersede older runs for the same ref. | Validation result by event and SHA. |
 | `test-agent-context.yml` | Main push, PR events, nightly, manual. Run tests. | 100 minutes. Qualifying PR runs supersede older runs for the same ref. | Tests executed and result by event and SHA. |
 | `check-runner.yml` | Manual or reusable call. Check self-hosted runner availability. | 10 minutes, repository concurrency group. | Runner smoke result. |
-| `check-setup-platforms.yml` | Manual. Check requested platforms. | 45 minutes per matrix job, keyed by SHA and platform input. | Result per selected platform. |
+| `check-setup-platforms.yml` | Disabled on purpose (#685): its GitHub-hosted runs spend the limited Actions quota, so it is never dispatched. After a setup-platform input change, `python scripts/run_checks.py --check powershell-tests` on Windows is the required step instead. | 45 minutes per matrix job, keyed by SHA and platform input. | None while disabled. |
 | `ci-red-fixer.yml` | Weekdays hourly from 08:15 through 17:15, manual. Recover current main CI failures. | Shared ceiling. The gate skips green and superseded heads, failures already linked to an open fix PR, and a head that already had its attempt. | Attempts per failed run, no-op reason, linked repair and CI recovery. |
 | `daily-improvement-pr.yml` | Weekdays at 14:30, manual. Find and address maintenance needs. | Shared ceiling and task concurrency. The gate needs a new check warning or a labelled backlog issue, and no open improvement PR. | No candidate, proposal, opened PR and disposition. |
 | `daily-issue-fixer.yml` | Weekdays at noon, manual. Catch open defects the event path missed. | Shared ceiling. The gate needs an eligible issue list that no earlier run attempted; the task chooses one issue. | Issue selected, skip reason and linked PR. |
@@ -54,6 +54,7 @@ Desktop task times are local. Desktop task definitions and hosted run records pr
 | `cleanup-docker-stacks` | Every two hours at :20. Reclaim resources from inactive stacks. | Check leases and scope cleanup to eligible resources. | Stacks inspected, skipped and cleaned. |
 | `compact-docker-disk` | Friday 12:30. Reclaim workstation disk space. | Five-day unused-resource threshold before compaction. | Disk space before and after, cleanup and compaction result. |
 | `correction-miner` | Monday 07:30. Analyze recurring corrections. | Skip a completed weekly period, reuse published evidence and reserve the closeout target. | Findings, applied changes and human messages per PR. |
+| `follow-up-triage` | Wednesday 07:30. Close or file run-record follow-ups 14 days old or more. | Stops before any plan when none is that old; at most 8 issues a run, fewer checks when the machine is low. | Follow-ups closed per verdict, issues filed, follow-ups left. |
 | `weekly-workstation-health` | Monday 08:30. Probe workstation dependencies. | Read-only checks and a 180-second application probe deadline with owned process cleanup. | Verified healthy, unhealthy and unknown probes. |
 
 ## Measured baseline

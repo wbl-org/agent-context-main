@@ -86,8 +86,7 @@ Subcommands:
   repoint; a migration or a merge resolution that replaces a survivor does.
   `run_checks.py` resumes the replay from a checkpoint that an earlier run
   saved for the same code and the same first commits (`ReplayCache`), with
-  the same result as a replay from the anchor. A long replay also saves its
-  progress, so the next run continues one that was killed.
+  the same result as a replay from the anchor.
 - `links` checks every relative link and heading anchor of the tracked and
   untracked Markdown files outside `logs/`.
 - `report` writes the review packet of every disposition.
@@ -132,7 +131,6 @@ the budget, a registry, or the spec cannot be read.
 from __future__ import annotations
 
 import argparse
-import ast
 import difflib
 import gzip
 import hashlib
@@ -143,11 +141,9 @@ import re
 import subprocess
 import sys
 import tempfile
-import time
 import unicodedata
 import zlib
 from fnmatch import fnmatchcase
-from functools import lru_cache
 from pathlib import Path
 
 sys.dont_write_bytecode = True
@@ -497,7 +493,6 @@ class WorkingTree:
         return None if data is None else hashlib.sha1(b"blob %d\0" % len(data) + data).hexdigest()
 
 
-@lru_cache(maxsize=None)
 def glob_match(path: str, pattern: str) -> bool:
     """Match one path against a glob whose `*` never crosses `/`, as `Path.glob` does."""
     if "**" in pattern:
@@ -540,7 +535,6 @@ class Ledger:
         self.universe = Universe()
         self.units: dict[tuple[str, str], list[dict]] = {}
         self.links: dict[tuple[str, str], set[str]] = {}
-        self.indexes: dict[str, tuple[dict, str | None]] = {}
         self.registries: dict[tuple, dict] = {}
         self.texts: dict[str, str] = {}
         self.models: dict[str, dict] = {}
@@ -581,21 +575,12 @@ class Ledger:
             raise LedgerError(f"{tree.name}: cannot parse {path}: {error}") from error
 
     def registry(self, tree, fallback_mode_sets: list[list[str]] | None) -> dict:
-        """Index, scopes, and combination masks of a tree, cached by the bytes of the files that determine them."""
-        index_identity = tree.identity(resolver.DEFAULT_INDEX)
+        """Index, scopes, and combination masks of a tree, cached by the bytes that determine them."""
+        index_data = self.json_file(tree, resolver.DEFAULT_INDEX)
         try:
-            if index_identity not in self.indexes:
-                index = resolver.parse_index(self.json_file(tree, resolver.DEFAULT_INDEX))
-                self.indexes[index_identity] = index, resolver.repository_scope_glob(index)
-            index, pattern = self.indexes[index_identity]
+            index = resolver.parse_index(index_data)
+            pattern = resolver.repository_scope_glob(index)
             scope_paths = sorted(path for path in tree.paths() if pattern and glob_match(path, pattern))
-            key = (
-                index_identity,
-                tuple((path, tree.identity(path)) for path in scope_paths),
-                tree.identity(BUDGET_PATH) or json.dumps(fallback_mode_sets),
-            )
-            if key in self.registries:
-                return self.registries[key]
             scopes = resolver.parse_repository_scopes([(path, self.json_file(tree, path)) for path in scope_paths])
         except resolver.ScopeError as error:
             raise LedgerError(f"{tree.name}: {error}") from error
@@ -608,6 +593,13 @@ class Ledger:
             mode_sets = fallback_mode_sets
         else:
             raise LedgerError(f"{tree.name} has no {BUDGET_PATH}")
+        key = (
+            tree.identity(resolver.DEFAULT_INDEX),
+            tuple((path, tree.identity(path)) for path in scope_paths),
+            json.dumps(mode_sets),
+        )
+        if key in self.registries:
+            return self.registries[key]
         universe, inline, pointers = 0, {}, {}
         try:
             combinations = enumerate_combinations(index, scopes, {"modeSets": mode_sets})
@@ -1413,57 +1405,33 @@ def regeneration_error(path: str, commit: str, committed: bytes, regenerated: st
     )
 
 
-def code_files(entry: Path) -> list[Path]:
-    """`entry` and the files of its directory that it imports, directly or through one another, sorted."""
-    found: set[Path] = set()
-    pending = [entry]
-    while pending:
-        file = pending.pop()
-        if file in found:
-            continue
-        found.add(file)
-        for node in ast.walk(ast.parse(file.read_bytes())):
-            if isinstance(node, ast.Import):
-                names = [alias.name for alias in node.names]
-            elif isinstance(node, ast.ImportFrom):
-                names = [node.module or ""]
-            else:
-                continue
-            modules = [entry.parent / f"{name.split('.')[0]}.py" for name in names]
-            pending += [module for module in modules if module.is_file()]
-    return sorted(found)
-
-
 class ReplayCache:
     """Replay checkpoints under `agent-context-checks/coverage-cache/` in the Git common directory, never versioned.
 
     A checkpoint holds the replay state after the commits of `anchor..HEAD`,
     merges included, since a merge can resolve a rewrite. Its name chains the
-    SHA-256 of the cache schema, the Python version, the files of the running
-    code (`code_files`), the alias registry, the baseline path and anchor, then
+    SHA-256 of the cache schema, the Python version, every file of the running
+    code's directory, the alias registry, the baseline path and anchor, then
     each commit in turn, so a run restores the longest
     prefix of its own replay that an earlier run saved, and any change to the
     code or the history replays it again. A checkpoint that cannot be read is
-    ignored; saving one that cannot be written is skipped. A replay longer than
-    `SAVE_SECONDS` saves its progress at that interval, each checkpoint
-    replacing its previous one, so a killed run is continued, not repeated.
+    ignored; saving one that cannot be written is skipped.
     """
 
     SCHEMA = 2
     KEEP = 20
-    SAVE_SECONDS = 60
     FIELDS = ("protected", "expected", "errors", "replayed", "migrations", "rewrites", "roots", "resolved", "combinations", "sources", "texts")
 
     def __init__(self, git: Git, baseline_path: str, anchor: str):
         common = git.run("rev-parse", "--path-format=absolute", "--git-common-dir").strip()
         self.directory = Path(common) / "agent-context-checks" / "coverage-cache"
         digest = hashlib.sha256(f"{self.SCHEMA}\0{sys.version}\0{baseline_path}\0{anchor}\0".encode("utf-8"))
-        for file in code_files(Path(__file__).resolve()):
-            digest.update(file.name.encode("utf-8") + b"\0" + hashlib.sha256(file.read_bytes()).digest())
+        for file in sorted(Path(__file__).resolve().parent.iterdir()):
+            if file.is_file():
+                digest.update(file.name.encode("utf-8") + b"\0" + hashlib.sha256(file.read_bytes()).digest())
         aliases = REGISTRY_PATH.read_bytes() if REGISTRY_PATH.is_file() else b""
         digest.update(ALIASES_PATH.encode("utf-8") + b"\0" + hashlib.sha256(aliases).digest())
         self.seed = digest.digest()
-        self.progress: Path | None = None  # the last checkpoint, when this run created it
 
     def names(self, commits: list[str]) -> list[str]:
         """The checkpoint name after each prefix of `commits`, the empty prefix first."""
@@ -1496,22 +1464,17 @@ class ReplayCache:
         return 0, None
 
     def save(self, name: str, state: dict) -> None:
-        """Write a checkpoint atomically, in place of this run's previous one, and keep the `KEEP` most recently used."""
+        """Write a checkpoint atomically and keep the `KEEP` most recently used."""
         data = gzip.compress(json.dumps(state, separators=(",", ":")).encode("utf-8"), 6)
-        target = self.directory / f"{name}.json.gz"
         try:
             self.directory.mkdir(parents=True, exist_ok=True)
             with tempfile.NamedTemporaryFile(dir=self.directory, suffix=".tmp", delete=False) as stream:
                 temporary = Path(stream.name)
                 stream.write(data)
-            created = target == self.progress or not target.exists()
             try:
-                os.replace(temporary, target)
+                os.replace(temporary, self.directory / f"{name}.json.gz")
             finally:
                 temporary.unlink(missing_ok=True)
-            previous, self.progress = self.progress, target if created else None
-            if previous not in (None, target):
-                previous.unlink(missing_ok=True)
             saved = sorted(self.directory.glob("*.json.gz"), key=lambda path: path.stat().st_mtime, reverse=True)
             for path in saved[self.KEEP :]:
                 path.unlink(missing_ok=True)
@@ -1580,27 +1543,8 @@ def run_coverage(root: Path, ledger: Ledger, config: dict, migration: bool, cach
         replayed = migrations = 0
         rewrites, roots, resolved = {}, {}, {}
 
-    def save_replay(count: int) -> None:
-        checkpoints.save(names[count], {
-            "protected": protected,
-            "expected": expected,
-            "errors": errors,
-            "replayed": replayed,
-            "migrations": migrations,
-            "rewrites": rewrites,
-            "roots": roots,
-            "resolved": resolved,
-            "combinations": ledger.universe.combinations,
-            "sources": ledger.sources,
-            "texts": ledger.texts,
-        })
-
     masks = ancestry(commits)
-    saved_at = time.monotonic()
-    for position, commit in enumerate(commits[restored:], restored):
-        if checkpoints and position > restored and time.monotonic() - saved_at >= checkpoints.SAVE_SECONDS:
-            save_replay(position)
-            saved_at = time.monotonic()
+    for commit in commits[restored:]:
         if resolved:
             unresolve(ledger, commit, masks, resolved)
         if len(commit["parents"]) > 1:
@@ -1635,7 +1579,19 @@ def run_coverage(root: Path, ledger: Ledger, config: dict, migration: bool, cach
         follow_survivors(protected, ledger.recorded_dispositions(parent), before, after)
         expected = apply_upstream(protected, expected, before, after)
     if checkpoints and restored < len(commits):
-        save_replay(len(commits))
+        checkpoints.save(names[-1], {
+            "protected": protected,
+            "expected": expected,
+            "errors": errors,
+            "replayed": replayed,
+            "migrations": migrations,
+            "rewrites": rewrites,
+            "roots": roots,
+            "resolved": resolved,
+            "combinations": ledger.universe.combinations,
+            "sources": ledger.sources,
+            "texts": ledger.texts,
+        })
     working_tree = WorkingTree(git)
     working_model = ledger.model(working_tree, base_budget["modeSets"])
     if migration:

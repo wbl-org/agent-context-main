@@ -178,8 +178,6 @@ class MainLinuxTestsGateTests(unittest.TestCase):
         with mock.patch("sys.stdin", io.StringIO(self.update)), mock.patch.object(
             review_approval, "check_push_leases"
         ), mock.patch.object(review_approval, "check_main_head_signature"), mock.patch.object(
-            review_approval, "check_commit_messages"
-        ), mock.patch.object(
             review_approval, "evaluate_push"
         ) as evaluate, redirect_stderr(io.StringIO()) as errors:
             self.assertEqual(review_approval.main(["check-push", "origin", URL]), 1)

@@ -59,9 +59,8 @@ jobs:
     runs-on: [self-hosted, Linux, ci, ci-full]
     permissions:
       contents: read
-    # `longest_check_seconds` of scripts/run_checks.py for the checks below, 120 minutes with
-    # the unit tests at the 90-minute minimum of a full selection, and 15 for the setup.
-    timeout-minutes: 135
+    # A full local run is killed after 90 minutes.
+    timeout-minutes: 100
     steps:
       - name: Check out the commits to test
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7

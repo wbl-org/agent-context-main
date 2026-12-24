@@ -52,43 +52,6 @@ class AgentSessionsTests(unittest.TestCase):
         self.assertIsNone(machine_load.disk_free_gib(Path.home() / "no-such-folder-for-machine-load"))
 
 
-class WindowsMemoryTests(unittest.TestCase):
-    def memory(self, available, commit, succeeds=1, probe="memory_gib"):
-        commits = list(commit) if isinstance(commit, list) else [commit]
-
-        def fill(reference):
-            status = reference._obj
-            status.total, status.available, status.totalPage, status.availablePage = (
-                int(value * machine_load.GIB) for value in (32, available, 60, commits.pop(0)))
-            return succeeds
-
-        self.windll = mock.Mock()
-        self.windll.kernel32.GlobalMemoryStatusEx.side_effect = fill
-        with mock.patch.object(machine_load.os, "name", "nt"), \
-                mock.patch.object(machine_load.ctypes, "windll", self.windll, create=True):
-            return getattr(machine_load, probe)()
-
-    def test_commit_limit_caps_available_memory(self):
-        self.assertEqual(self.memory(available=16, commit=2), (32.0, 2.0))
-
-    def test_physical_memory_caps_available_memory(self):
-        self.assertEqual(self.memory(available=3, commit=20), (32.0, 3.0))
-
-    def test_failed_call_is_unknown(self):
-        self.assertEqual(self.memory(available=16, commit=20, succeeds=0), (None, None))
-
-    def test_memory_and_commit_come_from_one_reading(self):
-        self.assertEqual(self.memory(available=16, commit=[2, 3], probe="memory_reading"), ((32.0, 2.0), (60.0, 2.0)))
-        self.assertEqual(self.windll.kernel32.GlobalMemoryStatusEx.call_count, 1)
-
-    def test_failed_reading_leaves_commit_unknown(self):
-        self.assertEqual(self.memory(available=16, commit=2, succeeds=0, probe="memory_reading"), ((None, None), (None, None)))
-
-    def test_no_commit_reading_off_windows(self):
-        with mock.patch.object(machine_load.os, "name", "posix"):
-            self.assertIsNone(machine_load.memory_reading()[1])
-
-
 class CheckTests(unittest.TestCase):
     def check(self, kind="session", memory=(32.0, 16.0), disks=None, running=2, cpus=12):
         return machine_load.check(kind, memory, disks if disks is not None else {"home": 50.0},
@@ -123,35 +86,11 @@ class CheckTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.check("build")
 
-    def windows_check(self, available, commit, limit=62.4):
-        return machine_load.check("session", (32.0, available), {"home": 50.0}, (2, {"claude": 2}, None), 12, (limit, commit))
-
-    def test_low_memory_names_the_windows_commit_limit(self):
-        report = self.windows_check(available=2.5, commit=2.5)
-        self.assertEqual(report["low"], ["available memory 2.5 GiB is under 4 GiB: the Windows commit limit is nearly reached (62.4 GiB)"])
-        self.assertEqual((report["commitLimitGiB"], report["commitAvailableGiB"]), (62.4, 2.5))
-
-    def test_low_memory_names_physical_memory(self):
-        report = self.windows_check(available=3.0, commit=30.0)
-        self.assertEqual(report["low"], ["available memory 3.0 GiB is under 4 GiB: physical memory is nearly used up"])
-        self.assertTrue(self.windows_check(available=16.0, commit=16.0)["room"])
-
-    def test_unknown_commit_names_no_limit(self):
-        report = self.windows_check(available=3.0, commit=None, limit=None)
-        self.assertEqual((report["low"], report["unknown"]), (["available memory 3.0 GiB is under 4 GiB"], ["available commit"]))
-        self.assertIn("  Windows commit unknown\n", machine_load.render(report))
-
-    def test_no_commit_reading_adds_no_commit_values(self):
-        report = self.check(memory=(32.0, 3.9))
-        self.assertEqual(report["low"], ["available memory 3.9 GiB is under 4 GiB"])
-        self.assertFalse({"commitLimitGiB", "commitAvailableGiB"} & set(report))
-        self.assertNotIn("commit", machine_load.render(report))
-
 
 class MainTests(unittest.TestCase):
-    def run_main(self, *arguments, available=16.0, running=1, commit=None):
+    def run_main(self, *arguments, available=16.0, running=1):
         out = io.StringIO()
-        with mock.patch.object(machine_load, "memory_reading", return_value=((32.0, available), commit)), \
+        with mock.patch.object(machine_load, "memory_gib", return_value=(32.0, available)), \
                 mock.patch.object(machine_load, "disk_free_gib", return_value=50.0), \
                 mock.patch.object(machine_load, "running_sessions", return_value=(running, {"claude": running}, None)), \
                 mock.patch("os.cpu_count", return_value=12), redirect_stdout(out):
@@ -171,15 +110,6 @@ class MainTests(unittest.TestCase):
         code, out = self.run_main("--kind", "suite", "--path", "a", "--path", "b", "--json", running=9)
         report = json.loads(out)
         self.assertEqual((code, report["kind"], sorted(report["diskFreeGiB"]), report["runningSessions"]), (0, "suite", ["a", "b"], 9))
-
-    def test_windows_commit_line_and_refusal(self):
-        code, out = self.run_main(commit=(62.4, 30.0))
-        self.assertEqual(code, 0)
-        self.assertIn("Windows commit 30.0 of 62.4 GiB available (caps the available memory)", out)
-        code, out = self.run_main("--kind", "suite", available=1.1, commit=(31.0, 1.1))
-        self.assertEqual(code, 1)
-        self.assertIn("low: available memory 1.1 GiB is under 6 GiB: the Windows commit limit is nearly reached (31.0 GiB)", out)
-        self.assertIn("next: start it on the linked machine with the most room", out)
 
 
 if __name__ == "__main__":

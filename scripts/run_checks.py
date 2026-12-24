@@ -109,14 +109,13 @@ keeps selection order. With more than one job, non-unit checks run concurrently
 with the unit tests. The default per-check limit is 900 seconds. Unit checks
 get at least 1500 seconds for a partial selection or 5400 for a full selection,
 increased for the selected modules and effective worker count. Native checks
-get 3600 seconds per selected PowerShell script, or 800 per mod or JavaScript
-suite, plus 100 seconds of overhead (at least 900 seconds). Workload discovery
-has a separate bounded 900-second preparation phase with its own progress
-message. The execution worker repeats discovery, so its computed workload
-budget includes an additional 900 seconds for that work. --check-timeout
-bypasses deadline discovery and overrides the per-check limit without that
-allowance, not the total run duration nor the 3600 seconds after which each
-PowerShell script is stopped. A timeout is an error, not a skipped check.
+get 800 seconds per selected script, mod or JavaScript suite plus 100 seconds
+of overhead (at least 900 seconds). Workload discovery has a separate bounded
+900-second preparation phase with its own progress message. The execution
+worker repeats discovery, so its computed workload budget includes an additional
+900 seconds for that work. --check-timeout bypasses deadline discovery and
+overrides the per-check limit without that allowance, not the total
+run duration. A timeout is an error, not a skipped check.
 
 A `--base` that is empty or all zeros (a new branch) skips the range checks with
 a warning; a `--base` that is not a known commit (a rewritten branch or a shallow
@@ -161,9 +160,8 @@ import tempfile
 import time
 import traceback
 from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
-from pathlib import Path, PurePosixPath
+from pathlib import Path
 from types import ModuleType
-from typing import Iterable
 
 sys.dont_write_bytecode = True
 
@@ -197,7 +195,7 @@ from measure_instruction_budget import label as combination_label
 from measure_instruction_budget import measure as measure_budget
 from permission_profiles import PermissionRegistryError, check_registry, registry_path
 from scan_sensitive_content import ScanError, commit_added_lines, scan_lines
-from validate_commit_message import CommitMessageError, message_findings, read_commits
+from validate_commit_message import CommitMessageError, inspect_commit, read_commits
 from validate_development_records import RecordsError, TreeCheck
 from script_helpers import git_output, run_bounded
 
@@ -223,9 +221,7 @@ NODE_TEST_GLOB = ".agents/skills/*/scripts/*.test.mjs"
 # naming it, so any changed file other than Python selects them; those of
 # PYTHON_SWEEPING_TESTS read every script, so any changed Python file does;
 # those of SKILL_SWEEPING_TESTS read every skill's files, so any changed path
-# under SKILL_PREFIX does; those of JOB_LIMIT_TESTS depend on the number of mods
-# and of node suites, so any changed path under MODS_ROOT or that matches
-# NODE_TEST_GLOB does.
+# under SKILL_PREFIX does.
 TEST_HELPER_PREFIX = "scripts/tests/"
 # Inputs every test depends on without naming them, so a change to one runs every unit.
 FULL_TEST_INPUTS = frozenset(
@@ -234,7 +230,6 @@ FULL_TEST_INPUTS = frozenset(
 REPOSITORY_SWEEPING_TESTS = ("test_instruction_scope.py", "test_test_specialty_architecture.py", "test_check_governance_registry.py")
 PYTHON_SWEEPING_TESTS = ("test_git_log_signature.py",)
 SKILL_SWEEPING_TESTS = ("test_skill_code_execution_guard.py",)
-JOB_LIMIT_TESTS = ("test_check_agent_context_workflow.py",)
 PYTHON_FILE_MENTION = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_-]*\.py\b")
 # Calls whose string arguments name path segments, as `Path("docs")` or `root.glob("docs/*.md")`.
 PATH_CALLS = frozenset({
@@ -248,8 +243,10 @@ SLOW_TEST_MODULES = (
     "test_repository_projection_publication.py",
     "test_repository_projection_replay.py",
     "test_evidence_store.py",
+    "test_evidence_store_restore.py",
     "test_evidence_store_readers.py",
     "test_evidence_store_publication.py",
+    "test_evidence_store_migration.py",
     "test_setup_repository.py",
     "test_setup_repository_skills.py",
     "test_setup_session_sync.py",
@@ -278,9 +275,6 @@ SLOWEST_UNITS_REPORTED = 10
 # A discover subprocess is killed, with every process it started, after this
 # long for each test module it finds; the slowest module takes a few minutes.
 UNIT_TIMEOUT_SECONDS = 800
-# One PowerShell script holds a whole setup suite: test_local_agent_setup.ps1
-# has passed in 1787 s on a loaded machine.
-POWERSHELL_TIMEOUT_SECONDS = 3600
 CHECK_TIMEOUT_SECONDS = 900
 SCOPED_UNIT_CHECK_TIMEOUT_SECONDS = 1500
 FULL_UNIT_CHECK_TIMEOUT_SECONDS = 5400
@@ -543,8 +537,6 @@ def scoped_test_units(root: Path, units: list[tuple[Path, str]], paths: list[str
     - a file it reaches quotes the name of the skill that holds the path;
     - for a Python file, it is one of `PYTHON_SWEEPING_TESTS`;
     - for any path under `.agents/skills/`, it is one of `SKILL_SWEEPING_TESTS`;
-    - for any path under `claude-mods/` and any `*.test.mjs` suite of a skill,
-      it is one of `JOB_LIMIT_TESTS`;
     - for any other file than Python, a string literal of a file it reaches,
       outside docstrings, names the path's file name, or the file builds a
       path with its parent directory's name as a segment, through `/` or
@@ -639,8 +631,6 @@ def scoped_test_units(root: Path, units: list[tuple[Path, str]], paths: list[str
                 if pattern in (PYTHON_SWEEPING_TESTS if path.endswith(".py") else REPOSITORY_SWEEPING_TESTS):
                     break
                 if path.startswith(SKILL_PREFIX) and pattern in SKILL_SWEEPING_TESTS:
-                    break
-                if pattern in JOB_LIMIT_TESTS and (path.startswith(f"{MODS_ROOT}/") or PurePosixPath(path).match(NODE_TEST_GLOB)):
                     break
             elif relative.startswith(SKILL_PREFIX) and path.startswith(relative.rsplit("/", 1)[0] + "/"):
                 break
@@ -859,7 +849,7 @@ def check_powershell_tests(root: Path, paths: list[str] | None = None) -> dict:
             arguments += ["-ExecutionPolicy", "Bypass"]
         completed = run_bounded(
             [*arguments, "-File", str(script)],
-            cwd=root, env=child_environment(), timeout=POWERSHELL_TIMEOUT_SECONDS,
+            cwd=root, env=child_environment(), timeout=UNIT_TIMEOUT_SECONDS,
         )
         if completed.returncode != 0:
             log(completed.stdout + completed.stderr)
@@ -1223,7 +1213,16 @@ def check_authoring_rules(root: Path, base: str) -> dict:
 
 
 def check_commit_messages(commits: list[dict[str, object]]) -> dict:
-    errors, warnings = message_findings(commits, requires_review)
+    errors, warnings = [], []
+    for commit in commits:
+        inspection = inspect_commit(commit, None)
+        if inspection.get("skipped") or not inspection["errors"]:
+            continue
+        entry = {"commit": inspection["source"], "subject": inspection["subject"], "errors": inspection["errors"]}
+        if any(requires_review(path) for path in commit["paths"]):
+            errors.append(entry)
+        else:
+            warnings.append(entry)
     return result("commit-messages", f"{len(commits)} commits", errors, warnings)
 
 
@@ -1312,22 +1311,8 @@ def check_deadline(
     if name in selectors:
         paths = range_changed_paths(root, base_sha) if base_sha else None
         count = len(selectors[name](root, paths))
-        limit = POWERSHELL_TIMEOUT_SECONDS if name == "powershell-tests" else UNIT_TIMEOUT_SECONDS
-        return max(CHECK_TIMEOUT_SECONDS, limit * count + CHECK_OVERHEAD_SECONDS)
+        return CHECK_TIMEOUT_SECONDS + UNIT_TIMEOUT_SECONDS * max(0, count - 1)
     return CHECK_TIMEOUT_SECONDS
-
-
-def longest_check_seconds(root: Path, names: Iterable[str]) -> int:
-    """How long the longest check of `names` may run: its deadline, its preparation and its repeated selection.
-
-    The unit tests count for the minimum deadline of a full selection. Their
-    computed one adds the worst case of every module and reaches hours, too
-    long for a limit that must stop a run that hangs.
-    """
-    deadlines = (
-        FULL_UNIT_CHECK_TIMEOUT_SECONDS if name == "unit-tests" else check_deadline(root, name, False, None, None) for name in names
-    )
-    return max(deadlines) + 2 * CHECK_TIMEOUT_SECONDS
 
 
 def run_bounded_check(

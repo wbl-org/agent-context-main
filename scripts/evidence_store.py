@@ -21,6 +21,7 @@ import sys
 import tarfile
 import tempfile
 import time
+import uuid
 from collections.abc import Callable, Iterator
 from pathlib import Path, PurePosixPath
 
@@ -35,6 +36,8 @@ SHA = re.compile(r"[0-9a-f]{40}")
 TRACKING_REF = "refs/remotes/evidence/main"
 WINDOWS_PATH_LIMIT = 260
 NETWORK_GIT_COMMANDS = ("fetch", "push", "ls-remote")
+SUBAGENT_CLOSEOUT_SCOPE = "logs/Research/correction-miner"
+SUBAGENT_CLOSEOUT_LOCK = f"{SUBAGENT_CLOSEOUT_SCOPE}/closeout-263.json"
 
 
 class EvidenceError(RuntimeError):
@@ -439,23 +442,23 @@ class EvidenceStore:
         return changed
 
     def validate_candidates(
-        self, workspace: Path, paths: list[str], run_id: str, existing: frozenset[str] = frozenset()
+        self, workspace: Path, paths: list[str], run_id: str | None, existing: frozenset[str] = frozenset()
     ) -> dict[str, str]:
-        """Validate selected bytes before any remote write.
+        """Validate selected bytes before any remote write; imports retain legacy schema compatibility.
 
         `existing` holds the paths of the synchronized base: a path there, or a file beside one there, is earlier
         evidence that keeps its place, so the target layout is checked only for new directories.
         """
         from project_development_state import RUN_ID_RE
 
-        if not RUN_ID_RE.fullmatch(run_id):
+        if run_id is not None and not RUN_ID_RE.fullmatch(run_id):
             raise EvidenceError("invalid publication run ID")
         hashes = {}
         for relative in paths:
             path = safe_file(workspace, relative)
             raw = path.read_bytes()
             # The scanner's views read UTF-16 and UTF-32, NUL-bearing text and, with their NULs dropped, the
-            # bytes it takes for binary, like the other scans do; bytes that are not UTF-8 are
+            # bytes it takes for binary, like the other scans do; historical bytes that are not UTF-8 are
             # scanned as lenient UTF-8 with their ASCII secret shapes, never skipped. Newly authored plans, run
             # records, metrics corrections and JSON must be valid UTF-8; other evidence, such as a deck or an
             # image, may be binary.
@@ -464,6 +467,8 @@ class EvidenceStore:
             if findings:
                 raise EvidenceError(f"sensitive-content findings: {json.dumps(findings)}")
             logical = PurePosixPath(relative)
+            if run_id is None:
+                continue
             section, owner = evidence_section(logical) or (None, None)
             if section is not None or path.suffix == ".json" or path.name in PLAN_NAMES:
                 try:
@@ -519,18 +524,22 @@ class EvidenceStore:
         except EvidenceError as error:
             return subprocess.CompletedProcess(["git", "push"], 1, b"", str(error).encode())
 
-    def publish(self, receipt_path: Path, paths: list[str], message: str, *, run_id: str, attempts: int = 4) -> dict:
+    def publish(self, receipt_path: Path, paths: list[str], message: str, *, run_id: str | None, attempts: int = 4,
+                restore_import: bool = False) -> dict:
         """CAS selected paths, preserving the entire current remote tree and immutable records.
 
         Failed/uncertain pushes are refetched and checked against desired bytes.
         A failed push is retried only when the remote moved meanwhile; one that
         left the remote unchanged is reported at once as a refusal.
         Only unrelated changes can be retried; a same-path divergence is never
-        merged automatically.
+        merged automatically. Imports may only add missing files, except the
+        explicit repair of an exact LF-to-CRLF conversion of committed bytes.
         """
         errors = message_errors(message)
         if errors:
             raise EvidenceError(f"invalid commit subject: {errors}")
+        if restore_import and run_id is not None:
+            raise EvidenceError("line-ending restoration is only available for historical imports")
         if not 1 <= attempts <= 10 or not paths:
             raise EvidenceError("publication requires paths and 1-10 attempts")
         receipt_path = receipt_path.resolve()
@@ -548,8 +557,16 @@ class EvidenceStore:
         outside = [path for path in selected if not (path == scope or path.startswith(scope + "/"))]
         if outside:
             raise EvidenceError(outside_target_error(scope, selected, outside))
-        existing = frozenset(self.entries(receipt["head"], scope))
+        existing = frozenset(self.entries(receipt["head"], scope)) if run_id is not None else frozenset()
         hashes = self.validate_candidates(workspace, selected, run_id, existing)
+        restored_from = {}
+        if restore_import:
+            for path in selected:
+                raw = safe_file(workspace, path).read_bytes()
+                if blob_id(raw) != hashes[path]:
+                    raise EvidenceError("candidate bytes changed after validation; synchronize and retry")
+                if b"\r" not in raw:
+                    restored_from[path] = blob_id(raw.replace(b"\n", b"\r\n"))
         with CacheLock(self.cache / "cache.lock"), tempfile.TemporaryDirectory(dir=self.cache, prefix="transaction-") as temporary:
             base = receipt["head"]
             expected = self.entries(base, scope)
@@ -586,8 +603,9 @@ class EvidenceStore:
                     section = (evidence_section(PurePosixPath(path)) or (None,))[0]
                     # The first published correction-miner measurement for a date is immutable.
                     daily_report = re.fullmatch(r"logs/Research/correction-miner/(?:weekly/)?\d{4}-\d{2}-\d{2}\.json", path)
-                    if current.get(path) is not None and (section in ("runs", "metrics") or daily_report):
-                        raise EvidenceError(f"immutable evidence cannot be replaced: {path}")
+                    if current.get(path) is not None and (run_id is None or section in ("runs", "metrics") or daily_report):
+                        if not (restore_import and current[path][1] == restored_from.get(path)):
+                            raise EvidenceError(f"immutable evidence cannot be replaced: {path}")
                 if not changed:
                     receipt_path.write_text(json.dumps(receipt), encoding="utf-8")
                     return {"status": "current", "head": parent, "repository": self.repository, "changedCount": 0, "attempts": attempt}
@@ -629,6 +647,129 @@ class EvidenceStore:
         if check and result.returncode != 0:
             raise EvidenceError(f"local evidence Git {arguments[0]} failed (exit {result.returncode})")
         return result
+
+    def subagent_closeout_lock(self, action: str, owner: str | None = None) -> dict:
+        """Reserve the #263 mutation phase across independent checkouts.
+
+        No time-based expiry: a slow or interrupted holder must not be
+        replaced while its external GitHub or release actions can still run.
+        A fresh unique owner per acquisition prevents ABA on released records.
+        """
+        if self.repository != "wbl-org/agent-context-logs" or self.branch != "main":
+            raise EvidenceError("the #263 reservation requires the canonical evidence store")
+        if action not in ("acquire", "release", "status"):
+            raise EvidenceError("invalid #263 reservation action")
+        if action == "release" and (not isinstance(owner, str) or not re.fullmatch(
+            r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}", owner
+        )):
+            raise EvidenceError("release requires the exact reservation owner")
+        snapshot = self.sync(SUBAGENT_CLOSEOUT_SCOPE)
+        path = safe_file(Path(snapshot["root"]), SUBAGENT_CLOSEOUT_LOCK)
+
+        def read_state(file: Path) -> dict:
+            if not file.exists():
+                return {"state": "free", "owner": None}
+            value = json.loads(file.read_text(encoding="utf-8"))
+            if (not isinstance(value, dict) or value.get("state") not in ("held", "released")
+                    or not isinstance(value.get("owner"), str)
+                    or not re.fullmatch(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}", value["owner"])):
+                raise EvidenceError("invalid #263 reservation record; refusing mutation")
+            return value
+
+        current = read_state(path)
+        if action == "status":
+            return {"status": current["state"], "owner": current["owner"]}
+        if action == "acquire":
+            if current["state"] == "held":
+                return {"status": "held", "owner": current["owner"]}
+            candidate = {"state": "held", "owner": str(uuid.uuid4())}
+        else:
+            if current["state"] != "held" or current["owner"] != owner:
+                return {"status": "not-owner", "owner": current["owner"]}
+            candidate = {"state": "released", "owner": owner}
+
+        path.write_text(json.dumps(candidate) + "\n", encoding="utf-8")
+        try:
+            self.publish(Path(snapshot["receipt"]), [SUBAGENT_CLOSEOUT_LOCK],
+                         "docs(logs): update subagent closeout reservation", run_id="correction-miner-closeout")
+        except EvidenceError:
+            # A losing CAS never retries with a new owner or a newer base.
+            # A failure with uncertain outcome also grants no mutation authority.
+            fresh = self.sync(SUBAGENT_CLOSEOUT_SCOPE)
+            observed = read_state(safe_file(Path(fresh["root"]), SUBAGENT_CLOSEOUT_LOCK))
+            if action == "acquire" and observed["state"] == "held" and observed["owner"] != candidate["owner"]:
+                return {"status": "held", "owner": observed["owner"]}
+            raise
+        return {"status": "acquired" if action == "acquire" else "released", "owner": candidate["owner"]}
+
+    def migrate(self, source_ref: str, *, preserve_readmes: bool = False) -> dict:
+        """Import committed legacy logs without deleting originals or replacing destination bytes."""
+        resolved = self.local_git("rev-parse", "--verify", "--end-of-options", f"{source_ref}^{{commit}}").stdout.decode().strip()
+        # Without core.autocrlf=false, a Windows checkout would archive CRLF copies of LF files.
+        archive = self.local_git("-c", "core.autocrlf=false", "archive", "--format=tar", resolved, "logs").stdout
+        receipt = self.sync("logs")
+        workspace = Path(receipt["root"])
+        with tempfile.TemporaryDirectory(dir=self.cache, prefix="import-") as temporary:
+            incoming = Path(temporary)
+            unpack(archive, incoming)
+            selected = []
+            preserved = []
+            for path in sorted((incoming / "logs").rglob("*")):
+                if not path.is_file():
+                    continue
+                relative = path.relative_to(incoming).as_posix()
+                destination = safe_file(workspace, relative)
+                if destination.exists() and destination.read_bytes() != path.read_bytes():
+                    if preserve_readmes and path.name.casefold() in {"readme", "readme.md"}:
+                        preserved.append(relative)
+                        continue
+                    raise EvidenceError(f"legacy import conflict: {relative}")
+                destination.parent.mkdir(parents=True, exist_ok=True)
+                destination.write_bytes(path.read_bytes())
+                selected.append(relative)
+            result = self.publish(Path(receipt["receipt"]), selected, "docs(logs): import existing agent context evidence", run_id=None)
+            return {**result, "sourceHead": resolved, "verifiedFileCount": len(selected),
+                    "preservedReadmes": preserved, "receipt": receipt["receipt"]}
+
+    def restore_import(self, source_ref: str, *, apply: bool = False) -> dict:
+        """Preview or restore only exact CRLF conversions of committed historical LF files.
+
+        Newer canonical content, missing files and original CRLF/binary bytes
+        remain untouched. Publication rechecks each selected blob against the
+        fetched base and retains the normal non-force retry/conflict rules.
+        """
+        resolved = self.local_git("rev-parse", "--verify", "--end-of-options", f"{source_ref}^{{commit}}").stdout.decode().strip()
+        archive = self.local_git("-c", "core.autocrlf=false", "archive", "--format=tar", resolved, "logs").stdout
+        receipt = self.sync("logs")
+        workspace = Path(receipt["root"])
+        selected, preserved, missing = [], [], []
+        with tempfile.TemporaryDirectory(dir=self.cache, prefix="restore-") as temporary:
+            incoming = Path(temporary)
+            unpack(archive, incoming)
+            for path in sorted((incoming / "logs").rglob("*")):
+                if not path.is_file():
+                    continue
+                relative = path.relative_to(incoming).as_posix()
+                destination = safe_file(workspace, relative)
+                if not destination.is_file():
+                    missing.append(relative)
+                    continue
+                original, current = path.read_bytes(), destination.read_bytes()
+                if current == original:
+                    continue
+                if b"\r" in original or current != original.replace(b"\n", b"\r\n"):
+                    preserved.append(relative)
+                    continue
+                destination.write_bytes(original)
+                selected.append(relative)
+        result = {"status": "preview", "head": receipt["head"], "repository": self.repository, "changedCount": 0}
+        if apply and selected:
+            result = self.publish(Path(receipt["receipt"]), selected, "fix(logs): restore committed historical line endings",
+                                  run_id=None, restore_import=True)
+        elif apply:
+            result["status"] = "current"
+        return {**result, "sourceHead": resolved, "selectedCount": len(selected), "preservedPaths": preserved,
+                "missingPaths": missing, "receipt": receipt["receipt"]}
 
 
 def configured_store(root: Path) -> EvidenceStore | None:
@@ -682,6 +823,15 @@ def main(argv: list[str] | None = None) -> int:
     publish.add_argument("--run-id", required=True)
     publish.add_argument("--message", required=True)
     publish.add_argument("--attempts", type=int, default=4)
+    reservation = commands.add_parser("subagent-closeout-lock", help="Reserve the #263 mutation phase in the shared evidence store")
+    reservation.add_argument("action", choices=("acquire", "release", "status"))
+    reservation.add_argument("--owner", help="exact owner returned by acquire; required for release")
+    migrate = commands.add_parser("migrate")
+    migrate.add_argument("--source-ref", default="HEAD")
+    migrate.add_argument("--preserve-readmes", action="store_true", help="Keep divergent destination READMEs; source originals stay in governance")
+    restore = commands.add_parser("restore-import", help="Preview repair of exact LF-to-CRLF import damage")
+    restore.add_argument("--source-ref", required=True, help="Committed governance history whose original bytes must be restored")
+    restore.add_argument("--apply", action="store_true", help="Publish the selected byte restoration; otherwise preview only")
     args = parser.parse_args(argv)
     try:
         store = configured_store(Path(args.repository_root))
@@ -691,9 +841,17 @@ def main(argv: list[str] | None = None) -> int:
             result = store.route(args.target)
         elif args.command == "sync":
             result = store.sync(args.target)
+        elif args.command == "subagent-closeout-lock":
+            result = store.subagent_closeout_lock(args.action, args.owner)
+        elif args.command == "migrate":
+            result = store.migrate(args.source_ref, preserve_readmes=args.preserve_readmes)
+        elif args.command == "restore-import":
+            result = store.restore_import(args.source_ref, apply=args.apply)
         else:
             result = store.publish(args.receipt, args.paths, args.message, run_id=args.run_id, attempts=args.attempts)
         print(json.dumps(result))
+        if args.command == "subagent-closeout-lock" and result["status"] in ("held", "not-owner") and args.action != "status":
+            return 1
         return 0
     except (EvidenceError, OSError, ValueError, KeyError, subprocess.SubprocessError, tarfile.TarError) as error:
         print(json.dumps({"status": "blocked", "error": str(error)}), file=sys.stderr)
