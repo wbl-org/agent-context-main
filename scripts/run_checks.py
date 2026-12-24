@@ -111,12 +111,12 @@ get at least 1500 seconds for a partial selection or 5400 for a full selection,
 increased for the selected modules and effective worker count. Native checks
 get 3600 seconds per selected PowerShell script, or 800 per mod or JavaScript
 suite, plus 100 seconds of overhead (at least 900 seconds). Workload discovery
-has a separate bounded
-900-second preparation phase with its own progress message. The execution
-worker repeats discovery, so its computed workload budget includes an additional
-900 seconds for that work. --check-timeout bypasses deadline discovery and
-overrides the per-check limit without that allowance, not the total
-run duration. A timeout is an error, not a skipped check.
+has a separate bounded 900-second preparation phase with its own progress
+message. The execution worker repeats discovery, so its computed workload
+budget includes an additional 900 seconds for that work. --check-timeout
+bypasses deadline discovery and overrides the per-check limit without that
+allowance, not the total run duration. A timeout is an error, not a skipped
+check.
 
 A `--base` that is empty or all zeros (a new branch) skips the range checks with
 a warning; a `--base` that is not a known commit (a rewritten branch or a shallow
