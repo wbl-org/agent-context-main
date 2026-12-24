@@ -109,14 +109,13 @@ keeps selection order. With more than one job, non-unit checks run concurrently
 with the unit tests. The default per-check limit is 900 seconds. Unit checks
 get at least 1500 seconds for a partial selection or 5400 for a full selection,
 increased for the selected modules and effective worker count. Native checks
-get 3600 seconds per selected PowerShell script, or 800 per mod or JavaScript
-suite, plus 100 seconds of overhead (at least 900 seconds). Workload discovery
-has a separate bounded 900-second preparation phase with its own progress
-message. The execution worker repeats discovery, so its computed workload
-budget includes an additional 900 seconds for that work. --check-timeout
-bypasses deadline discovery and overrides the per-check limit without that
-allowance, not the total run duration nor the 3600 seconds after which each
-PowerShell script is stopped. A timeout is an error, not a skipped check.
+get 800 seconds per selected script, mod or JavaScript suite plus 100 seconds
+of overhead (at least 900 seconds). Workload discovery has a separate bounded
+900-second preparation phase with its own progress message. The execution
+worker repeats discovery, so its computed workload budget includes an additional
+900 seconds for that work. --check-timeout bypasses deadline discovery and
+overrides the per-check limit without that allowance, not the total
+run duration. A timeout is an error, not a skipped check.
 
 A `--base` that is empty or all zeros (a new branch) skips the range checks with
 a warning; a `--base` that is not a known commit (a rewritten branch or a shallow
@@ -244,10 +243,8 @@ SLOW_TEST_MODULES = (
     "test_repository_projection_publication.py",
     "test_repository_projection_replay.py",
     "test_evidence_store.py",
-    "test_evidence_store_restore.py",
     "test_evidence_store_readers.py",
     "test_evidence_store_publication.py",
-    "test_evidence_store_migration.py",
     "test_setup_repository.py",
     "test_setup_repository_skills.py",
     "test_setup_session_sync.py",
@@ -276,9 +273,6 @@ SLOWEST_UNITS_REPORTED = 10
 # A discover subprocess is killed, with every process it started, after this
 # long for each test module it finds; the slowest module takes a few minutes.
 UNIT_TIMEOUT_SECONDS = 800
-# One PowerShell script holds a whole setup suite: test_local_agent_setup.ps1
-# has passed in 1787 s on a loaded machine.
-POWERSHELL_TIMEOUT_SECONDS = 3600
 CHECK_TIMEOUT_SECONDS = 900
 SCOPED_UNIT_CHECK_TIMEOUT_SECONDS = 1500
 FULL_UNIT_CHECK_TIMEOUT_SECONDS = 5400
@@ -853,7 +847,7 @@ def check_powershell_tests(root: Path, paths: list[str] | None = None) -> dict:
             arguments += ["-ExecutionPolicy", "Bypass"]
         completed = run_bounded(
             [*arguments, "-File", str(script)],
-            cwd=root, env=child_environment(), timeout=POWERSHELL_TIMEOUT_SECONDS,
+            cwd=root, env=child_environment(), timeout=UNIT_TIMEOUT_SECONDS,
         )
         if completed.returncode != 0:
             log(completed.stdout + completed.stderr)
@@ -1315,8 +1309,7 @@ def check_deadline(
     if name in selectors:
         paths = range_changed_paths(root, base_sha) if base_sha else None
         count = len(selectors[name](root, paths))
-        limit = POWERSHELL_TIMEOUT_SECONDS if name == "powershell-tests" else UNIT_TIMEOUT_SECONDS
-        return max(CHECK_TIMEOUT_SECONDS, limit * count + CHECK_OVERHEAD_SECONDS)
+        return CHECK_TIMEOUT_SECONDS + UNIT_TIMEOUT_SECONDS * max(0, count - 1)
     return CHECK_TIMEOUT_SECONDS
 
 

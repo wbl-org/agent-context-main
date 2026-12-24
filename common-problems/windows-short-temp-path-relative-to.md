@@ -23,7 +23,7 @@ Inside the function, relativize against the same canonical form as the derived p
 For a regression test that does not depend on how TMP/TEMP is spelled, call the function with a valid non-canonical root such as `repo / "sub" / ".."` and assert the same repository-relative result as with `repo.resolve()`. On Windows it fails against the unfixed code even with a long-form TMP/TEMP.
 
 ## Validation
-- With the default short TMP/TEMP, `python -m unittest scripts/tests/test_repository_maintenance.py` went from 3 `ValueError` errors to all tests passing after a log-scanning helper (in a script since moved out of this repository) and `git_clean_inventory` (`scripts/verify_skill_sync.py`) relativized against the resolved root. It also passed with a long-form TMP/TEMP.
+- With the default short TMP/TEMP, `python -m unittest scripts/tests/test_repository_maintenance.py` went from 3 `ValueError` errors to all tests passing after a log-scanning helper (in a script since moved out of this repository) and `git_clean_inventories` (`scripts/verify_skill_sync.py`) relativized against the resolved root. It also passed with a long-form TMP/TEMP.
 - The new `..` alias regression tests failed with the same `ValueError` against the unfixed scripts under a long-form TEMP and passed with the fix.
 - A directory-junction alias root produced the same lock and retention plan as the canonical root with the fix, and raised the same `ValueError` without it.
 - `python scripts/verify_skill_sync.py --repository-root <8.3 short alias of the checkout>` produced output identical to `--repository-root .`, and the retention `--plan` output was byte-identical to the unfixed script's.

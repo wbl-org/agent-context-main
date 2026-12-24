@@ -265,7 +265,7 @@ class SkillSyncTests(unittest.TestCase):
             self.assertEqual(len(result["skills"]), 5)
             for entry in result["skills"]:
                 with self.subTest(skill=entry["name"]):
-                    individual = skill_sync.git_clean_inventory(repo, repo / entry["path"])
+                    individual = skill_sync.git_clean_inventories(repo, [repo / entry["path"]])[0]
                     self.assertEqual(entry["digest"], skill_sync.tree_digest(individual))
                     self.assertEqual(entry["fileCount"], len(individual))
 

@@ -240,86 +240,16 @@ class EvidenceIntegrationTests(EvidenceStoreTestCase):
                                         "docs(logs): weekly learning-loop report", run_id=RUN)
                 self.assertEqual(published["head"], self.remote_git("rev-parse", "main"))
 
-        # Resume the published decision and reconcile the ledger separately.
+        # The ledger alone stays mutable once both reports are published.
         retry = self.second.sync(target)
         root = Path(retry["root"])
         receipt = Path(retry["receipt"])
-        gate = learning_loop.subagent_closeout(root / weekly_path, receipt)
-        self.assertEqual("action-required", gate["status"])
-        self.assertIn(published["head"], gate["reportUrl"])
         self.assertEqual(decisive, json.loads(self.remote_git("show", f'{published["head"]}:{weekly_path}')))
         self.assertEqual(miner, json.loads((root / miner_path).read_text(encoding="utf-8")))
         self.write(retry, ledger_path, json.dumps(ledger, indent=2))
         self.assertEqual("published", self.second.publish(receipt, [ledger_path],
                          "docs(logs): reconcile learning-loop ledger", run_id=RUN)["status"])
-        fresh = self.second.sync(target)
-        correction = "b" * 40
-        ready = learning_loop.subagent_closeout(Path(fresh["root"]) / weekly_path, Path(fresh["receipt"]), correction)
-        self.assertEqual("ready-to-close", ready["status"])
-        self.assertEqual("revise", ready["decision"])
-        self.assertIn(correction, ready["correctionUrl"])
         self.assertEqual(decisive, json.loads(self.remote_git("show", "main:" + weekly_path)))
-
-    def test_subagent_closeout_reservation_serializes_independent_runs(self):
-        self.first.repository = self.second.repository = "wbl-org/agent-context-logs"
-        target = learning_loop.REPORTS_PATH
-        path = f"{target}/weekly/2026-12-14.json"
-        report = {"date": "2026-12-14", "window": {
-            "since": "2026-12-07T07:30:00-05:00", "until": "2026-12-14T07:30:00-05:00", "days": 7},
-            "subagentLesson": {"decision": "revise", "pendingReasons": [], "evidence": {
-                "baselineSince": "2026-11-16T07:30:00-05:00", "baselineUntil": "2026-11-23T07:30:00-05:00"}}}
-        self.publish(self.first, self.first.sync(target), path, json.dumps(report))
-        for store in (self.first, self.second):
-            fresh = store.sync(target)
-            self.assertEqual("action-required", learning_loop.subagent_closeout(
-                Path(fresh["root"]) / path, Path(fresh["receipt"]))["status"])
-
-        # Both have read the same decisive report before any correction exists.
-        # Interleave a real competing Git push after A's free-state read.
-        first_push = self.first.push
-        winner = {}
-
-        def interleave(commit):
-            winner.update(self.second.subagent_closeout_lock("acquire"))
-            return first_push(commit)
-
-        with patch.object(self.first, "push", side_effect=interleave):
-            loser = self.first.subagent_closeout_lock("acquire")
-        self.assertEqual("acquired", winner["status"])
-        self.assertEqual({"status": "held", "owner": winner["owner"]}, loser)
-        self.assertEqual(loser, self.first.subagent_closeout_lock("acquire"))
-        self.assertEqual("not-owner", self.first.subagent_closeout_lock(
-            "release", "00000000-0000-0000-0000-000000000000")["status"])
-
-        # The winner performs the simulated external correction and release
-        # once, using actual Git objects in the fixture's governance checkout.
-        # The loser was refused before either of these objects existed.
-        git(self.seed, "commit", "--allow-empty", "-m", "fix: guidance for issue 263")
-        correction = git(self.seed, "rev-parse", "HEAD")
-        git(self.seed, "tag", "subagent-guidance-release", correction)
-
-        # A simulated interruption leaves durable ownership, including after
-        # another fresh sync. Recovery releases only after the owner is stopped.
-        self.assertEqual(loser, self.first.subagent_closeout_lock("status"))
-        self.assertEqual("released", self.second.subagent_closeout_lock("release", winner["owner"])["status"])
-        resumed = self.first.subagent_closeout_lock("acquire")
-        self.assertEqual("acquired", resumed["status"])
-        self.assertNotEqual(winner["owner"], resumed["owner"])
-        self.assertEqual("not-owner", self.second.subagent_closeout_lock("release", winner["owner"])["status"])
-        self.assertEqual({"status": "held", "owner": resumed["owner"]}, self.second.subagent_closeout_lock("status"))
-
-        # Once acquired, a recovering run rereads the existing release and
-        # correction rather than repeating them. No second commit/tag is made.
-        fresh = self.first.sync(target)
-        existing = git(self.seed, "rev-parse", "subagent-guidance-release^{commit}")
-        self.assertEqual(correction, existing)
-        self.assertEqual("2", git(self.seed, "rev-list", "--count", "HEAD"))
-        self.assertEqual("subagent-guidance-release", git(self.seed, "tag", "--list"))
-        ready = learning_loop.subagent_closeout(Path(fresh["root"]) / path, Path(fresh["receipt"]), existing)
-        self.assertEqual("ready-to-close", ready["status"])
-        self.assertIn(correction, ready["correctionUrl"])
-        self.assertEqual(report, json.loads(self.remote_git("show", "main:" + path)))
-        self.assertEqual("released", self.first.subagent_closeout_lock("release", resumed["owner"])["status"])
 
     def test_a_snapshot_republishes_a_path_it_published(self):
         snapshot = self.first.sync(TARGET)

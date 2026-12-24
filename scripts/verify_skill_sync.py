@@ -317,15 +317,12 @@ def _bounded_git(command: list[str], *, input_data: str | None = None) -> subpro
         raise VerificationError(f"Git command infrastructure failed during skill verification: {exc}") from exc
 
 
-def git_clean_inventory(repository_root: Path, root: Path) -> dict[str, str]:
-    """Hash the bytes Git would persist while tolerating Windows CRLF worktrees."""
-    return git_clean_inventories(repository_root, [root])[0]
-
-
 def git_clean_inventories(
     repository_root: Path, roots: list[Path]
 ) -> list[dict[str, str]]:
-    """Return `git_clean_inventory` for several roots with one Git clean-filter batch.
+    """Hash the bytes Git would persist under several roots, with one clean-filter batch.
+
+    This tolerates Windows CRLF worktrees.
 
     Resolving the repository and hashing every file through a single
     `hash-object --stdin-paths` keeps the Git process count constant instead of

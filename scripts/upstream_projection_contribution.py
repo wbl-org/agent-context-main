@@ -147,10 +147,6 @@ def validate_subject(subject: str) -> str:
     return normalized
 
 
-def _is_sensitive(path: str) -> bool:
-    return is_upstream_sensitive(path)
-
-
 def _resolve_base(
     source_root: Path,
     head_sha: str,
@@ -482,7 +478,7 @@ def upstream_contribution(
         source_sha, rules, excluded_paths, rewritten_paths = _map_base_to_source(
             source_root, base_sha, profile
         )
-        # A unit (skill, skill evaluation, scheduled task or mod directory) with any excluded file is
+        # A unit (skill, skill evaluation, or mod directory) with any excluded file is
         # withheld as a whole, so a contribution cannot add files to it either. A
         # rewritten file is refused alone: its unit stays published.
         withheld_units = {
@@ -510,7 +506,7 @@ def upstream_contribution(
                 f"Paths excluded or rewritten by the {profile} profile cannot be upstreamed: "
                 + ", ".join(excluded)
             )
-        sensitive = tuple(change.path for change in changes if _is_sensitive(change.path))
+        sensitive = tuple(change.path for change in changes if is_upstream_sensitive(change.path))
         if sensitive and not allow_sensitive:
             raise UpstreamError(
                 "Sensitive paths need --allow-sensitive after review: " + ", ".join(sensitive)

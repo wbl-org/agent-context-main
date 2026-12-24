@@ -25,16 +25,8 @@ Subcommands:
   cluster's count in R (0 when absent) against the count before gives
   `effective` (at most 75 %), `worse` (at least 125 % and higher), or
   `neutral`. A rerun for the same report date replaces its measurement.
-- `subagent-lesson --report R [--baseline-count N | --evidence E]` compares large-file refusals
-  in subagent transcripts only. Supply N only after verifying comparable
-  pre/post-deployment windows and exposure (see docs/learning-loop.md).
-  The scheduled run uses structured `--evidence E` instead; the same evidence
-  is passed to `weekly --subagent-evidence E` for durable publication.
-- `subagent-closeout --weekly-report W --receipt R [--correction-commit SHA]`
-  checks the exact weekly report against a fresh evidence sync snapshot and
-  returns the next action and immutable report link; it performs no mutation.
 - `weekly --report R [--ledger L] --reports-dir DIR [--outcomes FILE]
-  [--subagent-evidence E] --output W` writes the weekly report: headline and its trend over the
+  --output W` writes the weekly report: headline and its trend over the
   miner reports of DIR, top clusters, the changes pushed this week, the
   measured effect of earlier ones, and the clusters left to an issue or
   skipped (`--outcomes`, a JSON list of `{id, outcome, detail}` with outcome
@@ -73,7 +65,6 @@ import os
 import re
 import subprocess
 import sys
-from datetime import datetime, timedelta
 from pathlib import Path
 
 from script_helpers import run_bounded
@@ -253,151 +244,6 @@ def classify(before: int, count: int) -> str:
     return "neutral"
 
 
-def full_week(since: object, until: object) -> bool:
-    """The miner uses a fixed 7-day elapsed interval, including across DST."""
-    start, end = evidence_timestamp(since), evidence_timestamp(until)
-    return bool(start and end and
-                datetime.fromisoformat(end) - datetime.fromisoformat(start) == timedelta(days=7))
-
-
-def subagent_lesson(report: dict, baseline_count: int | None) -> dict:
-    """Decide #263 only from a verified baseline and a measured subagent window."""
-    entry = "large-file-printed-through-a-shell"
-    split = report.get("shellGuardSubagentEntries")
-    count = split.get(entry, 0) if isinstance(split, dict) else None
-    if type(count) is not int or count < 0:
-        count = None
-    window = report.get("window")
-    transcripts = report.get("subagentTranscripts")
-    decision = "pending"
-    if (
-        isinstance(window, dict) and window.get("days") == 7
-        and full_week(window.get("since"), window.get("until"))
-        and type(transcripts) is int and transcripts > 0
-        and type(baseline_count) is int and baseline_count > 0
-        and count is not None
-    ):
-        decision = "effective" if classify(baseline_count, count) == "effective" else "revise"
-    return {"baselineCount": baseline_count, "count": count, "subagentTranscripts": transcripts, "decision": decision}
-
-
-def evidence_timestamp(value: object) -> str | None:
-    """Keep only timezone-aware ISO timestamps, never arbitrary evidence text."""
-    if not isinstance(value, str):
-        return None
-    try:
-        parsed = datetime.fromisoformat(value)
-    except ValueError:
-        return None
-    return parsed.isoformat() if parsed.tzinfo is not None else None
-
-
-def evidence_count(value: object) -> int | None:
-    return value if type(value) is int and value > 0 else None
-
-
-def subagent_evidence(report: dict, path: Path) -> dict:
-    """Recompute the lesson decision from the miner report and redacted attestations."""
-    raw = load_json(path)
-    if not isinstance(raw, dict):
-        raise LoopError("subagent evidence must be a JSON object")
-    evidence = {
-        key: evidence_timestamp(raw.get(key))
-        for key in ("baselineSince", "baselineUntil", "sessionsRestartedBy")
-    }
-    evidence.update({
-        key: evidence_count(raw.get(key))
-        for key in ("baselineCount", "baselineSubagentTranscripts")
-    })
-    version = raw.get("shellGuardVersion")
-    evidence["shellGuardVersion"] = (
-        version if isinstance(version, str) and re.fullmatch(r"[0-9]{1,4}\.[0-9]{1,4}\.[0-9]{1,4}", version) else None
-    )
-    for key in ("baselineVerified", "exposureVerified", "lessonRetained",
-                "populationComparable", "countingMethodComparable"):
-        evidence[key] = raw.get(key) is True
-    reasons = []
-    window = report.get("window")
-    since = evidence_timestamp(window.get("since")) if isinstance(window, dict) else None
-    until = evidence_timestamp(window.get("until")) if isinstance(window, dict) else None
-    baseline_since, baseline_until = evidence["baselineSince"], evidence["baselineUntil"]
-    if not (evidence["baselineVerified"] and evidence["baselineCount"]
-            and evidence["baselineSubagentTranscripts"] and baseline_since and baseline_until
-            and full_week(baseline_since, baseline_until)
-            and since and datetime.fromisoformat(baseline_until) <= datetime.fromisoformat(since)):
-        reasons.append("baseline-unverified")
-    if not (since and until and window.get("days") == 7
-            and full_week(since, until)):
-        reasons.append("post-window-unverified")
-    version = evidence["shellGuardVersion"]
-    restart = evidence["sessionsRestartedBy"]
-    if not (version and tuple(map(int, version.split("."))) >= (0, 7, 0)
-            and evidence["lessonRetained"] and evidence["exposureVerified"]
-            and restart and since and datetime.fromisoformat(restart) <= datetime.fromisoformat(since)):
-        reasons.append("deployment-exposure-unverified")
-    if not evidence["populationComparable"] or not evidence["countingMethodComparable"]:
-        reasons.append("comparability-unverified")
-    result = subagent_lesson(report, evidence["baselineCount"] if not reasons else None)
-    if result["count"] is None:
-        reasons.append("subagent-split-missing")
-    transcripts = evidence_count(result["subagentTranscripts"])
-    if transcripts is None:
-        reasons.append("subagent-transcripts-missing")
-    return {
-        "baselineCount": evidence["baselineCount"],
-        "count": result["count"],
-        "subagentTranscripts": transcripts,
-        "decision": "pending" if reasons else result["decision"],
-        "pendingReasons": reasons,
-        "evidence": evidence,
-    }
-
-
-def subagent_closeout(expected_path: Path, receipt_path: Path, correction_commit: str | None = None) -> dict:
-    """Gate #263 actions on the exact weekly report in a freshly synchronized snapshot.
-
-    The caller obtains the receipt from evidence_store sync after publication,
-    and supplies a correction commit only after verifying its release on main.
-    This command never mutates GitHub or the guidance.
-    """
-    expected = load_json(expected_path)
-    receipt = load_json(receipt_path)
-    if not isinstance(expected, dict) or not isinstance(receipt, dict):
-        raise LoopError("weekly report and evidence receipt must be JSON objects")
-    date = expected.get("date")
-    if not isinstance(date, str) or not REPORT_NAME.fullmatch(date + ".json"):
-        raise LoopError("weekly report has no valid date")
-    repository, head = receipt.get("repository"), receipt.get("head")
-    root = receipt_path.resolve().parent
-    if (receipt.get("schemaVersion") != 1 or receipt.get("target") != REPORTS_PATH
-            or repository != "wbl-org/agent-context-logs" or receipt.get("branch") != "main"
-            or receipt.get("root") != str(root) or "published" in receipt
-            or not isinstance(head, str) or not re.fullmatch(r"[0-9a-f]{40}", head)):
-        raise LoopError("a fresh correction-miner evidence sync receipt is required")
-    path = f"{REPORTS_PATH}/weekly/{date}.json"
-    published = root / path
-    if not published.is_file() or load_json(published) != expected:
-        return {"status": "awaiting-publication"}
-    lesson = expected.get("subagentLesson")
-    if not isinstance(lesson, dict) or lesson.get("decision") not in ("effective", "revise") or lesson.get("pendingReasons") != []:
-        return {"status": "pending"}
-    evidence, window = lesson.get("evidence"), expected.get("window")
-    if (not isinstance(evidence, dict) or not isinstance(window, dict) or window.get("days") != 7
-            or not full_week(evidence.get("baselineSince"), evidence.get("baselineUntil"))
-            or not full_week(window.get("since"), window.get("until"))):
-        return {"status": "pending"}
-    result = {"status": "ready-to-close", "decision": lesson["decision"],
-              "reportUrl": f"https://github.com/{repository}/blob/{head}/{path}"}
-    if lesson["decision"] == "revise":
-        if correction_commit is None:
-            result["status"] = "action-required"
-        elif not re.fullmatch(r"[0-9a-f]{40}", correction_commit):
-            raise Refused("a verified full correction commit SHA is required")
-        else:
-            result["correctionUrl"] = f"https://github.com/wbl-org/agent-context/commit/{correction_commit}"
-    return result
-
-
 def measure(report: dict, ledger: dict) -> list[dict]:
     """Measure each change dated before the report; return the entries measured."""
     date = report_date(report)
@@ -445,8 +291,7 @@ def load_outcomes(path: Path | None) -> list[dict]:
     return [{"id": item["id"], "outcome": item["outcome"], "detail": str(item.get("detail", ""))[:200]} for item in outcomes]
 
 
-def weekly(report: dict, ledger: dict, reports_dir: Path, outcomes: list[dict], report_path: str,
-           lesson: dict | None = None) -> dict:
+def weekly(report: dict, ledger: dict, reports_dir: Path, outcomes: list[dict], report_path: str) -> dict:
     date = report_date(report)
     clusters = sorted(cluster_map(report).values(), key=lambda item: (-item.get("count", 0), item["id"]))
     entries = [entry for entry in ledger["entries"] if isinstance(entry, dict)]
@@ -494,7 +339,6 @@ def weekly(report: dict, ledger: dict, reports_dir: Path, outcomes: list[dict], 
         "effects": effects,
         "effectSummary": summary,
         "outcomes": outcomes,
-        **({"subagentLesson": lesson} if lesson is not None else {}),
     }
 
 
@@ -720,21 +564,11 @@ def build_parser() -> argparse.ArgumentParser:
     check = commands.add_parser("measure", help="Measure the earlier changes against this report")
     check.add_argument("--report", required=True)
     check.add_argument("--ledger", required=True)
-    lesson = commands.add_parser("subagent-lesson", help="Measure #263 with a verified comparable baseline")
-    lesson.add_argument("--report", required=True)
-    lesson_input = lesson.add_mutually_exclusive_group()
-    lesson_input.add_argument("--baseline-count", type=int, help="verified comparable pre-deployment refusal count")
-    lesson_input.add_argument("--evidence", help="structured redacted comparability evidence JSON")
-    closeout = commands.add_parser("subagent-closeout", help="Gate #263 closeout on verified publication")
-    closeout.add_argument("--weekly-report", required=True)
-    closeout.add_argument("--receipt", required=True, help="fresh evidence_store sync receipt")
-    closeout.add_argument("--correction-commit", help="verified full SHA of the released guidance correction")
     week = commands.add_parser("weekly", help="Write the weekly learning-loop report")
     week.add_argument("--report", required=True)
     week.add_argument("--ledger", help="omit before the first change, when no ledger exists yet")
     week.add_argument("--reports-dir", required=True)
     week.add_argument("--outcomes")
-    week.add_argument("--subagent-evidence", help="same structured evidence JSON used for subagent-lesson")
     week.add_argument("--output", required=True)
     retrospective = commands.add_parser("retro", help="List what cost time or rework in one delivery and place its lessons")
     retrospective.add_argument("--run-record", help="the delivery's run record, with its metrics block")
@@ -751,13 +585,7 @@ def build_parser() -> argparse.ArgumentParser:
 def run(options: argparse.Namespace) -> dict:
     if options.command == "retro":
         return retro(options)
-    if options.command == "subagent-closeout":
-        return subagent_closeout(Path(options.weekly_report), Path(options.receipt), options.correction_commit)
     report = load_report(Path(options.report))
-    if options.command == "subagent-lesson":
-        if options.evidence:
-            return subagent_evidence(report, Path(options.evidence))
-        return subagent_lesson(report, options.baseline_count)
     ledger_path = Path(options.ledger) if options.ledger else None
     ledger = load_ledger(ledger_path, must_exist=options.command in {"candidates", "weekly"})
     if options.command == "candidates":
@@ -772,8 +600,7 @@ def run(options: argparse.Namespace) -> dict:
         write_json(ledger_path, ledger)
         return {"date": report_date(report), "measured": [{"clusterId": e["clusterId"], "effect": e["effect"]} for e in measured]}
     outcomes = load_outcomes(Path(options.outcomes) if options.outcomes else None)
-    lesson = subagent_evidence(report, Path(options.subagent_evidence)) if options.subagent_evidence else None
-    result = weekly(report, ledger, Path(options.reports_dir), outcomes, f"{REPORTS_PATH}/{Path(options.report).name}", lesson)
+    result = weekly(report, ledger, Path(options.reports_dir), outcomes, f"{REPORTS_PATH}/{Path(options.report).name}")
     write_json(Path(options.output), result)
     return {"output": options.output, "pushed": len(result["pushed"]), "effectSummary": result["effectSummary"]}
 
