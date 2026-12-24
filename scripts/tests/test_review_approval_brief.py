@@ -732,11 +732,17 @@ class BriefTests(unittest.TestCase):
         run_git(self.repository, "update-index", "--add", "--cacheinfo", f"160000,{'1' * 40},module")
         run_git(self.repository, "commit", "-q", "-m", "feat: add a module")
         linked = run_git(self.repository, "rev-parse", "HEAD").stdout.strip()
-        run_git(self.repository, "config", "diff.ignoreSubmodules", "all")
+        run_git(self.repository, "update-index", "--cacheinfo", f"160000,{'2' * 40},module")
+        retargeted = self.object_id("commit-tree", self.object_id("write-tree"), "-p", plain, "-m", "feat: retarget the module")
         gate = load_gate()
         self.addCleanup(os.chdir, os.getcwd())
         os.chdir(self.repository)
-        self.assertNotEqual(gate.patch_id(self.log, linked), gate.patch_id(self.log, plain))
+        for key, value in (("diff.ignoreSubmodules", "all"), ("diff.submodule", "log")):
+            with self.subTest(key):
+                run_git(self.repository, "config", key, value)
+                identities = {gate.patch_id(self.log, commit) for commit in (plain, linked, retargeted)}
+                run_git(self.repository, "config", "--unset", key)
+                self.assertEqual(len(identities), 3)
 
     def object_id(self, *arguments: str, data: bytes = b"") -> str:
         return subprocess.run(["git", *arguments], cwd=self.repository, input=data, capture_output=True, check=True).stdout.decode().strip()

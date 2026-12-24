@@ -622,14 +622,14 @@ def patch_id(old: str, new: str, verbatim: bool = False) -> str:
     """The stable patch-id of the change from `old` to `new`, empty when they do not differ.
 
     Renames, external diff drivers and text conversion stay off, and the context,
-    diff algorithm, heuristics, prefixes and path quoting are pinned, so the id
+    diff algorithm, heuristics, prefixes, path quoting and gitlink lines are pinned, so the id
     depends only on the two trees, not on the clone's configuration. `verbatim`
     keeps whitespace in the id (Git 2.39+).
     """
     diff = _binary_git(
         [
             "git", "-c", "core.quotePath=true", "-c", "diff.suppressBlankEmpty=false",
-            "diff", "--no-color", "--no-ext-diff", "--no-textconv", "--no-renames", "--no-relative", "--ignore-submodules=none",
+            "diff", "--no-color", "--no-ext-diff", "--no-textconv", "--no-renames", "--no-relative", "--ignore-submodules=none", "--submodule=short",
             "--diff-algorithm=myers", "--indent-heuristic", "--src-prefix=a/", "--dst-prefix=b/",
             "--full-index", "--binary", "--unified=3", "--inter-hunk-context=0", old, new,
         ],
