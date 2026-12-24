@@ -117,6 +117,7 @@
       "scripts/permission_profiles.py",
       "scripts/pr_change_inventory.py",
       "scripts/pr_title.py",
+      "scripts/projection_schedule.py",
       "scripts/refresh_knowledge_index.py",
       "scripts/review_approval.py",
       "scripts/session_lease.py",
