@@ -26,7 +26,8 @@ Usage:
   python scripts/delegation_guard.py decide --input <json file>
   python scripts/delegation_guard.py capability|verify|enable|disable ...
 
-Exit status: 0 done, 1 refused (held, reserved, uncertain, blocked, not eligible), 2 invalid input or an error.
+Exit status: 0 done, 1 refused (held, reserved, uncertain, blocked, not eligible, an invalid receipt), 2 another
+invalid input or an error.
 """
 
 from __future__ import annotations
@@ -65,6 +66,10 @@ INTENT_TRANSITIONS = {
     "finished": set(),
     "rejected": set(),
 }
+# A receipt holds four levels: document, attempts, attempt, history entry and its values.
+MAX_NESTING = 20
+PROOF_FACTS = ("authoritativeAbsence", "noInflightSubmitter", "submitterFenced", "fenced", "terminalVerified", "nonDelegationVerified",
+               "retryAuthorized")
 NOTIFICATION_STATES = ("pending", "sending", "sent", "failed", "unavailable", "uncertain")
 NOTIFICATION_TRANSITIONS = {
     "pending": {"sending"},
@@ -522,10 +527,11 @@ def new_attempt(receipt: dict, *, phase: str, closing_row: int | str, next_stage
 def transition_attempt(receipt: dict, key: str, state: str, *, evidence: str, job_id: str | None = None, at: str | None = None) -> dict:
     """The receipt with `state` appended to the attempt's history; only the protocol's transitions are allowed."""
     receipt = copy.deepcopy(receipt)
+    # An idempotent resubmission repeats the key; only its last attempt can still be unresolved.
     matches = [item for item in receipt["attempts"] if item["attemptKey"] == key]
-    if len(matches) != 1:
+    if not matches:
         raise DelegationError(f"no attempt {key}")
-    attempt = matches[0]
+    attempt = matches[-1]
     if state not in INTENT_STATES:
         raise DelegationError(f"unknown state {state}")
     if state not in INTENT_TRANSITIONS[attempt["state"]]:
@@ -546,11 +552,25 @@ def transition_attempt(receipt: dict, key: str, state: str, *, evidence: str, jo
     return receipt
 
 
+def _is_document(value) -> bool:
+    """Whether `value` has the version, run ID and attempts that a receipt and a notification share."""
+    return isinstance(value, dict) and type(value.get("schemaVersion")) is int and value["schemaVersion"] == PROTOCOL_VERSION and \
+        isinstance(value.get("runId"), str) and bool(value["runId"]) and isinstance(value.get("attempts"), list)
+
+
+def _nests_too_deep(value) -> bool:
+    level = [value]
+    for _ in range(MAX_NESTING):
+        level = [child for item in level if isinstance(item, (dict, list)) for child in (item.values() if isinstance(item, dict) else item)]
+    return bool(level)
+
+
 def shape_errors(receipt) -> list[str]:
     """Errors in the types and states that every reader of a receipt relies on."""
-    if not isinstance(receipt, dict) or receipt.get("schemaVersion") != PROTOCOL_VERSION or not isinstance(receipt.get("runId"), str) or \
-            not receipt["runId"] or not isinstance(receipt.get("attempts"), list):
+    if not _is_document(receipt):
         return ["receipt needs schemaVersion, runId and attempts"]
+    if _nests_too_deep(receipt):
+        return [f"receipt nests deeper than {MAX_NESTING} levels"]
     errors = []
     for number, attempt in enumerate(receipt["attempts"], 1):
         if not isinstance(attempt, dict):
@@ -597,10 +617,9 @@ def validate_receipt(receipt) -> list[str]:
 
 def validate_update(old, new) -> list[str]:
     """Errors when `new` is not an append-only continuation of `old`."""
-    errors = validate_receipt(new)
-    previous = [f"previous receipt: {error}" for error in shape_errors(old)]
-    if previous or shape_errors(new):
-        return errors + previous
+    errors = validate_receipt(new) + [f"previous receipt: {error}" for error in validate_receipt(old)]
+    if errors:
+        return errors
     if old.get("runId") != new.get("runId"):
         errors.append("run ID changed")
     for index, attempt in enumerate(old.get("attempts", [])):
@@ -637,10 +656,11 @@ def new_notification(run_id: str, provider: str, recipient_ref: str, result_path
 def notification_transition(document: dict, state: str, *, evidence: str, provider_receipt: str | None = None,
                             retry_authorized: bool = False, at: str | None = None) -> dict:
     """Append a notification state; `sent` needs the provider's receipt and a retry needs an authorized capability."""
+    if not _is_document(document) or not all(isinstance(item, dict) for item in document["attempts"]) or \
+            not isinstance(document.get("key"), str) or not document["key"] or document.get("status") not in NOTIFICATION_STATES:
+        raise DelegationError("notification needs schemaVersion, runId, key, a known status and attempts")
     document = copy.deepcopy(document)
-    current = document.get("status")
-    if current not in NOTIFICATION_STATES or not isinstance(document.get("attempts"), list) or not isinstance(document.get("key"), str):
-        raise DelegationError("notification needs key, a known status and attempts")
+    current = document["status"]
     if state not in NOTIFICATION_STATES or state not in NOTIFICATION_TRANSITIONS[current]:
         raise DelegationError(f"notification transition {current} to {state} is not allowed")
     if not (evidence or "").strip():
@@ -674,9 +694,13 @@ def decide(facts: dict) -> dict:
     `notification`, `unattended`, `scheduler` (accepted, rejected, absent, finished, unknown), `submitterFenced`,
     `fenced`, `terminalVerified`, `nonDelegationVerified`, `previousSendEstablished`, `retryAuthorized`.
     `planTerminal` must be a boolean. An absent `reservation` or `receipt` key means not read, unlike None; an absent
-    `domainEnabled` counts as enabled. A receipt that does not validate counts as unreadable.
+    `domainEnabled` counts as enabled. A receipt that does not validate and a reservation that is no document
+    count as unreadable. Only `true` proves one of the PROOF_FACTS.
     """
+    facts = {**facts, **{name: facts.get(name) is True for name in PROOF_FACTS}}
     reservation, receipt = facts.get("reservation"), facts.get("receipt")
+    if reservation is not None and not isinstance(reservation, dict):
+        reservation = "unreadable"
     if receipt is not None and validate_receipt(receipt):
         receipt = "unreadable"
     if not isinstance(facts.get("planTerminal"), bool):
@@ -725,7 +749,7 @@ def decide(facts: dict) -> dict:
 
 def _decide_terminal(facts: dict, reservation, receipt) -> dict:
     notification = facts.get("notification")
-    if notification is not None and not (isinstance(notification, dict) and isinstance(notification.get("status"), str)):
+    if notification is not None and not (isinstance(notification, dict) and notification.get("status") in NOTIFICATION_STATES):
         notification = "unreadable"
     result = {"phase": "terminal", "action": "report-immutable-verdict"}
     unattended = facts.get("unattended")
@@ -927,7 +951,7 @@ def _aliases(arguments) -> list[str]:
 def _load(path: str) -> dict:
     try:
         data = json.loads(Path(path).read_text(encoding="utf-8"))
-    except (OSError, ValueError) as error:
+    except (OSError, ValueError, RecursionError) as error:
         raise DelegationError(f"cannot read {path}: {error}") from error
     if not isinstance(data, dict):
         raise DelegationError(f"{path} is not a JSON object")
@@ -1070,10 +1094,12 @@ def _intent(arguments) -> tuple[int, dict]:
     if arguments.action == "validate":
         errors = validate_update(_load_receipt(arguments.previous), receipt) if arguments.previous else validate_receipt(receipt)
         return (EXIT_OK if not errors else EXIT_REFUSED), {"status": "valid" if not errors else "invalid", "errors": errors}
-    errors = shape_errors(receipt)
+    errors = validate_receipt(receipt)
     if errors:
         return EXIT_REFUSED, {"status": "invalid", "errors": errors}
     if arguments.action == "new":
+        if receipt["runId"] != arguments.run_id:
+            return EXIT_REFUSED, {"status": "refused", "reason": "receipt-of-another-run"}
         row = int(arguments.closing_row) if str(arguments.closing_row).isdigit() else arguments.closing_row
         updated = new_attempt(receipt, phase=arguments.phase, closing_row=row, next_stage=arguments.next_stage,
                               handoff_path=arguments.handoff_path, repository=arguments.repository, branch=arguments.branch,
@@ -1101,7 +1127,7 @@ def main(argv: list[str] | None = None) -> int:
     arguments = build_parser().parse_args(argv)
     try:
         code, output = run(arguments)
-    except (DelegationError, OSError, ValueError) as error:
+    except (DelegationError, OSError, ValueError, RecursionError) as error:
         print(json.dumps({"status": "error", "error": str(error)}))
         return EXIT_ERROR
     print(json.dumps(output, indent=2, sort_keys=True))
