@@ -703,9 +703,17 @@ class BriefTests(unittest.TestCase):
         folder.mkdir()
         earlier = folder / f"01-{commit[:12]}.patch"
         earlier.write_bytes(b"earlier\n")
-        for label, effect in (
-            ("exit", lambda command, **_: subprocess.CompletedProcess(command, 128, stdout=b"", stderr=b"fatal: bad object")),
-            ("timeout", subprocess.TimeoutExpired(["git"], 120)),
+        for label, effect, failed in (
+            ("exit", lambda command, **_: subprocess.CompletedProcess(command, 128, stdout=b"", stderr=b"fatal: bad object"), "git show --no-show-signature"),
+            ("timeout", subprocess.TimeoutExpired(["git"], 120), "git show --no-show-signature"),
+            (
+                "later",
+                [
+                    subprocess.CompletedProcess(["git"], 0, stdout=b"new\n", stderr=b""),
+                    subprocess.CompletedProcess(["git"], 128, stdout=b"", stderr=b"fatal: bad revision"),
+                ],
+                "git diff --no-color",
+            ),
         ):
             with self.subTest(label):
                 with (
@@ -714,7 +722,7 @@ class BriefTests(unittest.TestCase):
                     self.assertRaises(gate.GateError) as raised,
                 ):
                     gate.write_patches(self.directory / "brief.md", self.repository, "c" * 40, "d" * 40, [commit])
-                self.assertIn("git show --no-show-signature", str(raised.exception))
+                self.assertIn(failed, str(raised.exception))
                 self.assertEqual(earlier.read_bytes(), b"earlier\n")
 
 
