@@ -148,7 +148,9 @@ DEPENDENCY_KEYS = (
     "workspaces",
 )
 LOCAL_SPEC = re.compile(
-    r"(?:file|link|portal):|\.{1,2}(?:[/\\]|$)|~[/\\]|[/\\]|[A-Za-z]:[/\\]|[^\s:@]*[/\\][^\s:]*\.(?:tgz|tar\.gz|tar)$",
+    # npm reads a bare tarball name and a path of two or more slashes as local, but `user/repo` as a GitHub repository.
+    r"(?:file|link|portal):|\.{1,2}(?:[/\\]|$)|~[/\\]|[/\\]|[A-Za-z]:[/\\]"
+    r"|[^\s/\\:@#]+\.(?:tgz|tar\.gz|tar)$|[^\s/\\:@#]+/[^\s/\\:#]+/",
     re.IGNORECASE,
 )
 # The first lock file the worktree tracks selects the install command; without one

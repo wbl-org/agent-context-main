@@ -128,14 +128,13 @@ def references(text: str, number: int, repository: str) -> bool:
     for match in re.finditer(rf"#{number}(?![0-9])", text):
         # A bounded look back: a repository name is short, and a whole body searched per match would be quadratic.
         before = text[max(0, match.start() - 300) : match.start()]
-        chain = re.search(r"#\d+(?:[/-]#\d+)*[/-]\Z", before)
+        # A list or range such as `#10/#11-#12` or `other/repo#10..#12` belongs to the repository named before it.
+        chain = re.search(r"#\d+(?:(?:[/-]|\.\.)#\d+)*(?:[/-]|\.\.)\Z", before)
         if chain:
             before = before[: chain.start()]
-        found = re.search(r"[\w./-]*\Z", before)
-        # Emphasis and joining marks around the token, as in `_#12_` or `PR-#12`, are not part of it; a number right
-        # after `#`, as in `#10..#12`, is a range of this repository's issues.
-        token = found.group(0).strip("_.-")
-        if not token or (token.isdigit() and before[: found.start()].endswith("#")):
+        # Emphasis and joining marks around the token, as in `_#12_` or `PR-#12`, are not part of it.
+        token = re.search(r"[\w./-]*\Z", before).group(0).strip("_.-")
+        if not token:
             return True
         if "/" in token:
             if re.fullmatch(r"[\w.-]+/[\w.-]+", token) and same_repository(token, repository):
