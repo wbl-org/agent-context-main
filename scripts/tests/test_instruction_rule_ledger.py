@@ -1598,6 +1598,70 @@ class LedgerTests(unittest.TestCase):
         self.assertEqual(self.check(migration=False), report)
         self.assertEqual(1, len(list(directory.glob("*.json.gz"))))
 
+    def test_a_replay_killed_after_any_commit_of_a_merged_history_is_continued(self):
+        directory = self.checkpoints()
+        recorded = "Never push without a recorded review."
+        self.rewrite_push_rule_on_both_sides()
+        git(self.root, "merge", "--quiet", "--no-ff", "-s", "ours", "-m", "merge side", "side")
+        self.edit("docs/core.md", "- Never push without two reviews.\n", f"- Never push without two reviews.\n- {recorded}\n")
+        self.commit("docs: restore the recorded review rule")
+        self.edit("docs/core.md", f"- {recorded}\n", "")
+        self.migrate()
+        self.edit("docs/mutation.md", "- Record", "- Name every changed file.\n- Record")
+        self.commit("docs: name changed files")
+        cold = self.check(migration=False)
+        self.assertTrue(cold["errors"])
+        save, stops = ledger.ReplayCache.save, 0
+        with mock.patch.object(ledger.ReplayCache, "SAVE_SECONDS", 0):
+            while True:
+                shutil.rmtree(directory, ignore_errors=True)
+                saves = []
+
+                def killed(cache, name, state):
+                    save(cache, name, state)
+                    saves.append(name)
+                    if len(saves) > stops:
+                        raise KeyboardInterrupt
+
+                with mock.patch.object(ledger.ReplayCache, "save", killed):
+                    try:
+                        ledger.coverage(self.root, False, cache=True)
+                        break
+                    except KeyboardInterrupt:
+                        stops += 1
+                with self.subTest(saves=stops):
+                    self.assertEqual(cold, ledger.coverage(self.root, False, cache=True))
+        self.assertGreater(stops, 4)
+
+    def test_a_progress_checkpoint_of_another_run_is_kept(self):
+        directory = self.checkpoints()
+        first, second = (ledger.ReplayCache(ledger.Git(self.root), BASELINE, self.baseline_commit) for _ in range(2))
+        first.save("a", {})
+        second.save("a", {})
+        second.save("b", {})
+        second.save("c", {})
+        self.assertEqual(["a.json.gz", "c.json.gz"], sorted(path.name for path in directory.iterdir()))
+
+    def test_a_changed_module_changes_the_checkpoint_key_and_an_unrelated_script_does_not(self):
+        def seed() -> bytes:
+            return ledger.ReplayCache(ledger.Git(self.root), BASELINE, self.baseline_commit).seed
+
+        with tempfile.TemporaryDirectory() as name:
+            entry = Path(name).resolve() / "instruction_rule_ledger.py"
+            for file in ledger.code_files(Path(ledger.__file__).resolve()):
+                shutil.copy(file, entry.parent)
+            original = seed()
+            with mock.patch.object(ledger, "__file__", str(entry)):
+                self.assertEqual(original, seed())
+                (entry.parent / "unrelated.py").write_text("value = 1\n", encoding="utf-8")
+                self.assertEqual(original, seed())
+                for module in ("script_helpers.py", "repository_identity.py"):
+                    with self.subTest(module=module):
+                        content = (entry.parent / module).read_bytes()
+                        (entry.parent / module).write_bytes(content + b"\n")
+                        self.assertNotEqual(original, seed())
+                        (entry.parent / module).write_bytes(content)
+
     def test_the_checkpoint_key_follows_the_imported_modules_only(self):
         with tempfile.TemporaryDirectory() as name:
             directory = Path(name)

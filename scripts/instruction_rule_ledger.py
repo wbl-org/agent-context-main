@@ -1463,7 +1463,7 @@ class ReplayCache:
         aliases = REGISTRY_PATH.read_bytes() if REGISTRY_PATH.is_file() else b""
         digest.update(ALIASES_PATH.encode("utf-8") + b"\0" + hashlib.sha256(aliases).digest())
         self.seed = digest.digest()
-        self.progress: str | None = None  # the checkpoint this run saved last
+        self.progress: Path | None = None  # the last checkpoint, when this run created it
 
     def names(self, commits: list[str]) -> list[str]:
         """The checkpoint name after each prefix of `commits`, the empty prefix first."""
@@ -1498,18 +1498,20 @@ class ReplayCache:
     def save(self, name: str, state: dict) -> None:
         """Write a checkpoint atomically, in place of this run's previous one, and keep the `KEEP` most recently used."""
         data = gzip.compress(json.dumps(state, separators=(",", ":")).encode("utf-8"), 6)
+        target = self.directory / f"{name}.json.gz"
         try:
             self.directory.mkdir(parents=True, exist_ok=True)
             with tempfile.NamedTemporaryFile(dir=self.directory, suffix=".tmp", delete=False) as stream:
                 temporary = Path(stream.name)
                 stream.write(data)
+            created = not target.exists()
             try:
-                os.replace(temporary, self.directory / f"{name}.json.gz")
+                os.replace(temporary, target)
             finally:
                 temporary.unlink(missing_ok=True)
-            if self.progress not in (None, name):
-                (self.directory / f"{self.progress}.json.gz").unlink(missing_ok=True)
-            self.progress = name
+            previous, self.progress = self.progress, target if created else None
+            if previous:
+                previous.unlink(missing_ok=True)
             saved = sorted(self.directory.glob("*.json.gz"), key=lambda path: path.stat().st_mtime, reverse=True)
             for path in saved[self.KEEP :]:
                 path.unlink(missing_ok=True)
@@ -1579,7 +1581,6 @@ def run_coverage(root: Path, ledger: Ledger, config: dict, migration: bool, cach
         rewrites, roots, resolved = {}, {}, {}
 
     def save_replay(count: int) -> None:
-        """Save the replay state after the first `count` commits."""
         checkpoints.save(names[count], {
             "protected": protected,
             "expected": expected,
