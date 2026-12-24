@@ -366,6 +366,40 @@ describe('git worktree remove through a link', () => {
     expect(removedWorktrees('git worktree remove a b', 'bash')).toEqual(['a', 'b'])
   })
 
+  test('Set-Location, its aliases and pushd move the folder too, in any case', () => {
+    for (const move of ['Set-Location C:/repo', 'set-location -Path C:/repo', 'SL -LiteralPath "C:/repo"', 'chdir C:/repo', 'CD C:/repo', 'pushd C:/repo', 'Push-Location C:/repo']) {
+      expect(removedWorktrees(`${move}; git worktree remove ../wt`, 'powershell')).toEqual(['C:/repo/../wt'])
+    }
+    expect(removedWorktrees('pushd /c/repo && git worktree remove ../wt', 'bash')).toEqual(['/c/repo/../wt'])
+    expect(removedWorktrees('pushd C:/repo; popd; git worktree remove wt', 'powershell')).toEqual(['wt'])
+    expect(removedWorktrees('cd C:/a; Push-Location C:/b; Pop-Location; git worktree remove wt', 'powershell')).toEqual(['C:/a/wt'])
+    expect(removedWorktrees('Set-Location C:/repo -ErrorAction Stop -PassThru; git worktree remove wt', 'powershell')).toEqual(['C:/repo/wt'])
+    for (const options of ['-ErrorAction:Stop', '-ea SilentlyContinue -ev err', '-Verbose:$false -OutVariable:o', '-wv w -pv p']) {
+      expect(removedWorktrees(`Set-Location C:/repo ${options}; git worktree remove wt`, 'powershell')).toEqual(['C:/repo/wt'])
+    }
+    for (const options of ['-P', '-L', '-Pe', '-P --']) {
+      expect(removedWorktrees(`cd ${options} /c/repo && git worktree remove wt`, 'bash')).toEqual(['/c/repo/wt'])
+    }
+    expect(removedWorktrees('cd /c/a && pushd -n /c/b && git worktree remove wt', 'bash')).toEqual([])
+    expect(removedWorktrees('cd C:/a; Push-Location; cd C:/b; Pop-Location; git worktree remove wt', 'powershell')).toEqual(['C:/a/wt'])
+    expect(removedWorktrees('cd /c/a && pushd && git worktree remove wt', 'bash')).toEqual([])
+  })
+
+  test('a folder change these rules cannot follow leaves the folder unknown, but an absolute path is still named', () => {
+    for (const move of ['Set-Location -Stack x C:/repo', 'Set-Location', 'Set-Location -', 'popd', 'Pop-Location -StackName s', 'pushd C:/repo; popd; popd', 'Set-Location $env:R', 'Set-Location -Path:C:/repo']) {
+      expect(removedWorktrees(`${move}; git worktree remove wt`, 'powershell')).toEqual([])
+      expect(removedWorktrees(`${move}; git worktree remove C:/wt/a`, 'powershell')).toEqual(['C:/wt/a'])
+      expect(removedWorktrees(`${move}; git -C C:/repo worktree remove wt`, 'powershell')).toEqual(['C:/repo/wt'])
+    }
+    expect(removedWorktrees('pushd $repo; git worktree remove C:/wt/a; popd', 'powershell')).toEqual(['C:/wt/a'])
+    expect(removedWorktrees('sl $repo; git -C C:/repo worktree remove C:/wt/a', 'powershell')).toEqual(['C:/wt/a'])
+    expect(removedWorktrees('popd; git worktree remove /c/wt/a', 'bash')).toEqual(['/c/wt/a'])
+    expect(removedWorktrees('cd "$R" && git worktree remove /c/wt/a', 'bash')).toEqual(['/c/wt/a'])
+    expect(removedWorktrees('git -C "$R" worktree remove /c/wt/a', 'bash')).toEqual(['/c/wt/a'])
+    expect(removedWorktrees('cd -- /c/repo && git worktree remove ../wt', 'bash')).toEqual(['/c/repo/../wt'])
+    expect(removedWorktrees('cd "$R" && cd /c/repo && git worktree remove wt', 'bash')).toEqual(['/c/repo/wt'])
+  })
+
   test('other worktree commands and computed paths name nothing', () => {
     for (const command of ['git worktree list', 'git worktree add ../wt', 'git worktree prune', 'git worktree remove "$WT"', 'git -C "$R" worktree remove wt', 'cd "$R" && git worktree remove wt', 'git branch -d x', 'echo git worktree remove wt', "git commit -m 'git worktree remove wt'"]) {
       expect(removedWorktrees(command, 'bash')).toEqual([])

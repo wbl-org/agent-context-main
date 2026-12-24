@@ -201,7 +201,6 @@ class EvidenceIntegrationTests(EvidenceStoreTestCase):
         self.assertEqual("winner", self.remote_git("show", "main:" + path))
 
     def test_correction_miner_retry_preserves_first_decisive_report(self):
-        self.first.repository = self.second.repository = "wbl-org/agent-context-logs"
         target = learning_loop.REPORTS_PATH
         date = "2026-12-14"
         miner_path = f"{target}/{date}.json"

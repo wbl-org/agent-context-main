@@ -2247,7 +2247,10 @@ function Clear-SkillRootLeftovers {
     }
 
     $stagingFolder = Get-SkillWorkFolder -Root $Root -FolderName $script:SkillStagingFolderName
-    if (Test-Path -LiteralPath $stagingFolder -PathType Container) {
+    $stagingItem = Get-Item -LiteralPath $stagingFolder -Force -ErrorAction SilentlyContinue
+    # A junction or symbolic link in place of the staging folder is never cleaned: its old subfolders lie elsewhere.
+    if (($null -ne $stagingItem) -and $stagingItem.PSIsContainer -and
+        (($stagingItem.Attributes -band [System.IO.FileAttributes]::ReparsePoint) -eq 0)) {
         $cutoff = [DateTime]::UtcNow - $script:SkillStagingMaximumAge
         foreach ($child in @(Get-ChildItem -LiteralPath $stagingFolder -Force)) {
             if ($child.PSIsContainer -and (($child.Attributes -band [System.IO.FileAttributes]::ReparsePoint) -eq 0) -and

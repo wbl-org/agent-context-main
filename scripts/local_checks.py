@@ -17,10 +17,11 @@ run them. This script reproduces the nightly run on this machine, by hand:
   for the running one instead of leaving. A run whose checks could not run
   records ``error`` and is retried by the next full run of the same tip.
 
-The checks are killed with every process they started after the longest limit
-that ``run_checks.py`` gives one of its checks (``full_timeout_seconds``), which
-then records ``error``. The full-run lock frees itself at once when the process
-that took it no longer runs, and 30 minutes after that limit in any case.
+The checks are killed with every process they started 15 minutes after the
+longest limit that ``run_checks.py`` gives one of them, the unit tests counting
+for the minimum of a full selection (``full_timeout_seconds``), which then
+records ``error``. The full-run lock frees itself at once when the process that
+took it no longer runs, and 30 minutes after the end of that time in any case.
 
 ``status`` prints the last full result; ``--wait SECONDS`` first waits for a
 running one. With ``--tip <sha>`` it prints the result of that commit instead, waiting until a
@@ -69,6 +70,8 @@ PASSED_DIRECTORY = "passed"
 FULL_RESULT = "full.json"
 FULL_LOG = "full.log"
 FULL_LOCK = "full.lock"
+# How late the longest check may start, since the checks other than the unit tests share their workers.
+START_MARGIN_SECONDS = 15 * 60
 # What a full run may spend outside its checks, such as on its worktree, while it holds the lock.
 LOCK_MARGIN_SECONDS = 30 * 60
 LOCK_DENIED_RETRIES = 12
@@ -270,17 +273,11 @@ def checked_tree(root: Path, tip: str) -> Iterator[Path]:
 
 @functools.lru_cache(maxsize=None)
 def full_timeout_seconds() -> int:
-    """How long the checks of a full run may take: the longest check deadline, its preparation and its repeated selection.
-
-    The unit tests count for the minimum deadline of a full selection. Their
-    computed one adds the worst case of every module and reaches hours, too
-    long to stop a run that hangs.
-    """
+    """How long the checks of a full run may take: the longest of them, started `START_MARGIN_SECONDS` late."""
     import run_checks as checks  # Not at the top: run_checks.py imports this script.
 
     root = Path(__file__).resolve().parents[1]
-    native = (checks.check_deadline(root, name, False, None, None) for name in checks.NATIVE_CHECKS)
-    return max(checks.FULL_UNIT_CHECK_TIMEOUT_SECONDS, *native) + 2 * checks.CHECK_TIMEOUT_SECONDS
+    return checks.longest_check_seconds(root, ("unit-tests", *checks.NATIVE_CHECKS)) + START_MARGIN_SECONDS
 
 
 def lock_stale_seconds() -> int:

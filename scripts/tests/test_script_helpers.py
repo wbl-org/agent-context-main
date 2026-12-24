@@ -1008,6 +1008,41 @@ class ScriptHelpersTest(unittest.TestCase):
         process.wait.assert_called_once_with(timeout=None)
 
 
+class LinkOrJunctionTests(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name)
+        (self.root / "target").mkdir()
+        (self.root / "plain").mkdir()
+        (self.root / "file.txt").write_text("x\n", encoding="utf-8")
+
+    def test_plain_entries_and_missing_paths_are_not_links(self):
+        for name in ("plain", "file.txt", "missing"):
+            with self.subTest(name=name):
+                self.assertFalse(script_helpers.is_link_or_junction(self.root / name))
+
+    @unittest.skipUnless(os.name == "nt", "Windows junction")
+    def test_junction_is_a_link(self):
+        import _winapi
+
+        _winapi.CreateJunction(str(self.root / "target"), str(self.root / "junction"))
+        self.assertFalse((self.root / "junction").is_symlink())
+        self.assertTrue(script_helpers.is_link_or_junction(self.root / "junction"))
+        self.assertTrue(script_helpers.is_link_or_junction(str(self.root / "junction")))
+
+    def test_symbolic_link_is_a_link(self):
+        try:
+            (self.root / "symlink").symlink_to(self.root / "target", target_is_directory=True)
+        except OSError as error:
+            self.skipTest(f"cannot create a symbolic link here: {error}")
+        self.assertTrue(script_helpers.is_link_or_junction(self.root / "symlink"))
+
+    def test_unreadable_path_counts_as_a_link(self):
+        with mock.patch.object(script_helpers.os, "lstat", side_effect=PermissionError("denied")):
+            self.assertTrue(script_helpers.is_link_or_junction(self.root / "plain"))
+
+
 class NetworkGitTests(unittest.TestCase):
     def setUp(self):
         temporary = tempfile.TemporaryDirectory()

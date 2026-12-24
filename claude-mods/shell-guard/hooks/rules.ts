@@ -645,9 +645,12 @@ const sedLines = (stage: Stage, shell: Shell): number => {
     .reduce((total, [from = 0, to = 0]) => total + Math.max(0, to - from + 1), 0)
 }
 
+/** A path that names its folder from a root or a drive, so the current folder does not change it. */
+const ABSOLUTE_PATH = /^([\\/]|[A-Za-z]:)/
+
 /** The path of a printed file, joined to the directory that a `cd` earlier in the command moved to. */
 const located = (file: string, directory: string | undefined): string =>
-  !directory || /^([\\/]|[A-Za-z]:)/.test(file) ? file : `${directory}/${file}`
+  !directory || ABSOLUTE_PATH.test(file) ? file : `${directory}/${file}`
 
 /**
  * Names the files a command prints whole, so that the caller can read their sizes for the guard.
@@ -673,10 +676,56 @@ export const printedFiles = (command: string, shell: Shell): string[] => {
   return [...new Set(files)]
 }
 
+/** The commands that change the shell's folder, by their lowercased name: set it, push the current one, or pop back. */
+const LOCATION_COMMANDS: Record<Shell, Map<string, 'set' | 'push' | 'pop'>> = {
+  bash: new Map([['cd', 'set'], ['pushd', 'push'], ['popd', 'pop']]),
+  powershell: new Map([
+    ['cd', 'set'], ['chdir', 'set'], ['sl', 'set'], ['set-location', 'set'],
+    ['pushd', 'push'], ['push-location', 'push'], ['popd', 'pop'], ['pop-location', 'pop'],
+  ]),
+}
+
+/**
+ * PowerShell common parameters that leave a location command's folder unchanged: switches, then those taking a value.
+ * Either may carry its value after a colon (`-Verbose:$false`, `-ErrorAction:Stop`).
+ */
+const LOCATION_SWITCH = /^-(passthru|verbose|vb|debug|db)(:.*)?$/i
+const LOCATION_VALUED = /^-(erroraction|ea|warningaction|wa|informationaction|infa|errorvariable|ev|warningvariable|wv|informationvariable|iv|outvariable|ov|outbuffer|ob|pipelinevariable|pv)(:.*)?$/i
+/** The Bash `cd` options that keep the folder it names: `-L`, `-P`, `-e` and `-@`, alone or grouped. */
+const BASH_CD_OPTION = /^-[LPe@]+$/
+
+/** The arguments of a location command without the options and PowerShell common parameters that do not choose its folder. */
+const locationArgs = (args: string[], shell: Shell, name: string): string[] => {
+  if (shell !== 'powershell') {
+    if (name !== 'cd') return args
+    let k = 0
+    while (k < args.length && BASH_CD_OPTION.test(args[k] ?? '')) k++
+    return args.slice(k)
+  }
+  const kept: string[] = []
+  for (let k = 0; k < args.length; k++) {
+    const arg = args[k] ?? ''
+    const valued = LOCATION_VALUED.exec(arg)
+    if (valued) {
+      if (valued[2] === undefined) k++
+    } else if (!LOCATION_SWITCH.test(arg)) kept.push(arg)
+  }
+  return kept
+}
+
+/** The folder a `set` or `push` location command names, or undefined for any form these rules do not parse (no folder, `-`, another parameter). */
+const locationTarget = (args: string[]): string | undefined => {
+  const [first = '', second = ''] = args
+  if (args.length === 1 && !first.startsWith('-')) return first
+  if (args.length === 2 && (first === '--' || /^-(literal)?path$/i.test(first))) return second
+  return undefined
+}
+
 /**
  * The worktrees that a `git worktree remove` of the command names, as the shell words give them, so the caller can
- * look for the links inside. A path is joined to the `-C` folder or to a `cd` earlier in the command; a path the shell
- * computes cannot be named here and is left out.
+ * look for the links inside. A path is joined to the `-C` folder or to the folder that an earlier `cd`, `Set-Location`,
+ * `pushd` or `popd` (or one of their aliases, in any case) moved to. After a move these rules cannot follow, the folder
+ * is unknown: an absolute path is still named, a relative one is not. A path the shell computes is never named.
  * @param command - The command as the tool received it.
  * @param shell - The shell that runs it.
  * @returns The paths as the rules look them up in `Facts.worktreeLinks`.
@@ -684,37 +733,55 @@ export const printedFiles = (command: string, shell: Shell): string[] => {
 export const removedWorktrees = (command: string, shell: Shell): string[] => {
   const statements = split(command, mask(command, shell).view, shell)
   const worktrees: string[] = []
+  // The folder each relative path is joined to; `unknown` once a move these rules cannot follow leaves it unnamed.
+  // An absolute path never depends on it, so it is still named, and an absolute move makes the folder known again.
   let directory: string | undefined
-  let moved = false
+  let unknown = false
+  const pushed: { directory: string | undefined; unknown: boolean }[] = []
+  const moveTo = (target: string | undefined): void => {
+    if (!target || COMPUTED_WORD.test(target)) unknown = true
+    else if (ABSOLUTE_PATH.test(target)) ({ directory, unknown } = { directory: target, unknown: false })
+    else directory = located(target, directory)
+  }
   for (const { stages } of statements) {
     for (const stage of stages) {
       const at = commandIndex(stage.words, shell)
       const name = basename(stage.words[at]?.text ?? '')
       if (at < 0) continue
-      if (name === 'cd') {
-        const target = unquote(stage.words[at + 1]?.text ?? '')
-        moved = moved || !target || COMPUTED_WORD.test(target)
-        directory = target && !COMPUTED_WORD.test(target) ? located(target, directory) : directory
+      const location = LOCATION_COMMANDS[shell].get(name)
+      if (location) {
+        const args = locationArgs(stage.words.slice(at + 1).map(w => unquote(w.text)), shell, name)
+        if (location === 'pop') {
+          const previous = args.length === 0 ? pushed.pop() : undefined
+          if (previous) ({ directory, unknown } = previous)
+          else unknown = true
+          continue
+        }
+        if (location === 'push') pushed.push({ directory, unknown })
+        // A bare PowerShell `Push-Location` only saves the folder; a bare Bash `pushd` swaps the top two, which stays unknown.
+        if (location === 'push' && shell === 'powershell' && args.length === 0) continue
+        moveTo(locationTarget(args))
         continue
       }
-      if (moved || (name !== 'git' && name !== 'git.exe')) continue
+      if (name !== 'git' && name !== 'git.exe') continue
       const args = stage.words.slice(at + 1).map(w => unquote(w.text))
       let folder = directory
-      let computed = false
+      let folderUnknown = unknown
       let k = 0
       for (; k < args.length && (args[k] ?? '').startsWith('-'); k++) {
         const flag = args[k] ?? ''
         if (flag === '-C' || flag === '-c') {
           const value = args[++k] ?? ''
-          if (flag === '-C') {
-            computed = computed || !value || COMPUTED_WORD.test(value)
-            folder = located(value, folder)
-          }
+          if (flag !== '-C') continue
+          if (!value || COMPUTED_WORD.test(value)) folderUnknown = true
+          else if (ABSOLUTE_PATH.test(value)) ({ folder, folderUnknown } = { folder: value, folderUnknown: false })
+          else folder = located(value, folder)
         }
       }
-      if (computed || args[k] !== 'worktree' || args[k + 1] !== 'remove') continue
+      if (args[k] !== 'worktree' || args[k + 1] !== 'remove') continue
       for (const arg of args.slice(k + 2)) {
-        if (!arg.startsWith('-') && arg !== '' && !COMPUTED_WORD.test(arg)) worktrees.push(located(arg, folder))
+        if (arg.startsWith('-') || arg === '' || COMPUTED_WORD.test(arg)) continue
+        if (ABSOLUTE_PATH.test(arg) || !folderUnknown) worktrees.push(located(arg, folder))
       }
     }
   }

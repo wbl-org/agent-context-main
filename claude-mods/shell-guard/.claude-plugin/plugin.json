@@ -1,6 +1,6 @@
 {
   "name": "shell-guard",
-  "version": "0.9.3",
+  "version": "0.9.4",
   "description": "Pages implicit large text Reads and guards Bash and PowerShell commands against the shell pitfalls documented in Agent Context common-problems: runs the corrected command when the fix keeps its meaning, otherwise refuses with the entry and the fix, teaches the most frequent pitfalls at session start and to each new subagent, and mirrors its counts per pitfall to ~/.agents/shell-guard.counts.json for the health report, and stops each background Bash command after 120 minutes (refusing background PowerShell, which cannot be capped), and on Windows refuses a git worktree remove of a worktree that holds a link to a folder outside it, with the commands that delete each link first. A '# shell-guard: allow' comment lets one command through the pitfall checks.",
   "author": { "name": "WBLD4A" }
 }

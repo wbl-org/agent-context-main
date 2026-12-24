@@ -917,6 +917,19 @@ skills:
     Remove-Item -LiteralPath (Join-Path $claude '.agent-context-staging') -Recurse -Force
     Remove-Item -LiteralPath (Join-Path $claude '.agent-context-skill-backups') -Recurse -Force
 
+    $linkedStagingParent = Join-Path $temporaryRoot 'linked-staging'
+    $linkedStagingRoot = Join-Path $linkedStagingParent 'skills'
+    $linkedStagingTarget = Join-Path $temporaryRoot 'linked-staging-target'
+    $linkedStagingOld = Join-Path $linkedStagingTarget 'alpha.feedface'
+    New-Item -ItemType Directory -Path $linkedStagingRoot -Force | Out-Null
+    Write-Utf8NoBom -Path (Join-Path $linkedStagingOld 'SKILL.md') -Content "---`nname: alpha`n---`n"
+    (Get-Item -LiteralPath $linkedStagingOld).LastWriteTimeUtc = [DateTime]::UtcNow.AddHours(-1)
+    New-Item -ItemType Junction -Path (Join-Path $linkedStagingParent '.agent-context-staging') -Target $linkedStagingTarget | Out-Null
+    $linkedStagingWarnings = [System.Collections.Generic.List[string]]::new()
+    & $SetupModule { param($Root, $Warnings) Clear-SkillRootLeftovers -Root $Root -Warnings $Warnings } $linkedStagingRoot $linkedStagingWarnings
+    Assert-True (Test-Path -LiteralPath (Join-Path $linkedStagingOld 'SKILL.md')) 'a junction in place of the staging folder should never have its old subfolders removed'
+    [System.IO.Directory]::Delete((Join-Path $linkedStagingParent '.agent-context-staging'))
+
     $sourceMoveUpdated = Invoke-AgentContextSetup `
         -Clients Codex `
         -RepositoryUrl $remote `

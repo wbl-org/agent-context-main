@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Helpers that several Agent Context scripts share: UTC time, text values, JSON files, child processes, and Git.
+"""Helpers that several Agent Context scripts share: UTC time, text values, JSON files, links, child processes, and Git.
 
 Import from here instead of copying a helper into another script. Each Git
 helper takes the calling script's exception class as `error`, so a failure keeps
@@ -1020,6 +1020,25 @@ def run_network_git(root: Path, *arguments: str, capture_stdout: bool = False) -
 def git_output(root: Path | None, *arguments: str, error: type[Exception] = RuntimeError) -> str:
     """The standard output of a Git command that must succeed."""
     return run_git(root, *arguments, error=error).stdout
+
+
+def is_link_or_junction(path: str | os.PathLike[str]) -> bool:
+    """Whether `path` itself is a symbolic link or a Windows junction; False when it does not exist.
+
+    `Path.is_symlink()` is False for a junction, and `os.walk` and `Path.rglob`
+    enter one, so a walk that moves, copies or deletes files tests each folder
+    here before it enters it. An unreadable path counts as a link: a caller
+    must not enter what it cannot prove is a plain folder.
+    """
+    try:
+        status = os.lstat(path)
+    except FileNotFoundError:
+        return False
+    except OSError:
+        return True
+    if stat.S_ISLNK(status.st_mode):
+        return True
+    return getattr(status, "st_reparse_tag", 0) == getattr(stat, "IO_REPARSE_TAG_MOUNT_POINT", 0xA0000003)
 
 
 def is_untracked_worktree_path(path: Path) -> bool:
