@@ -105,6 +105,7 @@
       "scripts/compact_receipt.py",
       "scripts/compaction_brief.py",
       "scripts/delegation_guard.py",
+      "scripts/delegation_runner.py",
       "scripts/delivery_plan.py",
       "scripts/dev_run.py",
       "scripts/evidence_store.py",
