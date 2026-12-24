@@ -8,7 +8,7 @@ This routing takes precedence over any older co-located-repository, plan-staging
 
 ## Local use
 
-Each script finds its governance checkout from its own location: call it by full path from any directory and never `cd` into the checkout, since the Bash tool keeps that directory and the target repository's relative hooks then fail. Use logical paths, with no local machine paths in stable plans.
+Each script finds its governance checkout from its own location: call it by full path from any directory and never `cd` into the checkout, since the Bash tool keeps that directory and the target repository's relative hooks then fail. Use logical paths, with no local machine paths in stable plans. The `evidence_store.py` commands need the source repository.
 
 ```powershell
 python scripts/dev_run.py new --repository owner/repo --branch main --slug fix-grid --write-plan

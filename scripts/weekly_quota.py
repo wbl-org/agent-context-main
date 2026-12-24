@@ -28,8 +28,8 @@ no later than the stored one does not replace it, so an idle session
 re-rendering the same value never makes the record look older; a higher value
 seen earlier still replaces a newer lower one.
 
-`delivery_sessions.py slots` reads the value through `read_recent` when
-neither `--weekly-used` nor `AGENT_CONTEXT_WEEKLY_USED` gives one; a missing,
+The delivery session slot count reads the value through `read_recent` when
+neither its `--weekly-used` nor `AGENT_CONTEXT_WEEKLY_USED` gives one; a missing,
 malformed, future-dated or stale (older than MAX_AGE) value stays unknown.
 
 It is off by default, and stays off: on 2026-12-23 the user decided not to

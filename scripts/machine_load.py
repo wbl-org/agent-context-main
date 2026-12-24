@@ -13,9 +13,9 @@ its own `codex` process, so the count is an estimate.
 
 `check` passes when the available memory and the free disk of every path are at
 least the floors of `--kind` and, for `--kind session`, the running sessions are
-fewer than the machine cap of `delivery_sessions.py` (logical CPUs and total
-memory per session), so one more still fits. A value that cannot be read is
-reported unknown and never fails the check by itself.
+fewer than the machine cap (logical CPUs and total memory per session), so one
+more still fits. A value that cannot be read is reported unknown and never fails
+the check by itself.
 
 When it fails, start nothing new on this machine: start the work on the linked
 machine with the most room, or wait ([rule](../docs/delegation-context.md#machine-load)).
@@ -193,7 +193,7 @@ def agent_sessions(processes: list[tuple[int, int, str, str]]) -> dict:
 
 
 def machine_cap(cpus: int | None, total_memory: float | None) -> int | None:
-    """Sessions this machine runs at once: logical CPUs and total memory per session, as in delivery_sessions.py."""
+    """Sessions this machine runs at once: logical CPUs and total memory per session."""
     bounds = []
     if cpus:
         bounds.append(max(1, cpus // CPUS_PER_SESSION))

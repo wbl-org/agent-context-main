@@ -15,12 +15,12 @@ When Git for Windows deletes the worktree folder, it walks into the junction and
 Before removing the worktree, delete each link by itself and leave its target alone:
 
 1. List the links in PowerShell with `Get-ChildItem -LiteralPath <worktree> -Recurse -Force -Attributes ReparsePoint`. This lists nested junctions and does not enter them.
-2. Delete each link whose target is outside the worktree, unless it is a symbolic link that `git ls-files -s` lists at its exact path with mode `120000` (never a junction, even one that replaced a tracked folder), with `cmd /c rmdir "<link>"` from PowerShell, or with `cmd //c rmdir "<link>"` from Git Bash.
+2. Delete each untracked link whose target is outside the worktree with `cmd /c rmdir "<link>"` from PowerShell, or with `cmd //c rmdir "<link>"` from Git Bash.
 3. Confirm the link is gone, then run `git worktree remove <path>`.
 
 Never delete a link with a recursive command such as `rmdir /s`, `Remove-Item -Recurse`, or `rm -r`.
 
-The shell-guard mod refuses a `git worktree remove` of a worktree that holds a link to a folder outside it, and its refusal lists the `rmdir` command of each such link. Run those commands, then the same removal again; the cleanup skill's `worktree_cleanup.py finish` deletes the links by itself.
+The shell-guard mod refuses a `git worktree remove` of a worktree that holds a link to a folder outside it, and its refusal lists the `rmdir` command of each such link. Run those commands, then the same removal again; the cleanup skill's `finish` step deletes the links by itself.
 
 Git Bash rewrites `/c` as a path, so `cmd /c rmdir …` there runs nothing and still exits 0.
 
