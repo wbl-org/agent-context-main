@@ -9,8 +9,19 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from scripts.tests.test_review_approval import ROOT, run_git
+
+
+PATCH_OPTIONS = ("--no-color", "--no-ext-diff", "--no-textconv", "--find-renames")
+
+
+def load_gate():
+    spec = importlib.util.spec_from_file_location("brief_patch_gate", ROOT / "scripts" / "review_approval.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
 
 
 def load_resolver():
@@ -88,6 +99,10 @@ class BriefTests(unittest.TestCase):
         self.write("AGENTS.md", "application rules\n", application)
         self.write("src/app.txt", "app changed\n", application)
         return application, base, self.commit("feat: change the application", application)
+
+    def patch_paths(self, *commits: str, name: str = "brief") -> list[str]:
+        folder = (self.directory / f"{name}.patches").resolve()
+        return [str(folder / f"{index:02d}-{commit[:12]}.patch") for index, commit in enumerate(commits, 1)] + [str(folder / "whole-change.patch")]
 
     def refused_root(self, completed: subprocess.CompletedProcess, plan: str) -> Path:
         prefix = f"Agent Context review brief: The plan {plan} is not a file of "
@@ -172,6 +187,8 @@ class BriefTests(unittest.TestCase):
                 "bundleFiles": 2,
                 "changedInRange": ["docs/guide.md"],
                 "changedOutsideRange": [],
+                "patches": self.patch_paths(self.change),
+                "patchesLeftOut": [],
             },
         )
         text = output.read_text(encoding="utf-8")
@@ -416,6 +433,8 @@ class BriefTests(unittest.TestCase):
                 "bundleFiles": 2,
                 "changedInRange": [],
                 "changedOutsideRange": [],
+                "patches": self.patch_paths(change),
+                "patchesLeftOut": [],
             },
         )
         text = output.read_text(encoding="utf-8")
@@ -471,6 +490,8 @@ class BriefTests(unittest.TestCase):
                 "bundleFiles": 2,
                 "changedInRange": ["AGENTS.md"],
                 "changedOutsideRange": [],
+                "patches": self.patch_paths(change),
+                "patchesLeftOut": [],
             },
         )
         text = output.read_text(encoding="utf-8")
@@ -500,6 +521,142 @@ class BriefTests(unittest.TestCase):
                 completed = self.brief(fingerprint=fingerprint)
                 self.assertEqual(completed.returncode, 1)
                 self.assertIn("The bundle sections fingerprint as sha256:", completed.stderr)
+
+    def git_bytes(self, *arguments: str) -> bytes:
+        return subprocess.run(["git", *arguments], cwd=self.repository, capture_output=True, check=True).stdout
+
+    def show(self, commit: str, *extra: str) -> bytes:
+        return self.git_bytes("show", "--no-show-signature", *PATCH_OPTIONS, "--format=fuller", "--stat", "--patch", *extra, commit)
+
+    def test_brief_writes_the_patch_files_of_its_range(self):
+        self.write("scripts/tool.py", "print('tool')\n")
+        tool = self.commit("feat: add a tool")
+        output = self.directory / "brief.md"
+        completed = self.brief("--output", str(output))
+        self.assertEqual(completed.returncode, 0, completed.stderr)
+        summary = json.loads(completed.stdout)
+        expected = self.patch_paths(self.change, tool)
+        self.assertEqual(summary["patches"], expected)
+        self.assertEqual(summary["patchesLeftOut"], [])
+        self.assertEqual(Path(expected[0]).read_bytes(), self.show(self.change))
+        self.assertIn(b"+guide changed\n", Path(expected[0]).read_bytes())
+        self.assertEqual(Path(expected[1]).read_bytes(), self.show(tool))
+        self.assertEqual(Path(expected[2]).read_bytes(), self.git_bytes("diff", *PATCH_OPTIONS, "--stat", "--patch", self.base, tool))
+        text = output.read_text(encoding="utf-8")
+        self.assertIn("## Patches\n\nRead these files of", text)
+        for path in expected:
+            self.assertIn(f"`{path}` (", text)
+        self.assertIn("- Nothing is left out.\n\n## Instructions to read", text)
+        self.assertIn("Read the diffs from the files under Patches", text)
+
+    def test_brief_writes_the_combined_diff_of_a_merge(self):
+        branch = run_git(self.repository, "symbolic-ref", "--short", "HEAD").stdout.strip()
+        run_git(self.repository, "checkout", "-q", "-b", "side", self.base)
+        self.write("docs/guide.md", "guide from the side\n")
+        side = self.commit("docs: change the guide on the side")
+        run_git(self.repository, "checkout", "-q", branch)
+        run_git(self.repository, "merge", "-q", "--no-ff", "-m", "Merge side", "side", check=False)
+        self.write("docs/guide.md", "guide resolved\n")
+        merge = self.commit("Merge side")
+        completed = self.brief("--output", str(self.directory / "brief.md"), base=self.log)
+        self.assertEqual(completed.returncode, 0, completed.stderr)
+        folder = (self.directory / "brief.patches").resolve()
+        merge_patch = folder / f"02-{merge[:12]}-merge.patch"
+        self.assertEqual(
+            json.loads(completed.stdout)["patches"],
+            [str(folder / f"01-{side[:12]}.patch"), str(merge_patch), str(folder / "whole-change.patch")],
+        )
+        self.assertEqual(merge_patch.read_bytes(), self.show(merge, "--cc"))
+        self.assertIn(b"diff --cc docs/guide.md\n", merge_patch.read_bytes())
+        self.assertIn(f"`{merge[:12]}` merge, combined diff (`git show", (self.directory / "brief.md").read_text(encoding="utf-8"))
+
+    def test_brief_splits_a_large_patch_into_listed_parts(self):
+        self.write("docs/large.md", "".join(f"line {number:05d} of a large document\n" for number in range(4000)))
+        self.write("docs/second.md", "second\n")
+        large = self.commit("docs: add a large document")
+        output = self.directory / "brief.md"
+        completed = self.brief("--output", str(output), base=self.log)
+        self.assertEqual(completed.returncode, 0, completed.stderr)
+        paths = [Path(path) for path in json.loads(completed.stdout)["patches"]]
+        parts = [path for path in paths if path.name.startswith(f"01-{large[:12]}.part-")]
+        self.assertEqual([path.name for path in parts], [f"01-{large[:12]}.part-{number:02d}-of-03.patch" for number in (1, 2, 3)])
+        self.assertEqual(b"".join(path.read_bytes() for path in parts), self.show(large))
+        for path in paths:
+            content = path.read_bytes()
+            self.assertLessEqual(len(content), 60_000, path.name)
+            self.assertLessEqual(content.count(b"\n"), 1_500, path.name)
+        text = output.read_text(encoding="utf-8")
+        self.assertIn(f"- `{large[:12]}` (`git show", text)
+        self.assertIn("), 3 parts:\n", text)
+        for path in parts:
+            self.assertIn(f"  - `{path}` (", text)
+
+    def test_brief_rewrite_replaces_its_own_patch_files(self):
+        self.write("scripts/tool.py", "print('tool')\n")
+        tool = self.commit("feat: add a tool")
+        output = self.directory / "brief.md"
+        self.assertEqual(self.brief("--output", str(output)).returncode, 0)
+        folder = self.directory / "brief.patches"
+        (folder / "notes.txt").write_text("keep\n", encoding="utf-8")
+        self.assertEqual(self.brief("--output", str(self.directory / "other.md")).returncode, 0)
+        rewrite = self.brief("--output", str(output), "--head", self.change)
+        self.assertEqual(rewrite.returncode, 0, rewrite.stderr)
+        self.assertEqual(json.loads(rewrite.stdout)["patches"], self.patch_paths(self.change))
+        self.assertEqual(sorted(path.name for path in folder.iterdir()), sorted([f"01-{self.change[:12]}.patch", "notes.txt", "whole-change.patch"]))
+        self.assertEqual(
+            sorted(path.name for path in (self.directory / "other.patches").iterdir()),
+            sorted(Path(path).name for path in self.patch_paths(self.change, tool, name="other")),
+        )
+
+    def test_brief_refuses_patch_files_inside_the_checkout(self):
+        refused = self.brief("--output", str(self.repository / "review" / "brief.md"))
+        self.assertEqual(refused.returncode, 1)
+        self.assertIn("inside the checkout", refused.stderr)
+        self.assertIn("save the brief with --output outside the checkout", refused.stderr)
+        self.assertFalse((self.repository / "review").exists())
+
+    def test_a_printed_brief_says_no_patch_file_was_written(self):
+        completed = self.brief()
+        self.assertEqual(completed.returncode, 0, completed.stderr)
+        self.assertIn("## Patches\n\nNone written: the brief was printed, not saved with `--output`.", completed.stdout)
+        self.assertEqual(list(self.directory.glob("*.patches")), [])
+
+    def test_split_patch_cuts_between_files_then_hunks_then_lines(self):
+        gate = load_gate()
+        header = [b"commit x\n", b"\n"]
+        first = [b"diff --git a/a b/a\n", b"--- a/a\n", b"+++ b/a\n", b"@@ -1 +1 @@\n", b"-a\n", b"+b\n", b"@@ -9 +9 @@\n", b"-c\n", b"+d\n"]
+        second = [b"diff --git a/b b/b\n", b"@@ -1 +1 @@\n", b"+" + b"x" * 50 + b"\n"]
+        content = b"".join(header + first + second)
+        with mock.patch.object(gate, "PATCH_PART_LINES", 6), mock.patch.object(gate, "PATCH_PART_BYTES", 40):
+            parts = gate.split_patch(content)
+        self.assertEqual(parts, [b"".join(lines) for lines in (header, first[:3], first[3:], second[:2], second[2:])])
+        self.assertEqual(gate.split_patch(b"one\ntwo"), [b"one\ntwo"])
+
+    def test_patch_files_say_what_they_leave_out(self):
+        gate = load_gate()
+        first, second, base, head = ("a" * 40, "b" * 40, "c" * 40, "d" * 40)
+        outputs = {
+            first: b"diff --git a/x.png b/x.png\nBinary files a/x.png and b/x.png differ\n",
+            second: b"diff --git a/min.js b/min.js\n+" + b"y" * 2_500 + b"\n",
+        }
+
+        def run(command, **_):
+            return subprocess.CompletedProcess(command, 0, stdout=outputs.get(command[-1], b"z" * 300), stderr=b"")
+
+        with (
+            mock.patch.object(gate, "PATCH_TOTAL_BYTES", 2_700),
+            mock.patch.object(gate, "commit_parents", return_value=["e" * 40]),
+            mock.patch.object(gate.COMMAND_HELPERS, "run_bounded", side_effect=run),
+        ):
+            text, paths, left_out = gate.write_patches(self.directory / "out" / "brief.md", self.repository, base, head, [first, second])
+        self.assertEqual([Path(path).name for path in paths], [f"01-{first[:12]}.patch", f"02-{second[:12]}.patch"])
+        self.assertEqual(left_out, ["git diff " + " ".join(PATCH_OPTIONS) + f" --stat --patch {base} {head}"])
+        self.assertIn(f"- Left out: whole change `{base[:12]}..{head[:12]}` (`git diff", text)
+        self.assertIn("300 bytes), past the 2700-byte total of patch files.", text)
+        self.assertIn(f"- Left out: the binary changes of `{first[:12]}`, which Git shows only", text)
+        self.assertIn(f"- `{second[:12]}` holds lines longer than 2000 characters, which a reader may cut", text)
+        self.assertNotIn("Nothing is left out", text)
+        self.assertFalse((self.directory / "out" / "brief.patches" / "whole-change.patch").exists())
 
 
 if __name__ == "__main__":

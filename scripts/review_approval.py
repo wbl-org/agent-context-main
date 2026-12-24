@@ -157,6 +157,14 @@ BUNDLE_FINGERPRINT = re.compile(r"^- Fingerprint: `(sha256:[0-9a-f]{64})`$", re.
 BUNDLE_COUNT = re.compile(r"^- Files in this bundle: (\d+) of (\d+) resolved$", re.MULTILINE)
 BUNDLE_SECTION = re.compile(rb"\n===== BEGIN FILE (.+?) sha256=([0-9a-f]{16}) bytes=(\d+) =====\n")
 GITHUB_REMOTE = re.compile(r"github\.com[:/]([^/]+/[^/]+?)(?:\.git)?/?$")
+# The patch files of a saved brief: parts a Read call takes whole, and a bound on what one brief writes.
+PATCH_PART_BYTES = 60_000
+PATCH_PART_LINES = 1_500
+PATCH_TOTAL_BYTES = 16 * 1024 * 1024
+PATCH_LONG_LINE = 2_000
+PATCH_OPTIONS = ("--no-color", "--no-ext-diff", "--no-textconv", "--find-renames")
+PATCH_MARKERS = ((b"diff --git ", b"diff --cc ", b"diff --combined "), (b"@@",))
+BINARY_PATCH_LINE = re.compile(rb"^Binary files .* differ\r?\n?$")
 # The Linux test workflow and the code it tests; its `run-name` gives a dispatched run this title.
 LINUX_TESTS_REPOSITORY = "wbl-org/agent-context"
 LINUX_TESTS_WORKFLOW = "test-agent-context.yml"
@@ -1364,6 +1372,7 @@ def build_brief(args: argparse.Namespace) -> tuple[str, dict[str, object]]:
         "context": context,
         "validation": validation_text(args.validation_file, args.no_validation),
     }
+    values["patches"], patch_paths, patches_left_out = write_patches(args.output, root, base, head, reviewed)
     _, separator, body = TEMPLATE.read_text(encoding="utf-8").partition("\n---\n")
     if not separator:
         raise GateError(f"{TEMPLATE.name} has no '---' line before the brief.")
@@ -1382,10 +1391,138 @@ def build_brief(args: argparse.Namespace) -> tuple[str, dict[str, object]]:
         "bundleCheckout": str(files_root),
         "changedInRange": in_range,
         "changedOutsideRange": outside,
+        "patches": patch_paths,
+        "patchesLeftOut": patches_left_out,
     }
     selection = json.dumps({"range": summary["range"], "commits": commits}, separators=(",", ":"))
     text = f"{text.rstrip()}\n\n{SELECTION_PREFIX}{selection} -->\n"
     return text, summary
+
+
+def patch_folder(output: Path, checkout: Path) -> Path:
+    """Return the folder that holds the patch files of a brief saved at `output`, outside the range's checkout."""
+    folder = (output.parent / f"{output.stem}.patches").resolve()
+    root = checkout.resolve()
+    try:
+        inside = os.path.normcase(os.path.commonpath([str(folder), str(root)])) == os.path.normcase(str(root))
+    except ValueError:
+        inside = False
+    if inside:
+        raise GateError(
+            f"The patch files of the brief would go to {folder}, inside the checkout {checkout}; "
+            "save the brief with --output outside the checkout."
+        )
+    return folder
+
+
+def _patch_lines(content: bytes) -> list[bytes]:
+    lines = content.split(b"\n")
+    tail = lines.pop()
+    return [line + b"\n" for line in lines] + ([tail] if tail else [])
+
+
+def _fits(lines: list[bytes]) -> bool:
+    return len(lines) <= PATCH_PART_LINES and sum(map(len, lines)) <= PATCH_PART_BYTES
+
+
+def _patch_blocks(lines: list[bytes], markers: tuple[tuple[bytes, ...], ...]) -> list[list[bytes]]:
+    """Cut lines into blocks that fit one part: at the first marker's lines, then the next, then line by line."""
+    if _fits(lines):
+        return [lines]
+    if markers:
+        groups: list[list[bytes]] = [[]]
+        for line in lines:
+            if line.startswith(markers[0]) and groups[-1]:
+                groups.append([])
+            groups[-1].append(line)
+        if len(groups) > 1:
+            return [block for group in groups for block in _patch_blocks(group, markers[1:])]
+        return _patch_blocks(lines, markers[1:])
+    return [[line] for line in lines]
+
+
+def split_patch(content: bytes) -> list[bytes]:
+    """Split a patch into parts of at most PATCH_PART_LINES lines and PATCH_PART_BYTES bytes.
+
+    Cuts fall between files, then between hunks, then between lines; the parts joined give the patch back.
+    Only a single line longer than the byte limit makes a part larger.
+    """
+    parts: list[list[bytes]] = []
+    for block in _patch_blocks(_patch_lines(content), PATCH_MARKERS):
+        if parts and _fits(parts[-1] + block):
+            parts[-1].extend(block)
+        else:
+            parts.append(list(block))
+    return [b"".join(part) for part in parts] or [b""]
+
+
+def write_patches(output: Path | None, checkout: Path, base: str, head: str, commits: list[str]) -> tuple[str, list[str], list[str]]:
+    """Write the patch files of a saved brief and return the brief's Patches text, the paths and what is left out.
+
+    Each reviewed commit gets what `git show` prints for it (the combined diff of a merge), and the range gets
+    `git diff <base> <head>`. A rewrite first removes every earlier `*.patch` file of the folder.
+    """
+    if output is None:
+        return (
+            "None written: the brief was printed, not saved with `--output`. "
+            "A reviewer without a shell asks the parent for the diff of each listed commit.",
+            [], [],
+        )
+    folder = patch_folder(output, checkout)
+    folder.mkdir(parents=True, exist_ok=True)
+    for stale in folder.glob("*.patch"):
+        if stale.is_file():
+            stale.unlink()
+    width = max(2, len(str(len(commits))))
+    sources = []
+    for index, commit in enumerate(commits, 1):
+        merge = len(commit_parents(commit)) > 1
+        command = ["show", "--no-show-signature", *PATCH_OPTIONS, "--format=fuller", "--stat", "--patch", *(["--cc"] if merge else []), commit]
+        label = f"`{commit[:12]}`" + (" merge, combined diff" if merge else "")
+        sources.append((f"{index:0{width}d}-{commit[:12]}{'-merge' if merge else ''}", label, command))
+    sources.append(("whole-change", f"whole change `{base[:12]}..{head[:12]}`", ["diff", *PATCH_OPTIONS, "--stat", "--patch", base, head]))
+    lines = [
+        f"Read these files of `{folder}` instead of running Git: each holds exactly what the command named after it prints, "
+        f"split into parts of at most {PATCH_PART_LINES} lines and {PATCH_PART_BYTES} bytes, cut between files, hunks or lines.",
+    ]
+    paths: list[str] = []
+    left_out: list[str] = []
+    notes: list[str] = []
+    total = 0
+    for stem, label, command in sources:
+        shown = "git " + " ".join(command)
+        completed = COMMAND_HELPERS.run_bounded(["git", *command], binary=True)
+        if completed.returncode != 0:
+            raise GateError(f"{shown} failed: {completed.stderr.decode('utf-8', 'replace').strip()}")
+        content = completed.stdout
+        if total + len(content) > PATCH_TOTAL_BYTES:
+            left_out.append(shown)
+            notes.append(f"- Left out: {label} (`{shown}`, {len(content)} bytes), past the {PATCH_TOTAL_BYTES}-byte total of patch files.")
+            continue
+        total += len(content)
+        parts = split_patch(content)
+        names = [f"{stem}.patch"] if len(parts) == 1 else [f"{stem}.part-{number:02d}-of-{len(parts):02d}.patch" for number in range(1, len(parts) + 1)]
+        entries = []
+        for name, part in zip(names, parts):
+            path = folder / name
+            path.write_bytes(part)
+            paths.append(str(path))
+            entries.append(f"`{path}` ({len(_patch_lines(part))} lines)")
+        if len(entries) == 1:
+            lines.append(f"- {label} (`{shown}`): {entries[0]}")
+        else:
+            lines.append(f"- {label} (`{shown}`), {len(entries)} parts:")
+            lines.extend(f"  - {entry}" for entry in entries)
+        patch_lines = _patch_lines(content)
+        if any(BINARY_PATCH_LINE.match(line) for line in patch_lines):
+            notes.append(f"- Left out: the binary changes of {label}, which Git shows only as a `Binary files … differ` line.")
+        if any(len(line) > PATCH_LONG_LINE for line in patch_lines):
+            notes.append(
+                f"- {label} holds lines longer than {PATCH_LONG_LINE} characters, which a reader may cut: "
+                "read those files at the reviewed commit."
+            )
+    lines.extend(notes or ["- Nothing is left out."])
+    return "\n".join(lines), paths, left_out
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -1434,7 +1571,7 @@ def build_parser() -> argparse.ArgumentParser:
     validation.add_argument("--validation-file", type=Path, help="Author-reported validation, one '- command: result' line each")
     validation.add_argument("--no-validation", metavar="REASON", help="Why no check ran, when no validation file exists")
     brief_parser.add_argument("--repository-name", help="OWNER/REPOSITORY (default: read from the origin URL)")
-    brief_parser.add_argument("--output", type=Path, help="Write the brief here and print a JSON summary instead")
+    brief_parser.add_argument("--output", type=Path, help="Write the brief here, its patch files into <name>.patches next to it (outside the checkout), and print a JSON summary instead")
     brief_parser.add_argument(
         "--exclude-remote-defaults", action="store_true",
         help="Exclude current remote default-branch history; pass the saved brief to approve and reconcile",

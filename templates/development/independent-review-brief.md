@@ -1,8 +1,8 @@
 # Independent review brief
 
-Send this brief unchanged as the whole prompt to a fresh reviewing context, without the author's conversation or conclusions. For the bounded Claude worker, when `bounded-roles:reviewer` is listed, append only the exact per-commit diff and neutral evidence paths under the [bounded handoff](../../setup/claude-local/README.md#bounded-review-handoff); the parent executes shell checks and collects requested additional evidence. The worker must not execute the shell examples below, and missing material evidence blocks approval. It supplies identities and source pointers for the independent pre-push approval. Pass the [author pre-review gate](../../docs/author-pre-review-gate.md) first.
+Send this brief unchanged as the whole prompt to a fresh reviewing context, without the author's conversation or conclusions. For the bounded Claude worker, when `bounded-roles:reviewer` is listed, save the brief with `--output`, whose Patches section lists the diff files it writes, and append only neutral evidence paths under the [bounded handoff](../../setup/claude-local/README.md#bounded-review-handoff); the parent executes shell checks and collects requested additional evidence. The worker must not execute the shell examples below, and missing material evidence blocks approval. It supplies identities and source pointers for the independent pre-push approval. Pass the [author pre-review gate](../../docs/author-pre-review-gate.md) first.
 
-`python scripts/review_approval.py brief --base <commit before the range> --objective <text> --bundle <path> --fingerprint <sha256:…> --validation-file <check results> --context-file <scoped context>` fills the part below the line after checking the bundle; it requires either `--validation-file`, a file holding the gate's check results, or `--no-validation <reason>` when no check ran. The command derives the changed paths and size from the reviewed first-parent diffs and lists initial bundle section references. Supply `--context-file` with the applicable bundle paths and line ranges, affected contracts and any further required coverage; when that scope cannot be established, state the uncertainty and retain full applicable coverage. Add `--plan` and `--output` as needed. Run it from the checkout of the range; when that range is in another repository, the command compares the bundle with the Agent Context checkout that holds the script, and `--plan` names a file of that checkout. A plan of the evidence repository is named relative to `--logs-root <snapshot root>`, and the brief writes its absolute path. To fill it by hand, replace every `${…}` value below the line with what the command would write, and delete lines that do not apply.
+`python scripts/review_approval.py brief --base <commit before the range> --objective <text> --bundle <path> --fingerprint <sha256:…> --validation-file <check results> --context-file <scoped context>` fills the part below the line after checking the bundle; it requires either `--validation-file`, a file holding the gate's check results, or `--no-validation <reason>` when no check ran. The command derives the changed paths and size from the reviewed first-parent diffs and lists initial bundle section references. Supply `--context-file` with the applicable bundle paths and line ranges, affected contracts and any further required coverage; when that scope cannot be established, state the uncertainty and retain full applicable coverage. Add `--plan` and `--output` as needed; with `--output`, it writes the patch files of the range into `<brief name>.patches` next to the brief, outside the checkout, replacing that folder's earlier `*.patch` files, and lists them under Patches. Run it from the checkout of the range; when that range is in another repository, the command compares the bundle with the Agent Context checkout that holds the script, and `--plan` names a file of that checkout. A plan of the evidence repository is named relative to `--logs-root <snapshot root>`, and the brief writes its absolute path. To fill it by hand, replace every `${…}` value below the line with what the command would write, and delete lines that do not apply.
 
 ---
 
@@ -19,6 +19,10 @@ ${commits}
 ## Review scope
 
 ${scope}
+
+## Patches
+
+${patches}
 
 ## Instructions to read
 
@@ -40,7 +44,7 @@ ${validation}
 ## Rules
 
 - No edits, staging, commits, pushes, deletions, approval recording, or GitHub/Jira comment mutations. The author records approval.
-- Use bounded output: `git show --stat <SHA>`, `git show <SHA> -- <path>` and file ranges; never concatenate files in one shell command.
+- Read the diffs from the files under Patches; with a shell, use bounded output: `git show --stat <SHA>`, `git show <SHA> -- <path>` and file ranges; never concatenate files in one shell command.
 
 ## Output
 
