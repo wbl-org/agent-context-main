@@ -1471,7 +1471,8 @@ def write_patches(output: Path | None, checkout: Path, base: str, head: str, com
     """Write the patch files of a saved brief; return the brief's Patches text, the folder, the paths and what is left out.
 
     Each reviewed commit gets what `git show` prints for it (the combined diff of a merge), and the range gets
-    `git diff <base> <head>`. A rewrite first removes the folder's earlier files of these generated names, no other file.
+    `git diff <base> <head>`. Every patch is generated before any file changes; a rewrite then removes the folder's
+    earlier files of these generated names, no other file, so a failed Git command leaves the earlier files whole.
     """
     if output is None:
         return (
@@ -1480,10 +1481,6 @@ def write_patches(output: Path | None, checkout: Path, base: str, head: str, com
             None, [], [],
         )
     folder = patch_folder(output, checkout)
-    folder.mkdir(parents=True, exist_ok=True)
-    for stale in folder.glob("*.patch"):
-        if stale.is_file() and GENERATED_PATCH.fullmatch(stale.name):
-            stale.unlink()
     width = max(2, len(str(len(commits))))
     sources = []
     merges = False
@@ -1505,6 +1502,7 @@ def write_patches(output: Path | None, checkout: Path, base: str, head: str, com
         ),
     ]
     paths: list[str] = []
+    pending: list[tuple[Path, bytes]] = []
     left_out: list[str] = []
     notes: list[str] = []
     total = 0
@@ -1527,7 +1525,7 @@ def write_patches(output: Path | None, checkout: Path, base: str, head: str, com
         entries = []
         for name, part in zip(names, parts):
             path = folder / name
-            path.write_bytes(part)
+            pending.append((path, part))
             paths.append(str(path))
             entries.append(f"`{path}` ({len(_patch_lines(part))} lines)")
         if len(entries) == 1:
@@ -1543,6 +1541,12 @@ def write_patches(output: Path | None, checkout: Path, base: str, head: str, com
                 f"- {label} holds lines longer than {PATCH_LONG_LINE} characters, which a reader may cut: "
                 "read those files at the reviewed commit."
             )
+    folder.mkdir(parents=True, exist_ok=True)
+    for stale in folder.glob("*.patch"):
+        if stale.is_file() and GENERATED_PATCH.fullmatch(stale.name):
+            stale.unlink()
+    for path, part in pending:
+        path.write_bytes(part)
     lines.extend(notes or ["- Nothing is left out."])
     return "\n".join(lines), str(folder), paths, left_out
 

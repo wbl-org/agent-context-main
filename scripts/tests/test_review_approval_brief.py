@@ -696,6 +696,27 @@ class BriefTests(unittest.TestCase):
         self.assertNotIn("Nothing is left out", text)
         self.assertFalse((self.directory / "out" / "brief.patches" / "whole-change.patch").exists())
 
+    def test_a_failed_git_command_keeps_the_earlier_patch_files(self):
+        gate = load_gate()
+        commit = "a" * 40
+        folder = self.directory / "brief.patches"
+        folder.mkdir()
+        earlier = folder / f"01-{commit[:12]}.patch"
+        earlier.write_bytes(b"earlier\n")
+        for label, effect in (
+            ("exit", lambda command, **_: subprocess.CompletedProcess(command, 128, stdout=b"", stderr=b"fatal: bad object")),
+            ("timeout", subprocess.TimeoutExpired(["git"], 120)),
+        ):
+            with self.subTest(label):
+                with (
+                    mock.patch.object(gate, "commit_parents", return_value=["e" * 40]),
+                    mock.patch.object(gate.COMMAND_HELPERS, "run_bounded", side_effect=effect),
+                    self.assertRaises(gate.GateError) as raised,
+                ):
+                    gate.write_patches(self.directory / "brief.md", self.repository, "c" * 40, "d" * 40, [commit])
+                self.assertIn("git show --no-show-signature", str(raised.exception))
+                self.assertEqual(earlier.read_bytes(), b"earlier\n")
+
 
 if __name__ == "__main__":
     unittest.main()
