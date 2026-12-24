@@ -831,14 +831,17 @@ def _prune_script_catalog_text(text: str, excluded: set[str], published: set[str
     if not isinstance(catalog, dict):
         return text
 
+    withheld = {path.casefold() for path in excluded} - {path.casefold() for path in published}
+
     def names_withheld(command: object) -> bool:
         if not isinstance(command, str):
             return False
+        command = command.replace("\\", "/")
         try:
             words = shlex.split(command)
         except ValueError:
             words = command.split()
-        return any(word.removeprefix("./") in excluded for word in words)
+        return any(word.removeprefix("./").casefold() in withheld for word in words)
 
     def keeps(pattern: object) -> bool:
         if not isinstance(pattern, str):
@@ -870,14 +873,16 @@ def _prune_script_catalog_text(text: str, excluded: set[str], published: set[str
 def _prune_script_catalogs(
     source_root: Path,
     snapshot: ProjectionSnapshot,
+    patterns: tuple[re.Pattern[str], ...],
     catalogs: frozenset[str],
 ) -> ProjectionSnapshot:
     """Publish each script-launcher catalog without the entries that name a withheld path.
 
     Run on the final tree: a `scripts` entry goes when a word of its command is a
     source path the projection withholds, and a `discovered` path or glob goes when
-    it matches such a path and no published one, read as the launcher reads it. A
-    catalog left whole keeps its bytes.
+    it matches such a path and no published one, read as the launcher reads it
+    (slashes either way, case ignored). A catalog left whole keeps its bytes; one
+    whose pruned text matches the denylist is withheld like any denied file.
     """
 
     present = [entry for entry in snapshot.entries if entry.path in catalogs]
@@ -886,6 +891,7 @@ def _prune_script_catalogs(
     published = set(snapshot.included_paths)
     excluded = set(snapshot.excluded_paths) - published
     rewritten = dict(snapshot.rewritten)
+    denied: set[str] = set()
     sources = _read_blobs(source_root, [entry for entry in present if entry.path not in rewritten])
     sources.update((entry.path, rewritten[entry.path]) for entry in present if entry.path in rewritten)
     for path, blob in sources.items():
@@ -894,9 +900,21 @@ def _prune_script_catalogs(
         except UnicodeDecodeError:
             continue
         pruned = _prune_script_catalog_text(text, excluded, published)
-        if pruned != text:
+        if pruned == text:
+            continue
+        if _matches_any(pruned, patterns):
+            denied.add(path)
+            rewritten.pop(path, None)
+        else:
             rewritten[path] = pruned.encode("utf-8")
-    return replace(snapshot, rewritten=tuple(sorted(rewritten.items())))
+    kept = tuple(entry for entry in snapshot.entries if entry.path not in denied)
+    return ProjectionSnapshot(
+        source_sha=snapshot.source_sha,
+        entries=kept,
+        included_paths=tuple(entry.path for entry in kept),
+        excluded_paths=tuple(sorted((*snapshot.excluded_paths, *denied))),
+        rewritten=tuple(sorted(rewritten.items())),
+    )
 
 
 def _store_rewritten_blobs(
@@ -1472,7 +1490,10 @@ def _filtered_replay_tree(
         repository_root, snapshot, policy.patterns, blob_cache=policy.markdown_blobs
     )
     snapshot = _prune_script_catalogs(
-        repository_root, snapshot, frozenset(PROFILE_PRUNED_SCRIPT_CATALOGS.get(policy.profile, ()))
+        repository_root,
+        snapshot,
+        policy.patterns,
+        frozenset(PROFILE_PRUNED_SCRIPT_CATALOGS.get(policy.profile, ())),
     )
     snapshot = _store_rewritten_blobs(repository_root, snapshot)
     return _write_projection_tree(repository_root, snapshot, index_name="filtered.index")
@@ -1776,7 +1797,7 @@ def _prepare_projection(
     snapshot = _prune_registries(source_root, snapshot, patterns, registries)
     snapshot = _unlink_withheld_targets(source_root, snapshot, patterns, blob_cache=markdown_blobs)
     snapshot = _prune_script_catalogs(
-        source_root, snapshot, frozenset(PROFILE_PRUNED_SCRIPT_CATALOGS.get(profile, ()))
+        source_root, snapshot, patterns, frozenset(PROFILE_PRUNED_SCRIPT_CATALOGS.get(profile, ()))
     )
     _initialize_projection_repository(repository_root)
     _import_source_objects(repository_root, source_root, source_sha)
