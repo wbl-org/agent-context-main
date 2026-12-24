@@ -1091,7 +1091,7 @@ def sensitive_refusal(findings: list[dict[str, object]]) -> str:
     more = f" and {len(findings) - MAX_SENSITIVE_SHOWN} more" if len(findings) > MAX_SENSITIVE_SHOWN else ""
     return (
         f"{len(findings)} line(s) that the range adds match a credential or secret rule: {shown}{more}. "
-        "The push preflight refuses them too, and a later commit that only removes a value does not clear it. "
+        "The push preflight refuses to push such a commit, and a later commit that only removes a value does not clear it. "
         "Replace the value in the commit that adds it, with a placeholder such as `%PASSWORD%`, before any review."
     )
 
