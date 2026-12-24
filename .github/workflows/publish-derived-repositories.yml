@@ -17,7 +17,7 @@
       "name": "Publish ${{ matrix.target_repository }}",
       "if": "github.repository == 'wbl-org/agent-context' && github.ref == 'refs/heads/main'",
       "runs-on": "ubuntu-24.04",
-      "timeout-minutes": 15,
+      "timeout-minutes": "${{ github.event_name == 'workflow_dispatch' && 60 || 30 }}",
       "strategy": {
         "fail-fast": false,
         "matrix": {
