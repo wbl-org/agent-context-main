@@ -1,11 +1,16 @@
 from pathlib import Path
 import re
+import sys
 import unittest
 
 import yaml
 
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "scripts"))
 
-WORKFLOW_PATH = Path(__file__).resolve().parents[2] / ".github" / "workflows" / "check-agent-context.yml"
+import run_checks
+
+WORKFLOW_PATH = ROOT / ".github" / "workflows" / "check-agent-context.yml"
 
 
 class CheckAgentContextWorkflowTests(unittest.TestCase):
@@ -63,6 +68,21 @@ class CheckAgentContextWorkflowTests(unittest.TestCase):
                     expression = expression.replace("&&", " and ").replace("||", " or ")
                     self.assertIsNotNone(re.fullmatch(r"(?:True|False|and|or|[()\s])+", expression))
                     self.assertEqual(eval(expression, {"__builtins__": {}}, {}), expected)
+
+    def test_the_test_job_outlasts_its_longest_check_and_its_setup(self):
+        setup_minutes = 15
+        workflow = yaml.safe_load(WORKFLOW_PATH.with_name("test-agent-context.yml").read_text(encoding="utf-8"))
+        job = workflow["jobs"]["tests"]
+        names = re.findall(r"--check (\S+)", job["steps"][-1]["run"])
+        self.assertIn("unit-tests", names)
+        limits = [
+            run_checks.FULL_UNIT_CHECK_TIMEOUT_SECONDS if name == "unit-tests"
+            else run_checks.check_deadline(ROOT, name, False, None, None)
+            for name in names
+        ]
+        longest_check_minutes = (max(limits) + 2 * run_checks.CHECK_TIMEOUT_SECONDS) / 60
+        self.assertGreaterEqual(job["timeout-minutes"], longest_check_minutes + setup_minutes)
+        self.assertIn("self-hosted", job["runs-on"])
 
 
 if __name__ == "__main__":
