@@ -266,7 +266,15 @@ try {
         $bracketScripts = Join-Path $bracketCheckout '.agents\skills\example-handoff\scripts'
         $null = [System.IO.Directory]::CreateDirectory($bracketScripts)
         Set-Content -LiteralPath (Join-Path $bracketScripts 'next-task.mjs') -Value 'export {};' -Encoding ASCII
-        Assert-True ((@(& $SetupModule $playwrightCheck $bracketCheckout $playwrightAgents)).Count -ge 1) "a bracketed checkout $bracketName with the handoff script should reach the Playwright check"
+        $bracketShared = Join-Path $bracketCheckout 'setup\shared'
+        $null = [System.IO.Directory]::CreateDirectory($bracketShared)
+        Copy-Item -LiteralPath (Join-Path $RepositoryRoot 'setup\agent_context_setup.py') -Destination (Join-Path $bracketCheckout 'setup')
+        Copy-Item -LiteralPath (Join-Path $RepositoryRoot 'setup\shared\agent_context_setup') -Destination $bracketShared -Recurse
+        $null = [System.IO.Directory]::CreateDirectory((Join-Path $bracketCheckout 'scripts'))
+        Copy-Item -LiteralPath (Join-Path $RepositoryRoot 'scripts\script_helpers.py') -Destination (Join-Path $bracketCheckout 'scripts')
+        $bracketWarnings = @(& $SetupModule $playwrightCheck $bracketCheckout $playwrightAgents) -join "`n"
+        Assert-True ($bracketWarnings -notmatch 'helper is missing') "a bracketed checkout $bracketName with the handoff script should run the setup helper: $bracketWarnings"
+        Assert-True ($bracketWarnings -match 'Playwright \S+ is missing from .*example-handoff') "a bracketed checkout $bracketName with the handoff script should report the missing Playwright of its skill: $bracketWarnings"
     }
     $handoffScripts = @(Get-ChildItem -LiteralPath (Join-Path $RepositoryRoot '.agents\skills') -Directory -ErrorAction SilentlyContinue |
         ForEach-Object { Get-Item -LiteralPath (Join-Path $_.FullName 'scripts\next-task.mjs') -ErrorAction SilentlyContinue } |
