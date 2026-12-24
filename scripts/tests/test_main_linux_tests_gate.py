@@ -287,6 +287,36 @@ class ConflictResolutionTests(RepositoryCase):
             self.assertTrue(review_approval.adds_code(written))
 
 
+class MergeRenameSettingsTests(RepositoryCase):
+    def test_a_user_s_rename_settings_do_not_change_which_merge_is_clean(self):
+        numbered = "".join(f"line {number}\n" for number in range(1, 21))
+        for key, value in (("merge.renameLimit", "1"), ("diff.renameLimit", "1")):
+            with self.subTest(key=key):
+                directory = tempfile.TemporaryDirectory()
+                self.addCleanup(directory.cleanup)
+                self.root = directory.name
+                self.run_git("init", "-q", "-b", "main")
+                for name, setting in (("user.name", "WBLD4A"), ("user.email", "test@example.invalid"), ("core.autocrlf", "false"), ("commit.gpgsign", "false")):
+                    self.run_git("config", name, setting)
+                self.commit("a.txt", numbered.replace("line", "alpha"))
+                self.commit("c.txt", numbered.replace("line", "gamma"))
+                self.run_git("checkout", "-q", "-b", "work")
+                for old, new, word in (("a.txt", "b.txt", "alpha"), ("c.txt", "d.txt", "gamma")):
+                    self.run_git("mv", old, new)
+                    Path(self.root, new).write_text(numbered.replace("line", word).replace(f"{word} 2\n", "moved\n"), encoding="utf-8")
+                self.run_git("commit", "-q", "-a", "-m", "move")
+                self.run_git("checkout", "-q", "main")
+                for name, word in (("a.txt", "alpha"), ("c.txt", "gamma")):
+                    Path(self.root, name).write_text(numbered.replace("line", word).replace(f"{word} 19\n", "edited\n"), encoding="utf-8")
+                self.run_git("commit", "-q", "-a", "-m", "edit")
+                self.run_git("merge", "-q", "--no-ff", "--no-edit", "work")
+                merge = self.run_git("rev-parse", "HEAD")
+                self.run_git("config", key, value)
+                with contextlib.chdir(self.root):
+                    clean = review_approval.clean_merge(merge, review_approval.commit_parents(merge))
+                    self.assertEqual((True, []), (clean, review_approval.merge_written_paths(merge)))
+
+
 class WorkflowTitleTests(unittest.TestCase):
     def test_the_workflow_titles_a_dispatched_run_as_the_gate_reads_it(self):
         workflow = (Path(__file__).resolve().parents[2] / ".github" / "workflows" / review_approval.LINUX_TESTS_WORKFLOW).read_text(encoding="utf-8")

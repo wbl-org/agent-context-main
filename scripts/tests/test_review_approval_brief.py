@@ -4,6 +4,7 @@ import hashlib
 import importlib.util
 import json
 import os
+import shlex
 import shutil
 import subprocess
 import sys
@@ -24,7 +25,7 @@ def load_gate():
 
 GATE = load_gate()
 PATCH_OPTIONS = GATE.PATCH_OPTIONS
-PATCH_GIT = "git " + " ".join(GATE.PATCH_CONFIG)
+PATCH_GIT = shlex.join(["git", *GATE.PATCH_CONFIG])
 ALGORITHM_OLD = [
     "#include <stdio.h>", "", "// Frobs foo heartily", "int frobnitz(int foo)", "{", "    int i;", "    for(i = 0; i < 10; i++)",
     "    {", '        printf("Your answer is: ");', '        printf("%d\\n", foo);', "    }", "}", "", "int fact(int n)", "{",
@@ -704,7 +705,10 @@ class BriefTests(unittest.TestCase):
             [Path(path).name for path in paths],
             [f"01-{first[:12]}-merge.patch", f"02-{second[:12]}.patch", f"03-{third[:12]}.patch"],
         )
-        self.assertEqual(left_out, [f"{PATCH_GIT} diff " + " ".join(PATCH_OPTIONS) + f" --stat --patch {base} {head}"])
+        command = ["git", *GATE.PATCH_CONFIG, "diff", *PATCH_OPTIONS, "--stat", "--patch", base, head]
+        self.assertEqual(left_out, [shlex.join(command)])
+        self.assertEqual(shlex.split(left_out[0]), command)
+        self.assertIn(" 'diff.default.xfuncname=^[A-Za-z_$].*$' ", left_out[0])
         self.assertIn(
             f"- Left out: whole change `{base[:12]}..{head[:12]}`, the net diff, which also holds any commit of the range not listed above (`{PATCH_GIT} diff",
             text,
