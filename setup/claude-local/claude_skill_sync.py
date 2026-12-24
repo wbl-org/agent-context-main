@@ -337,11 +337,14 @@ def _resolve_placeholders(value: object, placeholders: dict[str, str]) -> object
 
 
 def _leaf_paths(data: dict[str, object], prefix: tuple[str, ...] = ()) -> dict[tuple[str, ...], object]:
-    """Flatten nested objects; scalars, arrays, and empty objects are owned wholesale."""
+    """Flatten nested objects; scalars, arrays, empty objects and each marketplace entry are owned wholesale."""
     leaves: dict[tuple[str, ...], object] = {}
     for key, value in data.items():
         path = prefix + (key,)
-        if isinstance(value, dict) and value:
+        # A marketplace entry is one source (directory, github, git...): merging it key by key could
+        # leave keys of another source type behind, which Claude Code rejects.
+        marketplace_entry = len(path) == 2 and path[0] == "extraKnownMarketplaces"
+        if isinstance(value, dict) and value and not marketplace_entry:
             leaves.update(_leaf_paths(value, path))
         else:
             leaves[path] = value
@@ -460,7 +463,7 @@ def _set_value(data: dict[str, object], path: tuple[str, ...], value: object, se
             )
         current = child  # type: ignore[assignment]
     existing = current.get(path[-1], MISSING)
-    if isinstance(existing, dict) and existing:
+    if isinstance(existing, dict) and existing and not (isinstance(value, dict) and value):
         raise SyncError(
             f"Claude settings '{_pointer(path)}' is a non-empty object that the fragment would replace: {settings}"
         )
