@@ -57,6 +57,12 @@
       "description": "The result of the last full local checks, which run only by hand; Check and Test Agent Context run every check nightly"
     },
     {
+      "name": "git:state",
+      "command": "python scripts/git_state.py --repository . --fetch",
+      "kind": "task",
+      "description": "Branch, commits ahead and behind, changes and missing push approvals"
+    },
+    {
       "name": "health",
       "command": "python scripts/agent_context_health.py",
       "kind": "task",

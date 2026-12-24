@@ -15,7 +15,7 @@ python scripts/review_approval.py approve <commit> --verdict-file <verdict.txt> 
 python scripts/review_approval.py status <commit>
 ```
 
-4. Before pushing, check the push with `../scripts/git_state.py --fetch --push-preflight` (repository checks). When the branch lease is acquired or renewed, carry its `AGENT_CONTEXT_SESSION_ID` in the push, as the lease check below requires.
+4. Before pushing, check the push with [`../scripts/git_state.py --fetch --push-preflight`](../scripts/git_state.py) (repository checks). When the branch lease is acquired or renewed, carry its `AGENT_CONTEXT_SESSION_ID` in the push, as the lease check below requires.
 
 For each commit the push adds, the gate prints its tier and how it is approved (by SHA, range verdict, reused key, or trivial merge). A refusal names each unapproved commit, its tier, the review it needs, and the `approve --range` command for the pushed range.
 
