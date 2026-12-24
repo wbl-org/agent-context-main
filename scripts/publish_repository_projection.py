@@ -723,9 +723,11 @@ def _unlink_withheld_targets_text(source_path: str, text: str, published: "Calla
     """Replace each Markdown image or link to a withheld path by its text, outside code.
 
     A fence closes on a fence of the same character at least as long as the one
-    that opened it, or where its blockquote or list item ends: a non-blank line
-    with fewer `>` markers, or indented less than the item's content; a code span
-    is delimited by equal backtick runs.
+    that opened it, or on a non-blank line with fewer `>` markers than its
+    opening line, or, for a fence opened on a list marker line outside a
+    blockquote, indented less than the item's content. Any other fence stays
+    open until its closing fence, which only keeps more text unchanged. A code
+    span is delimited by equal backtick runs.
     """
 
     lines = text.splitlines(keepends=True)

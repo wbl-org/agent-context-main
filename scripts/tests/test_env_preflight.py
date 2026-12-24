@@ -414,7 +414,11 @@ class PreflightTests(unittest.TestCase):
         self.call(system, *app, "--sql-port", "1500", "--sql-host", "db")
         self.call(system, "--needs-file", str(needs_file), "--repository", "bare", "--needs", "sqlserver")
         self.call(system, "--needs", "sqlserver")
-        self.assertEqual(system.ports, [("localhost", 14330), ("db", 1500), ("localhost", 1433), ("localhost", 1433)])
+        (self.workspace / ".stack" / "other.json").write_text(json.dumps({"sql_port": 14331}), encoding="utf-8")
+        self.call(system, *app, "--ports-file", ".stack/other.json")
+        self.assertEqual(system.ports, [
+            ("localhost", 14330), ("db", 1500), ("localhost", 1433), ("localhost", 1433), ("localhost", 14331),
+        ])
 
     def test_sqlserver_port_from_the_ports_file_option_keys(self):
         (self.workspace / ".stack").mkdir()
