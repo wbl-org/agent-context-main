@@ -24,7 +24,7 @@ Every command prints one JSON object (`list --table` a table); exit 2 means an i
 
 | Kind | Name | Taken by |
 |---|---|---|
-| `branch` | `<owner>/<repository>:<branch>` | the session that commits to and pushes a work branch; also the mutex `wbl-org/agent-context:cleanup-merge`, which the `cleanup` skill holds from its `prepare` merge of idle Agent Context worktrees to the end of its `finish` |
+| `branch` | `<owner>/<repository>:<branch>` | the session that commits to and pushes a work branch; also the mutex `wbl-org/agent-context:cleanup-merge`, which the `cleanup` skill's `worktree_cleanup.py` holds from `prepare`'s merge of idle Agent Context worktrees to the end of `finish` |
 | `pr` | `<owner>/<repository>#<number>` | the session that delivers or corrects an open pull request |
 | `checkout` | the checkout's folder | a session that works in a checkout that is not its own worktree |
 | `docker` | the compose project name | the session that starts, rebuilds or uses that stack |

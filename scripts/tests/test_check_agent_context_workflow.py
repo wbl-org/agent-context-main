@@ -1,4 +1,3 @@
-import math
 from pathlib import Path
 import re
 import sys
@@ -76,8 +75,13 @@ class CheckAgentContextWorkflowTests(unittest.TestCase):
         job = workflow["jobs"]["tests"]
         names = re.findall(r"--check (\S+)", job["steps"][-1]["run"])
         self.assertIn("unit-tests", names)
-        required = math.ceil(run_checks.longest_check_seconds(ROOT, names) / 60) + setup_minutes
-        self.assertGreaterEqual(job["timeout-minutes"], required, f"raise timeout-minutes to {required}")
+        limits = [
+            run_checks.FULL_UNIT_CHECK_TIMEOUT_SECONDS if name == "unit-tests"
+            else run_checks.check_deadline(ROOT, name, False, None, None)
+            for name in names
+        ]
+        longest_check_minutes = (max(limits) + 2 * run_checks.CHECK_TIMEOUT_SECONDS) / 60
+        self.assertGreaterEqual(job["timeout-minutes"], longest_check_minutes + setup_minutes)
         self.assertIn("self-hosted", job["runs-on"])
 
 

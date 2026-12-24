@@ -537,11 +537,14 @@ class FullCheckTests(LocalChecksTestCase):
         self.assertIn(f"{lock} could not be removed and is left to the next run", stderr.getvalue())
 
     def test_a_full_run_outlasts_each_native_check_and_the_unit_test_minimum(self):
-        for name in ("unit-tests", *run_checks.NATIVE_CHECKS):
+        outside_execution = 2 * run_checks.CHECK_TIMEOUT_SECONDS
+        for name in run_checks.NATIVE_CHECKS:
             with self.subTest(name=name):
-                longest = run_checks.longest_check_seconds(ROOT, [name])
-                self.assertGreaterEqual(local_checks.full_timeout_seconds(), longest + local_checks.START_MARGIN_SECONDS)
-        self.assertGreater(local_checks.START_MARGIN_SECONDS, 0)
+                deadline = run_checks.check_deadline(ROOT, name, False, None, None)
+                self.assertGreaterEqual(local_checks.full_timeout_seconds(), deadline + outside_execution)
+        self.assertGreaterEqual(
+            local_checks.full_timeout_seconds(), run_checks.FULL_UNIT_CHECK_TIMEOUT_SECONDS + outside_execution
+        )
 
     def test_a_longer_check_deadline_raises_the_run_limit_and_the_lock_age_together(self):
         self.addCleanup(local_checks.full_timeout_seconds.cache_clear)
