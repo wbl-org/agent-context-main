@@ -512,6 +512,7 @@ def _binary_added_lines(root: Path, base: str, head: str | None) -> dict[str, li
             "--no-ext-diff",
             "--no-textconv",
             "--no-relative",
+            "--ignore-submodules=none",
             "-O/dev/null",
             "--diff-filter=d",
             "--end-of-options",
@@ -616,7 +617,8 @@ def added_lines(root: Path, base: str, head: str | None = None) -> dict[str, lis
     # `--no-relative` keeps the paths outside a subdirectory `root` under `diff.relative`; an empty order file keeps a
     # `diff.orderFile` that names a missing file from failing the scan; the hunk context, algorithm and heuristic keep
     # the added lines and their numbers whatever `diff.interHunkContext`, `diff.algorithm` and `diff.indentHeuristic`
-    # say; `--submodule=short` keeps `diff.submodule=diff` from adding a submodule's own file diffs.
+    # say; `--submodule=short` keeps `diff.submodule=diff` from adding a submodule's own file diffs, and
+    # `--ignore-submodules=none` keeps `diff.ignoreSubmodules` from dropping a gitlink change.
     diff = _git(
         root,
         "diff",
@@ -625,6 +627,7 @@ def added_lines(root: Path, base: str, head: str | None = None) -> dict[str, lis
         "--no-textconv",
         "--no-renames",
         "--no-relative",
+        "--ignore-submodules=none",
         "-O/dev/null",
         "--inter-hunk-context=0",
         "--diff-algorithm=myers",

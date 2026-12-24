@@ -52,6 +52,11 @@ class BriefTests(unittest.TestCase):
         self.temporary = tempfile.TemporaryDirectory()
         self.addCleanup(self.temporary.cleanup)
         self.directory = Path(self.temporary.name)
+        config = self.directory / "gitconfig"
+        config.touch()
+        environment = mock.patch.dict(os.environ, {"GIT_CONFIG_GLOBAL": str(config), "GIT_CONFIG_NOSYSTEM": "1"})
+        environment.start()
+        self.addCleanup(environment.stop)
         self.repository = self.directory / "repository"
         self.init(self.repository, "https://github.com/owner/repo.git")
         for relative in (

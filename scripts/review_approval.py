@@ -167,8 +167,8 @@ PATCH_LONG_LINE = 2_000
 # `diff.renameLimit` decides which renames are found, and `diff.algorithm` changes line counts. An empty
 # `core.attributesFile`, the default `core.bigFileThreshold` and `diff.default.binary=auto` (the driver of a path
 # without a `diff` attribute) keep the user's own attributes file, threshold or default driver from marking text files
-# binary or binary files text; the checkout's `.git/info/attributes` and the diff drivers it names apply as in every
-# Git command of that checkout. `git()` passes these settings and options to every `diff`, `show` and `diff-tree`.
+# binary or binary files text; the repository's attributes (`.gitattributes`, `.git/info/attributes`) and the diff
+# drivers they name, with the user's settings of those drivers, apply as in every Git command of that checkout. `git()` passes these settings and options to every `diff`, `show` and `diff-tree`.
 # A patch file also pins every other diff and log setting that changes its bytes to Git's defaults, among them the
 # default driver's hunk-header rule (Git's built-in one, as a pattern), and widens `--stat` so that no path name is cut.
 DIFF_CONFIG = ("-c", "core.attributesFile=", "-c", "core.bigFileThreshold=512m", "-c", "diff.default.binary=auto")

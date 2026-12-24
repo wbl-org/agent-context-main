@@ -818,6 +818,7 @@ class CommandLineTests(unittest.TestCase):
             ("diff.algorithm", "patience"),
             ("diff.indentHeuristic", "false"),
             ("diff.submodule", "log"),
+            ("diff.ignoreSubmodules", "all"),
             ("diff.orderFile", str(self.root / ".git" / "missing")),
         ):
             git(self.root, "config", key, value)
