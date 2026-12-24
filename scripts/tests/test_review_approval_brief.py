@@ -14,14 +14,14 @@ from unittest import mock
 from scripts.tests.test_review_approval import ROOT, run_git
 
 
-PATCH_OPTIONS = ("--no-color", "--no-ext-diff", "--no-textconv", "--find-renames")
-
-
 def load_gate():
     spec = importlib.util.spec_from_file_location("brief_patch_gate", ROOT / "scripts" / "review_approval.py")
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
+
+
+PATCH_OPTIONS = load_gate().PATCH_OPTIONS
 
 
 def load_resolver():
@@ -724,6 +724,70 @@ class BriefTests(unittest.TestCase):
                     gate.write_patches(self.directory / "brief.md", self.repository, "c" * 40, "d" * 40, [commit])
                 self.assertIn(failed, str(raised.exception))
                 self.assertEqual(earlier.read_bytes(), b"earlier\n")
+
+    def object_id(self, *arguments: str, data: bytes = b"") -> str:
+        return subprocess.run(["git", *arguments], cwd=self.repository, input=data, capture_output=True, check=True).stdout.decode().strip()
+
+    def test_brief_patch_files_and_paths_ignore_user_git_settings(self):
+        long_path = "deep/" * 8 + "long-name-" * 12 + ".txt"
+        self.write(long_path, "deep\n")
+        run_git(self.repository, "add", "-A")
+        run_git(self.repository, "update-index", "--add", "--cacheinfo", f"160000,{'1' * 40},module")
+        run_git(self.repository, "commit", "-q", "-m", "feat: add a deep file and a module")
+        deep = run_git(self.repository, "rev-parse", "HEAD").stdout.strip()
+        lines = [f"note {number}\n" for number in range(20)]
+        self.write("docs/notes.md", "".join(lines))
+        added = self.commit("docs: add notes")
+        lines[3] = lines[12] = "edited\n"
+        self.write("docs/notes.md", "".join(lines))
+        notes = self.commit("docs: edit the notes")
+        blob =self.object_id("hash-object", "-w", "--stdin", data=b"other\n")
+        tree = self.object_id("mktree", data=f"100644 blob {blob}\tother.txt\n".encode())
+        root = self.object_id("commit-tree", tree, "-m", "chore: other root")
+        run_git(self.repository, "merge", "-q", "--allow-unrelated-histories", "-m", "Merge other root", root)
+        merge = run_git(self.repository, "rev-parse", "HEAD").stdout.strip()
+        expected = {commit[:12]: self.show(commit, *(["--cc"] if commit == merge else [])) for commit in (self.change, deep, added, notes, root, merge)}
+        whole = self.git_bytes("diff", *PATCH_OPTIONS, "--stat", "--patch", self.base, merge)
+        self.assertIn(f" {long_path} ".encode(), expected[deep[:12]])
+        self.assertIn(b"+Subproject commit " + b"1" * 40, expected[deep[:12]])
+        self.assertIn(b"diff --git a/other.txt b/other.txt\n", expected[root[:12]])
+        self.assertEqual(expected[notes[:12]].count(b"\n@@ "), 2)
+        (self.repository / ".git" / "info").mkdir(exist_ok=True)
+        (self.repository / ".git" / "info" / "attributes").write_bytes(b"* diff=upper\n")
+        order = self.directory / "order"
+        order.write_bytes(b"module\nother.txt\n")
+        for key, value in (
+            ("diff.relative", "true"),
+            ("diff.noprefix", "true"),
+            ("diff.mnemonicPrefix", "true"),
+            ("diff.external", "no-such-diff-tool"),
+            ("diff.upper.textconv", "no-such-textconv"),
+            ("color.ui", "always"),
+            ("diff.renames", "copies"),
+            ("diff.orderFile", str(order)),
+            ("log.showSignature", "true"),
+            ("diff.suppressBlankEmpty", "true"),
+            ("diff.context", "0"),
+            ("diff.interHunkContext", "10"),
+            ("diff.ignoreSubmodules", "all"),
+            ("diff.submodule", "log"),
+            ("diff.statNameWidth", "10"),
+            ("diff.statGraphWidth", "5"),
+            ("log.decorate", "full"),
+            ("log.showRoot", "false"),
+        ):
+            run_git(self.repository, "config", key, value)
+        output = self.directory / "brief.md"
+        completed = self.brief("--output", str(output), cwd=self.repository / "scripts")
+        self.assertEqual(completed.returncode, 0, completed.stderr)
+        self.assertEqual(json.loads(completed.stdout)["patchesLeftOut"], [])
+        written = {Path(path).name: Path(path).read_bytes() for path in self.written(completed)}
+        self.assertEqual(written.pop("whole-change.patch"), whole)
+        self.assertEqual({name[3:15]: content for name, content in written.items()}, expected)
+        text = output.read_text(encoding="utf-8")
+        self.assertIn("The range changes these bundle files: `docs/guide.md`.", text)
+        for line in ('M: "docs/guide.md"', 'A: "module"', 'A: "other.txt"', f'A: "{long_path}"'):
+            self.assertIn(line, text)
 
 
 if __name__ == "__main__":
