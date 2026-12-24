@@ -1758,11 +1758,11 @@ class LedgerTests(unittest.TestCase):
             path.write_bytes(gzip.compress(b"{}")[:10] + b"\xff" * 8)
         self.assertEqual(self.check(migration=False), ledger.coverage(self.root, False, cache=True))
 
-    def pull_request(self, base: str, name: str) -> None:
-        """Check out the temporary merge of a branch of one commit into `base`, as GitHub checks a pull request."""
-        git(self.root, "checkout", "--quiet", "-b", name, base)
+    def check_out_pull_request_merge(self, base: str, name: str) -> None:
+        git(self.root, "checkout", "--quiet", "-b", name, f"{base}~1")
         self.write(f"{name}.txt", f"{name}\n")
         self.commit(f"docs: {name}")
+        git(self.root, "merge", "--quiet", "--no-ff", "-m", "merge main", base)
         git(self.root, "checkout", "--quiet", "--detach", base)
         git(self.root, "merge", "--quiet", "--no-ff", "-m", "temporary merge", name)
 
@@ -1774,13 +1774,13 @@ class LedgerTests(unittest.TestCase):
             self.write(f"{name}.txt", f"{name}\n")
             self.commit(f"docs: {name}")
         base, said = self.head(), []
-        self.pull_request(base, "first")
+        self.check_out_pull_request_merge(base, "first")
         ledger.coverage(self.root, False, cache=True, log=said.append)
-        self.pull_request(base, "second")
+        self.check_out_pull_request_merge(base, "second")
         report = ledger.coverage(self.root, False, cache=True, log=said.append)
         self.assertEqual(self.check(migration=False), report)
         self.assertTrue(report["errors"])
-        self.assertEqual(["replaying 5 of 5", "replaying 2 of 5"], [line.split(" commits")[0] for line in said])
+        self.assertEqual(["replaying 6 of 6", "replaying 3 of 6"], [line.split(" commits")[0] for line in said])
         self.assertEqual(5, len(list(directory.glob("*.json.gz"))))
 
     def test_a_replay_with_caches_of_one_entry_reports_what_a_full_replay_reports(self):
@@ -1795,9 +1795,8 @@ class LedgerTests(unittest.TestCase):
 
 
 class ReplayOrderTests(unittest.TestCase):
-    def commits(self, *specs: str) -> list[dict]:
-        """One commit per spec, its name then its parents, such as `M B S`."""
-        return [{"sha": names[0], "parents": names[1:]} for names in (spec.split() for spec in specs)]
+    def commits(self, *names_then_parents: str) -> list[dict]:
+        return [{"sha": names[0], "parents": names[1:]} for names in map(str.split, names_then_parents)]
 
     def order(self, *specs: str) -> str:
         return "".join(commit["sha"] for commit in ledger.first_parent_order(self.commits(*specs)))
