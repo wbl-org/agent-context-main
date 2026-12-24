@@ -116,9 +116,12 @@ def attempted(api: GitHubApi, workflow: str, candidates: list[str], since: datet
     return found
 
 
+CLOSING_WORDS = ("close", "closes", "closed", "fix", "fixes", "fixed", "resolve", "resolves", "resolved", "ref", "refs")
+
+
 def references(text: str, number: int, repository: str) -> bool:
     """Whether `text` refers to issue `number` of `repository`: a bare `#N`, also in a list such as `#11/#12` or
-    `#11-#12` and as `issue#N` or `PR#N`; `name#N` with the repository's own name; `owner/name#N` or a GitHub issue or
+    `#11-#12` or a range `#11..#12`, emphasized as `_#N_`, and as `issue#N`, `PR-#N` or `Fixes#N`; `name#N` with the repository's own name; `owner/name#N` or a GitHub issue or
     pull request link that names that repository; or a relative `/issues/N` link. `wbl-org/agent-context-logs#12` and
     `agent-context-ui#12` refer to another repository's issue."""
     name = repository.rsplit("/", 1)[-1].lower()
@@ -128,13 +131,16 @@ def references(text: str, number: int, repository: str) -> bool:
         chain = re.search(r"#\d+(?:[/-]#\d+)*[/-]\Z", before)
         if chain:
             before = before[: chain.start()]
-        token = re.search(r"[\w./-]*\Z", before).group(0)
-        if not token:
+        found = re.search(r"[\w./-]*\Z", before)
+        # Emphasis and joining marks around the token, as in `_#12_` or `PR-#12`, are not part of it; a number right
+        # after `#`, as in `#10..#12`, is a range of this repository's issues.
+        token = found.group(0).strip("_.-")
+        if not token or (token.isdigit() and before[: found.start()].endswith("#")):
             return True
         if "/" in token:
             if re.fullmatch(r"[\w.-]+/[\w.-]+", token) and same_repository(token, repository):
                 return True
-        elif token.lower() in ("issue", "issues", "pr", "pull", name):
+        elif token.lower() in ("issue", "issues", "pr", "pull", name, *CLOSING_WORDS):
             return True
     links = re.finditer(rf"(?:github\.com/(?:repos/)?([\w.-]+/[\w.-]+))?/(?:issues|pull)/{number}(?![0-9])", text)
     return any(match.group(1) is None or same_repository(match.group(1), repository) for match in links)

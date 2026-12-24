@@ -560,10 +560,19 @@ class LinkWorktreeDependenciesTests(unittest.TestCase):
         self.assertFalse(self.worktree_folder.exists())
 
     def test_a_local_path_dependency_blocks_every_install(self):
-        for spec, place in (("file:../shared", "devDependencies"), ("link:./lib", "devDependencies"), ("../shared", "devDependencies"),
-                            ("portal:../shared", "devDependencies"), ("file:../shared", "overrides"), ("file:../shared", "resolutions")):
-            with self.subTest(spec=spec, place=place):
-                manifest = {"dependencies": {"left-pad": "~1.3.0"}, place: {"shared": spec}}
+        cases = [(spec, {"devDependencies": {"shared": spec}}) for spec in (
+            "file:../shared", "link:./lib", "../shared", "portal:../shared", "/opt/shared", "~/shared", "C:\\shared",
+            "vendor/shared-1.0.0.tgz",
+        )]
+        cases += [
+            ("overrides", {"overrides": {"shared": "file:../shared"}}),
+            ("resolutions", {"resolutions": {"shared": "file:../shared"}}),
+            ("pnpm.overrides", {"pnpm": {"overrides": {"shared": "file:../shared"}}}),
+            ("nested overrides", {"overrides": {"left-pad": {"shared": "file:../shared"}}}),
+        ]
+        for case, fragment in cases:
+            with self.subTest(case=case):
+                manifest = {"dependencies": {"left-pad": "~1.3.0"}, **fragment}
                 (self.worktree / "package.json").write_text(json.dumps(manifest) + "\n", encoding="utf-8")
 
                 entry = self.folder(self.run_script("apply", code=1))

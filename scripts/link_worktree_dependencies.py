@@ -147,7 +147,10 @@ DEPENDENCY_KEYS = (
     "bundleDependencies",
     "workspaces",
 )
-LOCAL_SPEC = re.compile(r"(?:file|link|portal):|\.{1,2}(?:[/\\]|$)|~[/\\]|[/\\]|[A-Za-z]:[/\\]", re.IGNORECASE)
+LOCAL_SPEC = re.compile(
+    r"(?:file|link|portal):|\.{1,2}(?:[/\\]|$)|~[/\\]|[/\\]|[A-Za-z]:[/\\]|[^\s:@]*[/\\][^\s:]*\.(?:tgz|tar\.gz|tar)$",
+    re.IGNORECASE,
+)
 # The first lock file the worktree tracks selects the install command; without one
 # the lock file is ignored or absent, so a frozen install cannot run.
 INSTALL_COMMANDS = (
