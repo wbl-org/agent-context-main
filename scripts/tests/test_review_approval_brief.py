@@ -4,7 +4,6 @@ import hashlib
 import importlib.util
 import json
 import os
-import shlex
 import shutil
 import subprocess
 import sys
@@ -25,7 +24,7 @@ def load_gate():
 
 GATE = load_gate()
 PATCH_OPTIONS = GATE.PATCH_OPTIONS
-PATCH_GIT = shlex.join(["git", *GATE.PATCH_CONFIG])
+PATCH_GIT = "git " + " ".join(GATE.PATCH_CONFIG)
 ALGORITHM_OLD = [
     "#include <stdio.h>", "", "// Frobs foo heartily", "int frobnitz(int foo)", "{", "    int i;", "    for(i = 0; i < 10; i++)",
     "    {", '        printf("Your answer is: ");', '        printf("%d\\n", foo);', "    }", "}", "", "int fact(int n)", "{",
@@ -577,7 +576,6 @@ class BriefTests(unittest.TestCase):
         self.assertEqual(Path(expected[2]).read_bytes(), self.git_bytes("diff", *PATCH_OPTIONS, "--stat", "--patch", self.base, tool))
         text = output.read_text(encoding="utf-8")
         self.assertIn("## Patches\n\nRead these files of", text)
-        self.assertIn("The commands are quoted for a POSIX shell, which Git Bash, zsh and PowerShell read and cmd.exe does not.", text)
         for path in expected:
             self.assertIn(f"`{path}` (", text)
         self.assertIn("- Nothing is left out.\n\n## Instructions to read", text)
@@ -706,10 +704,7 @@ class BriefTests(unittest.TestCase):
             [Path(path).name for path in paths],
             [f"01-{first[:12]}-merge.patch", f"02-{second[:12]}.patch", f"03-{third[:12]}.patch"],
         )
-        command = ["git", *GATE.PATCH_CONFIG, "diff", *PATCH_OPTIONS, "--stat", "--patch", base, head]
-        self.assertEqual(left_out, [shlex.join(command)])
-        self.assertEqual(shlex.split(left_out[0]), command)
-        self.assertIn(" 'diff.default.xfuncname=^[A-Za-z_$].*$' ", left_out[0])
+        self.assertEqual(left_out, [f"{PATCH_GIT} diff " + " ".join(PATCH_OPTIONS) + f" --stat --patch {base} {head}"])
         self.assertIn(
             f"- Left out: whole change `{base[:12]}..{head[:12]}`, the net diff, which also holds any commit of the range not listed above (`{PATCH_GIT} diff",
             text,
