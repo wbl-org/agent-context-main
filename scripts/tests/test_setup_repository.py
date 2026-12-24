@@ -240,9 +240,12 @@ class RepositoryTests(SetupTestCase):
             with self.subTest(url):
                 self.assertEqual(repository.remote_identity(url), "github.com/wbl-org/other")
         self.clone()
-        run_git("-C", str(self.repo), "remote", "set-url", "origin", f"https://deploy:{token}@example.invalid/owner/other.git")
-        error = self.assert_setup_error("Current origin: https://example.invalid/owner/other.git")
-        self.assertNotIn(token, str(error))
+        for secret in (token, "fake@tail", "fake'quote"):
+            with self.subTest(secret=secret):
+                run_git("-C", str(self.repo), "remote", "set-url", "origin", f"https://deploy:{secret}@example.invalid/owner/other.git")
+                error = self.assert_setup_error("Current origin: https://example.invalid/owner/other.git")
+                self.assertNotIn(secret, str(error))
+                self.assertNotIn("tail@", str(error))
 
     def test_a_failed_git_command_never_reports_a_token_of_its_url(self):
         for token in ("ghx" + "0123456789", "fake'quote", 'fake"double', "fake space"):

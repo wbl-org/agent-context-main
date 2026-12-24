@@ -324,7 +324,8 @@ function Remove-UrlUserInfo {
 
     # A URL can carry a user name or token before its host (a clone URL, Git's echo of it);
     # a message never repeats it. The user information runs to the last @ before the next /
-    # on its line, whatever characters a password holds (quotes and spaces included).
+    # on its line, quotes and spaces included; a password must percent-encode a /, as Git
+    # rejects a URL whose user information holds one.
     return [Regex]::Replace($Text, '([A-Za-z][A-Za-z0-9+.-]*://)[^/\r\n]*@', '$1')
 }
 

@@ -244,16 +244,12 @@ def _is_rooted(value: str) -> bool:
 REPOSITORY_IDENTITY_ALIASES = {"github.com/wbl-org/agent-context": "github.com/wbld4a/agent-context"}
 
 
-def without_user_info(remote_url: str) -> str:
-    """Return `remote_url` without the user name or token a URL can carry before its host."""
-    return re.sub(r"^([A-Za-z][A-Za-z0-9+.-]*://)[^@/]+@", r"\1", remote_url)
-
-
 def without_url_user_info(text: str) -> str:
     """Return `text` without the user name or token of any URL in it, such as a clone URL or Git's echo of it.
 
-    The user information runs to the last `@` before the next `/` on its line, whatever
-    characters a password holds (quotes and spaces included).
+    The user information runs to the last `@` before the next `/` on its line, quotes and
+    spaces included; a password must percent-encode a `/`, as Git rejects a URL whose user
+    information holds one.
     """
     return re.sub(r"([A-Za-z][A-Za-z0-9+.-]*://)[^/\r\n]*@", r"\1", text)
 
@@ -490,7 +486,7 @@ def prepare_repository(
     if actual_identity.lower() != remote_identity(url).lower():
         raise SetupError(
             "The checkout origin does not match the expected repository. "
-            f"Expected: {without_user_info(url)}. Current origin: {without_user_info(origin)}"
+            f"Expected: {without_url_user_info(url)}. Current origin: {without_url_user_info(origin)}"
         )
 
     set_git_config(path, "core.longpaths", "true")
