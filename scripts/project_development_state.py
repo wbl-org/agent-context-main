@@ -172,7 +172,7 @@ def build_projection(runs: list[tuple[datetime, Path, dict]]) -> dict:
         or latest.get("validatedHead")
     )
     plan_path = latest.get("planPath")
-    if not plan_path:
+    if not plan_path and not ("planPath" in latest and plan_path is None):
         if _schema_version(latest, path) >= 2:
             plan_path = f"plans/{latest['runId']}/implementation-plan.md"
         else:

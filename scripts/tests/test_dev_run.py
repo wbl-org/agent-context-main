@@ -138,6 +138,21 @@ class RecordValidationTests(unittest.TestCase):
     def test_valid_record(self):
         self.assertEqual(self.errors(valid_record()), [])
 
+    def test_a_read_only_record_with_no_change_needs_no_plan(self):
+        record = valid_record(mode="read-only", planPath=None, filesModified=[], commitsCreated=[])
+        self.assertEqual(self.errors(record), [])
+        self.assertEqual(dev_run.run_gate_errors(record, self.target / "runs" / f"{RUN_ID}.json"), [])
+
+    def test_a_record_that_changed_something_still_needs_its_plan(self):
+        error = "planPath must be plans/<run-id>/implementation-plan.md or review-plan.md"
+        unchanged = {"mode": "read-only", "planPath": None, "filesModified": [], "commitsCreated": []}
+        for changes in ({"mode": "mutation"}, {"filesModified": ["a.py"]}, {"commitsCreated": ["a" * 40]}):
+            with self.subTest(changes=changes):
+                self.assertIn(error, self.errors(valid_record(**{**unchanged, **changes})))
+        absent = valid_record(**unchanged)
+        del absent["planPath"]
+        self.assertIn(error, self.errors(absent))
+
     def test_each_broken_field_is_reported(self):
         for changes, error in (
             ({"schemaVersion": 2}, "schemaVersion must be 3"),

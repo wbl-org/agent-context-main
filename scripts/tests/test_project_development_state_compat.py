@@ -142,6 +142,20 @@ class ProjectDevelopmentStateCompatibilityTests(unittest.TestCase):
         latest = state_projection.build_projection(runs)["latest"]
         self.assertEqual((latest["runId"], latest["repositoryStatus"]), ("20261101T161833Z-close-plans", "repository-complete"))
 
+    def test_a_record_without_a_plan_projects_no_plan_path(self):
+        runs = self.load_run(
+            {
+                "schemaVersion": 3,
+                "runId": "20261102T100000Z-read-only-analysis",
+                "completedAt": "2026-11-02T11:00:00Z",
+                "result": "completed",
+                "repositoryStatus": "repository-complete",
+                "planPath": None,
+                "target": {"repository": "owner/repo", "branch": "main"},
+            }
+        )
+        self.assertIsNone(state_projection.build_projection(runs)["latest"]["planPath"])
+
 
 if __name__ == "__main__":
     unittest.main()
