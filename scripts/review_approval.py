@@ -175,7 +175,8 @@ PATCH_LONG_LINE = 2_000
 # The merges of `git merge-tree` and `git show --remerge-diff` read `merge.renameLimit`, which falls back to
 # `diff.renameLimit` (`-l` reaches only the diff), so a low limit leaves renames unfound and turns a clean merge into a
 # conflict. `git()` pins Git's default limit, and `merge.renames` (which Git 2.45's merge ignores) for any Git that reads
-# it, on every `merge-tree`, `diff`, `show` and `diff-tree`, so a user's rename settings cannot change which merge is clean.
+# it, on every `merge-tree`, `diff`, `show` and `diff-tree`, so a user's rename detection and limit settings cannot
+# change which merge is clean (`merge.directoryRenames` is not pinned).
 # A patch file also pins every other diff and log setting that changes its bytes to Git's defaults, among them the
 # default driver's hunk-header rule (Git's built-in one, as a pattern), and widens `--stat` so that no path name is cut.
 DIFF_CONFIG = ("-c", "core.attributesFile=", "-c", "core.bigFileThreshold=512m", "-c", "diff.default.binary=auto")
