@@ -84,6 +84,10 @@ class GitStateTests(unittest.TestCase):
         shutil.copytree(seed / "clone", self.clone)
         with isolated_git_config():
             run_git(self.clone, "remote", "set-url", "origin", str(self.remote))
+        environment = mock.patch.dict(os.environ, {"AGENT_CONTEXT_MACHINE_STATE": str(self.base / "machine-state")})
+        environment.start()
+        self.addCleanup(environment.stop)
+        os.environ.pop("AGENT_CONTEXT_SESSION_ID", None)
 
     def build_fixture(self, base):
         self.remote = base / "remote.git"
@@ -140,7 +144,7 @@ class GitStateTests(unittest.TestCase):
         self.assertEqual(state["changes"]["untracked"], {"count": 1, "paths": ["ordinary.txt"]})
 
     def install_gate(self, scanner: bool = True) -> None:
-        names = ["review_approval.py", "classify_changed_paths.py", "script_helpers.py", "repository_identity.py"] + (["scan_sensitive_content.py", *AUTHORING_CHECKER] if scanner else [])
+        names = ["review_approval.py", "classify_changed_paths.py", "script_helpers.py", "repository_identity.py", "session_lease.py", "machine_lock.py", "local_checks.py", "delegation_guard.py"] + (["scan_sensitive_content.py", *AUTHORING_CHECKER] if scanner else [])
         (self.clone / "scripts").mkdir(exist_ok=True)
         for name in names:
             shutil.copy2(ROOT / "scripts" / name, self.clone / "scripts" / name)
@@ -454,7 +458,7 @@ class GitStateTests(unittest.TestCase):
         self.assertTrue(report["fetch"]["requested"])
         self.assertEqual(
             report["pushPreflight"],
-            {"ready": True, "blockers": [], "hooksPath": {"value": "setup/git-hooks", "active": True}, "sensitiveFindings": [], "authoringFindings": []},
+            {"ready": True, "blockers": [], "hooksPath": {"value": "setup/git-hooks", "active": True}, "leaseSession": None, "sensitiveFindings": [], "authoringFindings": []},
         )
 
     def test_push_preflight_is_ready_with_a_hooks_path_elsewhere_holding_the_versioned_pre_push(self):
@@ -466,7 +470,7 @@ class GitStateTests(unittest.TestCase):
         run_git(self.clone, "config", "core.hooksPath", str(hooks))
         self.assertEqual(
             self.state("--push-preflight")["pushPreflight"],
-            {"ready": True, "blockers": [], "hooksPath": {"value": str(hooks), "active": True}, "sensitiveFindings": [], "authoringFindings": []},
+            {"ready": True, "blockers": [], "hooksPath": {"value": str(hooks), "active": True}, "leaseSession": None, "sensitiveFindings": [], "authoringFindings": []},
         )
 
     def test_push_preflight_reports_a_hooks_path_elsewhere_holding_another_pre_push_as_inactive(self):
@@ -506,6 +510,8 @@ class GitStateTests(unittest.TestCase):
                 "1 commit(s) behind origin/main; integrate them first",
                 "the pre-push gate is inactive: core.hooksPath is unset, not setup/git-hooks",
                 f"1 commit(s) lack an independent review approval: {unapproved[:12]}",
+                "the push would be refused by the ref-update check: Non-fast-forward or unverifiable update of refs/heads/main"
+                " is never authorized; fetch the remote and retry a normal push.",
                 "1 added line(s) match a credential or secret rule",
             ],
         )
@@ -516,7 +522,7 @@ class GitStateTests(unittest.TestCase):
         report = self.state("--push-preflight", code=1)
         self.assertEqual(
             report["pushPreflight"],
-            {"ready": False, "blockers": ["nothing to push: HEAD adds no commit to origin/main"], "hooksPath": None, "sensitiveFindings": None, "authoringFindings": None},
+            {"ready": False, "blockers": ["nothing to push: HEAD adds no commit to origin/main"], "hooksPath": None, "leaseSession": None, "sensitiveFindings": None, "authoringFindings": None},
         )
         self.install_gate(scanner=False)
         self.approve(self.commit(self.clone, "docs/guide.md", "guide\n", "feat: gate"))
@@ -685,6 +691,107 @@ class GitStateTests(unittest.TestCase):
         run_git(self.clone, "commit", "-q", "--amend", "-m", "feat: add x")
         self.approve(run_git(self.clone, "rev-parse", "HEAD"))
         self.assertTrue(self.state("--push-preflight", "--base", "origin/main", "--push-to", "task")["pushPreflight"]["ready"])
+
+    def test_push_preflight_checks_commit_messages_for_every_push_url_and_only_with_the_check(self):
+        self.agent_context_main_push()
+        run_git(self.clone, "checkout", "-q", "-b", "task")
+        head = self.commit(self.clone, "scripts/x.py", "print(1)\n", "wip")
+        self.approve(head)
+        other, agent_context = "https://example.com/other.git", "https://github.com/wbl-org/agent-context.git"
+        for first, second in ((other, agent_context), (agent_context, other)):
+            with self.subTest(first=first):
+                run_git(self.clone, "config", "--replace-all", "remote.origin.pushurl", first)
+                run_git(self.clone, "config", "--add", "remote.origin.pushurl", second)
+                blockers = self.state("--push-preflight", "--base", "origin/main", code=1)["pushPreflight"]["blockers"]
+                self.assertEqual(len(blockers), 1, blockers)
+                self.assertIn(head[:12], blockers[0])
+        gate = self.clone / "scripts" / "review_approval.py"
+        gate.write_text(gate.read_text(encoding="utf-8") + "\n\ndel check_commit_messages\n", encoding="utf-8")
+        self.assertTrue(self.state("--push-preflight", "--base", "origin/main")["pushPreflight"]["ready"])
+
+    def test_push_preflight_blocks_a_non_fast_forward_update_of_the_destination(self):
+        self.agent_context_main_push()
+        other = self.other_clone()
+        run_git(other, "checkout", "-q", "-b", "task")
+        self.commit(other, "docs/other.md", "other\n", "docs: other")
+        run_git(other, "push", "-q", "origin", "task")
+        run_git(self.clone, "fetch", "-q", "origin")
+        run_git(self.clone, "checkout", "-q", "-b", "task", "origin/main")
+        self.approve(self.commit(self.clone, "docs/guide.md", "guide\n", "docs: guide"))
+        for arguments in ((), ("--push-to", "task")):
+            with self.subTest(arguments=arguments):
+                blockers = self.state("--push-preflight", "--base", "origin/main", *arguments, code=1)["pushPreflight"]["blockers"]
+                self.assertEqual(len(blockers), 1, blockers)
+                self.assertTrue(blockers[0].startswith("the push would be refused by the ref-update check: Non-fast-forward"), blockers)
+        self.assertTrue(self.state("--push-preflight", "--base", "origin/main", "--push-to", "fresh")["pushPreflight"]["ready"])
+
+    def push_to_a_destination_the_remote_deleted(self) -> None:
+        self.agent_context_main_push()
+        other = self.other_clone()
+        run_git(other, "checkout", "-q", "-b", "task")
+        self.commit(other, "docs/other.md", "other\n", "docs: other")
+        run_git(other, "push", "-q", "origin", "task")
+        run_git(self.clone, "fetch", "-q", "origin")
+        run_git(other, "push", "-q", "origin", "--delete", "task")
+        run_git(self.clone, "checkout", "-q", "-b", "task", "origin/main")
+        self.approve(self.commit(self.clone, "docs/guide.md", "guide\n", "docs: guide"))
+
+    def test_push_preflight_reads_the_destination_the_remote_deleted_as_new_after_a_fetch(self):
+        self.push_to_a_destination_the_remote_deleted()
+        self.assertTrue(self.state("--fetch", "--push-preflight", "--base", "origin/main")["pushPreflight"]["ready"])
+        run_git(self.clone, "rev-parse", "--verify", "refs/remotes/origin/task")
+
+    def test_push_preflight_falls_back_to_the_remote_tracking_ref_when_the_remote_cannot_be_listed(self):
+        self.push_to_a_destination_the_remote_deleted()
+        sys.path.insert(0, str(ROOT / "scripts"))
+        self.addCleanup(sys.path.remove, str(ROOT / "scripts"))
+        import git_state
+
+        real_network_git = git_state.run_network_git
+
+        def failing_listing(root, *arguments, **options):
+            if arguments[0] == "ls-remote":
+                return 128, "", "fatal: unreadable"
+            return real_network_git(root, *arguments, **options)
+
+        output = io.StringIO()
+        with mock.patch.object(git_state, "run_network_git", side_effect=failing_listing), contextlib.redirect_stdout(output):
+            code = git_state.main(["--repository", str(self.clone), "--fetch", "--push-preflight", "--base", "origin/main"])
+        blockers = json.loads(output.getvalue())["pushPreflight"]["blockers"]
+        self.assertEqual(code, 1)
+        self.assertEqual(len(blockers), 1, blockers)
+        self.assertTrue(blockers[0].startswith("the push would be refused by the ref-update check: Non-fast-forward"), blockers)
+
+    def test_push_preflight_blocks_a_lease_another_session_holds_and_names_the_session_checked(self):
+        self.agent_context_main_push()
+        run_git(self.clone, "checkout", "-q", "-b", "task")
+        self.approve(self.commit(self.clone, "docs/guide.md", "guide\n", "docs: guide"))
+        lease = [sys.executable, str(ROOT / "scripts" / "session_lease.py")]
+        name = ("--kind", "branch", "--name", "wbl-org/agent-context:task", "--session", "other-session")
+        subprocess.run([*lease, "acquire", *name, "--pid", str(os.getpid())], check=True, capture_output=True)
+        for session in (None, "mine"):
+            with self.subTest(session=session), mock.patch.dict(os.environ, {} if session is None else {"AGENT_CONTEXT_SESSION_ID": session}):
+                preflight = self.state("--push-preflight", "--base", "origin/main", code=1)["pushPreflight"]
+                self.assertEqual(preflight["leaseSession"], session)
+                self.assertEqual(len(preflight["blockers"]), 1, preflight["blockers"])
+                self.assertTrue(preflight["blockers"][0].startswith(f"the push would be refused by the push-lease check (session {session or 'unset'}): "), preflight["blockers"])
+                self.assertIn("held by session other-session", preflight["blockers"][0])
+        subprocess.run([*lease, "release", *name], check=True, capture_output=True)
+        with mock.patch.dict(os.environ, {"AGENT_CONTEXT_SESSION_ID": "mine"}):
+            preflight = self.state("--push-preflight", "--base", "origin/main")["pushPreflight"]
+        self.assertEqual((preflight["ready"], preflight["leaseSession"]), (True, "mine"))
+
+    def test_push_preflight_accepts_a_lease_its_own_session_holds(self):
+        self.agent_context_main_push()
+        run_git(self.clone, "checkout", "-q", "-b", "task")
+        self.approve(self.commit(self.clone, "docs/guide.md", "guide\n", "docs: guide"))
+        lease = [sys.executable, str(ROOT / "scripts" / "session_lease.py")]
+        name = ("--kind", "branch", "--name", "wbl-org/agent-context:task", "--session", "mine")
+        subprocess.run([*lease, "acquire", *name], check=True, capture_output=True)
+        self.addCleanup(subprocess.run, [*lease, "release", *name], check=True, capture_output=True)
+        with mock.patch.dict(os.environ, {"AGENT_CONTEXT_SESSION_ID": "mine"}):
+            preflight = self.state("--push-preflight", "--base", "origin/main")["pushPreflight"]
+        self.assertEqual((preflight["ready"], preflight["blockers"], preflight["leaseSession"]), (True, [], "mine"))
 
     LINUX_RUN = "the push to main would be refused by the Linux-run check: "
 
