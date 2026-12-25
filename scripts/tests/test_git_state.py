@@ -760,7 +760,7 @@ class GitStateTests(unittest.TestCase):
         blockers = json.loads(output.getvalue())["pushPreflight"]["blockers"]
         self.assertEqual(code, 1)
         self.assertEqual(len(blockers), 1, blockers)
-        self.assertTrue(blockers[0].startswith("the push would be refused by the ref-update check: "), blockers)
+        self.assertTrue(blockers[0].startswith("the push would be refused by the ref-update check: Non-fast-forward"), blockers)
 
     def test_push_preflight_blocks_a_lease_another_session_holds_and_names_the_session_checked(self):
         self.agent_context_main_push()
