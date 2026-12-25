@@ -22,6 +22,7 @@ sys.path.insert(0, str(ROOT / "scripts"))
 
 import local_checks
 import machine_lock
+import run_checks
 
 STUB_CHECKS = """import json, os, sys
 from pathlib import Path
@@ -312,7 +313,7 @@ class FullCheckTests(LocalChecksTestCase):
         self.commit("docs: a")
         self.publish()
         lock.write_text("1\n", encoding="utf-8")
-        old = lock.stat().st_mtime - local_checks.LOCK_STALE_SECONDS - 60
+        old = lock.stat().st_mtime - local_checks.lock_stale_seconds() - 60
         os.utime(lock, (old, old))
         self.assertEqual(self.full()["status"], "passed")
         self.assertFalse(lock.exists())
@@ -535,6 +536,32 @@ class FullCheckTests(LocalChecksTestCase):
         self.assertTrue(lock.exists())
         self.assertIn(f"{lock} could not be removed and is left to the next run", stderr.getvalue())
 
+    def test_a_full_run_outlasts_each_native_check_and_the_unit_test_minimum(self):
+        for name in ("unit-tests", *run_checks.NATIVE_CHECKS):
+            with self.subTest(name=name):
+                longest = run_checks.longest_check_seconds(ROOT, [name])
+                self.assertGreaterEqual(local_checks.full_timeout_seconds(), longest + local_checks.START_MARGIN_SECONDS)
+        self.assertGreater(local_checks.START_MARGIN_SECONDS, 0)
+
+    def test_a_longer_check_deadline_raises_the_run_limit_and_the_lock_age_together(self):
+        self.addCleanup(local_checks.full_timeout_seconds.cache_clear)
+        limits = []
+        for deadline in (10_000, 50_000):
+            local_checks.full_timeout_seconds.cache_clear()
+            with mock.patch.object(run_checks, "check_deadline", return_value=deadline):
+                limits.append((local_checks.full_timeout_seconds(), local_checks.lock_stale_seconds()))
+        (short_run, short_lock), (long_run, long_lock) = limits
+        self.assertEqual((long_run - short_run, long_lock - short_lock), (40_000, 40_000))
+        self.assertGreater(short_lock, short_run)
+
+    def test_the_lock_of_a_run_that_reaches_its_limit_is_still_live(self):
+        lock = local_checks.state_root(self.repository) / local_checks.FULL_LOCK
+        lock.parent.mkdir(parents=True, exist_ok=True)
+        lock.write_text(f"{os.getpid()} {time.time_ns()}\n", encoding="utf-8")
+        at_limit = lock.stat().st_mtime + local_checks.full_timeout_seconds()
+        with mock.patch.object(local_checks.time, "time", return_value=at_limit):
+            self.assertTrue(local_checks._lock_is_live(lock))
+
     def test_checks_that_outlive_the_timeout_are_killed_with_their_processes(self):
         REAL_TIME_CHECK_TIMEOUT = 5
         REAL_TIME_EXIT_DEADLINE = 10
@@ -551,7 +578,7 @@ class FullCheckTests(LocalChecksTestCase):
             )
             tip = self.commit("chore: hang")
             self.publish()
-            with mock.patch.object(local_checks, "FULL_TIMEOUT_SECONDS", REAL_TIME_CHECK_TIMEOUT):
+            with mock.patch.object(local_checks, "full_timeout_seconds", return_value=REAL_TIME_CHECK_TIMEOUT):
                 result = self.full()
             listener.settimeout(REAL_TIME_EXIT_DEADLINE)
             connection, _ = listener.accept()

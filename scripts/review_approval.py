@@ -50,6 +50,9 @@ still apply. The gate also checks live branch lease ownership for GitHub pushes
 and the trusted SSH signature of changed Agent Context main heads (including
 refusing deletion of such a head), and, for a main update that adds code, a
 passing Linux ``test-agent-context.yml`` run (``check_main_linux_tests``).
+Before the main-only checks and review evaluation, a push to Agent Context is refused when a commit it
+adds fails the ``commit-messages`` check of ``run_checks.py``
+(``check_commit_messages``).
 The repository checks, the skill-sync lock, and the sensitive-content scan run
 in GitHub Actions (``check-agent-context.yml``)
 on every push to main and pull request. ``sensitive_findings`` serves the push
@@ -93,6 +96,7 @@ import importlib.util
 import json
 import os
 import re
+import shlex
 import shutil
 import stat
 import string
@@ -171,6 +175,59 @@ BUNDLE_FINGERPRINT = re.compile(r"^- Fingerprint: `(sha256:[0-9a-f]{64})`$", re.
 BUNDLE_COUNT = re.compile(r"^- Files in this bundle: (\d+) of (\d+) resolved$", re.MULTILINE)
 BUNDLE_SECTION = re.compile(rb"\n===== BEGIN FILE (.+?) sha256=([0-9a-f]{16}) bytes=(\d+) =====\n")
 GITHUB_REMOTE = re.compile(r"github\.com[:/]([^/]+/[^/]+?)(?:\.git)?/?$")
+# The patch files of a saved brief: parts a Read call takes whole, and a bound on what one brief writes.
+PATCH_PART_BYTES = 60_000
+PATCH_PART_LINES = 1_500
+PATCH_TOTAL_BYTES = 16 * 1024 * 1024
+PATCH_LONG_LINE = 2_000
+# Porcelain `git diff` and `git show` follow the user's Git settings and working directory: `diff.relative` from a
+# subdirectory and `diff.ignoreSubmodules` drop paths, `diff.orderFile` reorders them (and fails on a missing file),
+# `diff.renameLimit` decides which renames are found, and `diff.algorithm` changes line counts. An empty
+# `core.attributesFile`, the default `core.bigFileThreshold` and `diff.default.binary=auto` (the driver of a path
+# without a `diff` attribute) keep the user's own attributes file, threshold or default driver from marking text files
+# binary or binary files text; the repository's attributes (`.gitattributes`, `.git/info/attributes`) and the diff
+# drivers they name, with the user's settings of those drivers, apply as in every Git command of that checkout.
+# `git()` passes these settings and options to every `diff`, `show` and `diff-tree`, except the settings for
+# `--remerge-diff`, which merges again as `merge-tree` does. Patch commands run without `GIT_DIFF_OPTS`, which would
+# override their context width.
+# The merges of `git merge-tree` and `git show --remerge-diff` follow the user's merge settings: `merge.renameLimit`
+# (which falls back to `diff.renameLimit`; `-l` reaches only the diff) leaves renames unfound, `merge.directoryRenames`
+# moves or keeps files that Git's default leaves in conflict, `merge.renormalize` hides line-ending conflicts, and a
+# `merge` attribute in the user's own attributes file, or `merge.default` for a path without one, picks a merge driver
+# (`union`, `ours`, a configured one) that resolves conflicts, so each can turn a conflicting merge clean or a clean one
+# into a conflict. `git()` pins Git's defaults (`merge.renames`, which Git 2.45's merge ignores, for any Git that reads
+# it), a reserved `merge.default` name that no driver uses (an empty one would pick a `[merge ""]` driver) and an empty `core.attributesFile` on every `merge-tree`, `diff`, `show` and
+# `diff-tree`. The system attributes file is not pinned (Git for Windows sets only `diff` attributes there), and
+# `ort` merges with its own diff algorithm whatever `diff.algorithm` says. The repository's attributes still apply:
+# a merge driver they name keeps the user's settings of that driver (this repository's attributes name none).
+# A patch file also pins every other diff and log setting that changes its bytes to Git's defaults, among them the
+# default driver's hunk-header rule (Git's built-in one, as a pattern), and widens `--stat` so that no path name is cut.
+DIFF_CONFIG = ("-c", "core.attributesFile=", "-c", "core.bigFileThreshold=512m", "-c", "diff.default.binary=auto")
+MERGE_CONFIG = (
+    "-c", "merge.renames=true", "-c", "merge.renameLimit=7000", "-c", "merge.directoryRenames=conflict",
+    "-c", "merge.renormalize=false", "-c", "merge.default=agent-context-builtin-text", "-c", "core.attributesFile=",
+)
+PATH_LIST_OPTIONS = ("--no-relative", "--ignore-submodules=none", "-O/dev/null", "-l1000", "--diff-algorithm=myers")
+PATCH_CONFIG = (
+    *DIFF_CONFIG, "-c", "diff.suppressBlankEmpty=false", "-c", "core.abbrev=auto", "-c", "core.quotePath=true",
+    "-c", "diff.default.xfuncname=^[A-Za-z_$].*$",
+)
+PATCH_OPTIONS = (
+    "--no-color", "--no-ext-diff", "--no-textconv", "--find-renames", *PATH_LIST_OPTIONS, "--submodule=short",
+    "--src-prefix=a/", "--dst-prefix=b/", "--unified=3", "--inter-hunk-context=0",
+    "--indent-heuristic", "--stat-width=1000", "--stat-name-width=1000", "--stat-graph-width=40",
+)
+# `git show` only: decoration, the root commit's diff, the date format, the abbreviated commit header, the
+# message encoding and the identities otherwise follow `log.*`, `i18n.logOutputEncoding` and `mailmap.*`; the
+# patch file shows the identities the commit records.
+PATCH_SHOW_OPTIONS = (
+    "--no-show-signature", "--no-decorate", "--root", "--date=default", "--no-abbrev-commit", "--encoding=UTF-8",
+    "--no-use-mailmap",
+)
+PATCH_MARKERS = ((b"diff --git ", b"diff --cc ", b"diff --combined "), (b"@@",))
+# `git show --cc` writes a bare `Binary files differ` line for a binary file of a merge.
+BINARY_PATCH_LINE = re.compile(rb"^Binary files (?:.* )?differ\r?\n?$")
+GENERATED_PATCH = re.compile(r"(?:\d{2,}-[0-9a-f]{12}(?:-merge)?|whole-change)(?:\.part-\d{2,}-of-\d{2,})?\.patch")
 # The Linux test workflow and the code it tests; its `run-name` gives a dispatched run this title.
 LINUX_TESTS_REPOSITORY = "wbl-org/agent-context"
 LINUX_TESTS_WORKFLOW = "test-agent-context.yml"
@@ -202,6 +259,12 @@ COMMAND_HELPERS = _load_sibling("script_helpers.py", "review_gate_command_helper
 
 
 def git(*arguments: str, check: bool = True) -> subprocess.CompletedProcess:
+    if arguments[:1] == ("merge-tree",):
+        arguments = (*MERGE_CONFIG, *arguments)
+    elif arguments[:1] in (("diff",), ("show",), ("diff-tree",)):
+        # --remerge-diff merges again, with the settings that `merge-tree` reads.
+        config = () if "--remerge-diff" in arguments else DIFF_CONFIG
+        arguments = (*config, *MERGE_CONFIG, arguments[0], *PATH_LIST_OPTIONS, *arguments[1:])
     return COMMAND_HELPERS.run_git(None, *arguments, error=GateError, check=check)
 
 
@@ -687,14 +750,16 @@ def patch_id(old: str, new: str, verbatim: bool = False) -> str:
     """The stable patch-id of the change from `old` to `new`, empty when they do not differ.
 
     Renames, external diff drivers and text conversion stay off, and the context,
-    diff algorithm, heuristics, prefixes and path quoting are pinned, so the id
-    depends only on the two trees, not on the clone's configuration. `verbatim`
+    diff algorithm, heuristics, prefixes, path quoting, gitlink lines, the order file, the user's
+    attributes file and the binary threshold are pinned, so the id depends only on the two trees, not on
+    the clone's configuration. `verbatim`
     keeps whitespace in the id (Git 2.39+).
     """
     diff = _binary_git(
         [
-            "git", "-c", "core.quotePath=true", "-c", "diff.suppressBlankEmpty=false",
-            "diff", "--no-color", "--no-ext-diff", "--no-textconv", "--no-renames", "--no-relative",
+            "git", *DIFF_CONFIG, "-c", "core.quotePath=true", "-c", "diff.suppressBlankEmpty=false",
+            "diff", "--no-color", "--no-ext-diff", "--no-textconv", "--no-renames", "--no-relative", "--ignore-submodules=none", "--submodule=short",
+            "-O/dev/null",
             "--diff-algorithm=myers", "--indent-heuristic", "--src-prefix=a/", "--dst-prefix=b/",
             "--full-index", "--binary", "--unified=3", "--inter-hunk-context=0", old, new,
         ],
@@ -711,9 +776,13 @@ def patch_id(old: str, new: str, verbatim: bool = False) -> str:
     return completed.stdout.decode("ascii", "replace").split(" ", 1)[0].strip()
 
 
+def patch_environment() -> dict[str, str]:
+    return {name: value for name, value in os.environ.items() if name != "GIT_DIFF_OPTS"}
+
+
 def _binary_git(command: list[str], *, input_data: bytes | None = None) -> subprocess.CompletedProcess:
     try:
-        return COMMAND_HELPERS.run_bounded(command, binary=True, input_data=input_data)
+        return COMMAND_HELPERS.run_bounded(command, binary=True, input_data=input_data, env=patch_environment())
     except (OSError, subprocess.TimeoutExpired) as exc:
         raise GateError(f"Git command failed: {exc}") from exc
 
@@ -1349,6 +1418,50 @@ def commits_to_push(local_sha: str, remote_sha: str, remote: str) -> list[str]:
     return git(*arguments).stdout.split()
 
 
+def check_commit_messages(url: str, lines: list[str]) -> None:
+    """Refuse a push to Agent Context that adds a commit whose message the ``commit-messages`` check of ``run_checks.py`` refuses.
+
+    Both use ``validate_commit_message.message_findings``. Only commits that no remote-tracking ref and no old remote
+    head already hold are judged, so history already on ``main`` is not; other destinations keep their checks, and a
+    push that adds no such commit loads nothing.
+    """
+    repository = push_github_repository(url)
+    if repository is None:
+        return
+    shas: list[str] = []
+    for parts in (line.split() for line in lines):
+        if len(parts) != 4 or _is_zero(parts[1]) or parts[1] == parts[3]:
+            continue
+        known = [] if _is_zero(parts[3]) or git("cat-file", "-e", f"{parts[3]}^{{commit}}", check=False).returncode else [parts[3]]
+        for commit in git("rev-list", "--topo-order", "--reverse", parts[1], "--not", "--remotes", *known).stdout.split():
+            if commit not in shas:
+                shas.append(commit)
+    if not shas:
+        return
+    identity = _load_sibling("repository_identity.py", "review_gate_repository_identity")
+    if not identity.same_repository(repository, identity.AGENT_CONTEXT_REPOSITORY):
+        return
+    messages = _load_sibling("validate_commit_message.py", "review_gate_commit_messages")
+    root = Path.cwd()
+    try:
+        # Batches keep each `git log` command line under the Windows length limit.
+        commits = [commit for start in range(0, len(shas), 200) for commit in messages.read_commits(root, shas[start:start + 200], None)]
+        for commit in commits:
+            commit["paths"] = [] if len(commit["parents"]) > 1 else PATH_RULES.commit_paths(root, str(commit["sha"]))
+    except (messages.CommitMessageError, PATH_RULES.ClassificationError) as exc:
+        raise GateError(f"Cannot read the pushed commit messages: {exc}") from None
+    errors, _ = messages.message_findings(commits, PATH_RULES.requires_review)
+    if errors:
+        details = "".join(
+            f"\n  {str(entry['commit'])[:12]} {entry['subject']}" + "".join(f"\n    {error}" for error in entry["errors"])
+            for entry in errors
+        )
+        raise GateError(
+            f"{len(errors)} commit(s) fail the commit-messages check of run_checks.py, which Check Agent Context "
+            f"runs; reword them before pushing:{details}"
+        )
+
+
 def sensitive_findings(commits: list[str]) -> list[dict[str, object]]:
     """Scan the lines each commit adds to its parent, or a merge to every parent; each finding names the commit, path, line, and rule."""
     if not commits:
@@ -1615,7 +1728,7 @@ def build_brief(args: argparse.Namespace) -> tuple[str, dict[str, object]]:
         "repository": repository_name(args.repository_name),
         "checkout": str(root),
         "range": f"{base}..{head}",
-        "commits": "\n".join(f"  - `{commit}` {git('log', '--no-show-signature', '-1', '--format=%s', commit).stdout.strip()}" for commit in reviewed),
+        "commits": "\n".join(f"  - `{commit}` {git('log', '--no-show-signature', '--encoding=UTF-8', '-1', '--format=%s', commit).stdout.strip()}" for commit in reviewed),
         "plan": plan or "none",
         "objective": args.objective,
         "bundle": str(args.bundle.resolve()),
@@ -1625,6 +1738,7 @@ def build_brief(args: argparse.Namespace) -> tuple[str, dict[str, object]]:
         "context": context,
         "validation": validation_text(args.validation_file, args.no_validation),
     }
+    values["patches"], patch_dir, patch_paths, patches_left_out = write_patches(args.output, root, base, head, reviewed)
     _, separator, body = TEMPLATE.read_text(encoding="utf-8").partition("\n---\n")
     if not separator:
         raise GateError(f"{TEMPLATE.name} has no '---' line before the brief.")
@@ -1643,10 +1757,163 @@ def build_brief(args: argparse.Namespace) -> tuple[str, dict[str, object]]:
         "bundleCheckout": str(files_root),
         "changedInRange": in_range,
         "changedOutsideRange": outside,
+        # Only the folder and a count: the brief lists every file, and a long summary may be cut where it is shown.
+        "patchFolder": patch_dir,
+        "patchFiles": len(patch_paths),
+        "patchesLeftOut": patches_left_out,
     }
     selection = json.dumps({"range": summary["range"], "commits": commits}, separators=(",", ":"))
     text = f"{text.rstrip()}\n\n{SELECTION_PREFIX}{selection} -->\n"
     return text, summary
+
+
+def patch_folder(output: Path, checkout: Path) -> Path:
+    """Return the folder that holds the patch files of a brief saved at `output`.
+
+    A folder inside the range's checkout or this script's Agent Context checkout is refused unless Git ignores it,
+    so no patch file can be committed.
+    """
+    folder = (output.parent / f"{output.stem}.patches").resolve()
+    for root in dict.fromkeys((checkout.resolve(), AGENT_CONTEXT_ROOT)):
+        try:
+            inside = os.path.normcase(os.path.commonpath([str(folder), str(root)])) == os.path.normcase(str(root))
+        except ValueError:
+            inside = False
+        if not inside:
+            continue
+        probe = Path(os.path.relpath(folder, root), "probe.patch").as_posix()
+        if git("-C", str(root), "check-ignore", "-q", probe, check=False).returncode != 0:
+            raise GateError(
+                f"The patch files of the brief would go to {folder}, inside the checkout {root} where Git does not "
+                "ignore them; save the brief with --output outside the checkout or in an ignored folder."
+            )
+    return folder
+
+
+def _patch_lines(content: bytes) -> list[bytes]:
+    lines = content.split(b"\n")
+    tail = lines.pop()
+    return [line + b"\n" for line in lines] + ([tail] if tail else [])
+
+
+def _fits(lines: list[bytes]) -> bool:
+    return len(lines) <= PATCH_PART_LINES and sum(map(len, lines)) <= PATCH_PART_BYTES
+
+
+def _patch_blocks(lines: list[bytes], markers: tuple[tuple[bytes, ...], ...]) -> list[list[bytes]]:
+    """Cut lines into blocks that fit one part: at the first marker's lines, then the next, then line by line."""
+    if _fits(lines):
+        return [lines]
+    if markers:
+        groups: list[list[bytes]] = [[]]
+        for line in lines:
+            if line.startswith(markers[0]) and groups[-1]:
+                groups.append([])
+            groups[-1].append(line)
+        if len(groups) > 1:
+            return [block for group in groups for block in _patch_blocks(group, markers[1:])]
+        return _patch_blocks(lines, markers[1:])
+    return [[line] for line in lines]
+
+
+def split_patch(content: bytes) -> list[bytes]:
+    """Split a patch into parts of at most PATCH_PART_LINES lines and PATCH_PART_BYTES bytes.
+
+    Cuts fall between files, then between hunks, then between lines; the parts joined give the patch back.
+    Only a single line longer than the byte limit makes a part larger.
+    """
+    parts: list[list[bytes]] = []
+    for block in _patch_blocks(_patch_lines(content), PATCH_MARKERS):
+        if parts and _fits(parts[-1] + block):
+            parts[-1].extend(block)
+        else:
+            parts.append(list(block))
+    return [b"".join(part) for part in parts] or [b""]
+
+
+def write_patches(output: Path | None, checkout: Path, base: str, head: str, commits: list[str]) -> tuple[str, str | None, list[str], list[str]]:
+    """Write the patch files of a saved brief; return the brief's Patches text, the folder, the paths and what is left out.
+
+    Each reviewed commit gets what `git show` prints for it (the combined diff of a merge), and the range gets
+    `git diff <base> <head>`. Every patch is generated before any file changes; a rewrite then removes the folder's
+    earlier files of these generated names, no other file, so a failed Git command leaves the earlier files whole.
+    """
+    if output is None:
+        return (
+            "None written: the brief was printed, not saved with `--output`. "
+            "A reviewer without a shell asks the parent for the diff of each listed commit.",
+            None, [], [],
+        )
+    folder = patch_folder(output, checkout)
+    width = max(2, len(str(len(commits))))
+    sources = []
+    merges = False
+    for index, commit in enumerate(commits, 1):
+        merge = len(commit_parents(commit)) > 1
+        merges = merges or merge
+        command = [*PATCH_CONFIG, "show", *PATCH_SHOW_OPTIONS, *PATCH_OPTIONS, "--format=fuller", "--stat", "--patch", *(["--cc"] if merge else []), commit]
+        label = f"`{commit[:12]}`" + (" merge, combined diff" if merge else "")
+        sources.append((f"{index:0{width}d}-{commit[:12]}{'-merge' if merge else ''}", label, command))
+    whole = f"whole change `{base[:12]}..{head[:12]}`, the net diff, which also holds any commit of the range not listed above"
+    sources.append(("whole-change", whole, [*PATCH_CONFIG, "diff", *PATCH_OPTIONS, "--stat", "--patch", base, head]))
+    lines = [
+        f"Read these files of `{folder}` instead of running Git: each holds exactly what the command named after it prints, "
+        f"split into parts of at most {PATCH_PART_LINES} lines and {PATCH_PART_BYTES} bytes, cut between files, hunks or lines. "
+        "The commands are quoted for a POSIX shell, which Git Bash, zsh and PowerShell read and cmd.exe does not."
+        + (
+            " A merge's combined diff leaves out what the merge took whole from one parent and is empty for a clean merge: "
+            "check its paths in Review scope against the whole change."
+            if merges else ""
+        ),
+    ]
+    paths: list[str] = []
+    pending: list[tuple[Path, bytes]] = []
+    left_out: list[str] = []
+    notes: list[str] = []
+    total = 0
+    for stem, label, command in sources:
+        shown = shlex.join(["git", *command])
+        try:
+            completed = COMMAND_HELPERS.run_bounded(["git", *command], binary=True, env=patch_environment())
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            raise GateError(f"{shown} failed: {exc}") from exc
+        if completed.returncode != 0:
+            raise GateError(f"{shown} failed: {completed.stderr.decode('utf-8', 'replace').strip()}")
+        content = completed.stdout
+        if total + len(content) > PATCH_TOTAL_BYTES:
+            left_out.append(shown)
+            notes.append(f"- Left out: {label} (`{shown}`, {len(content)} bytes), past the {PATCH_TOTAL_BYTES}-byte total of patch files.")
+            continue
+        total += len(content)
+        parts = split_patch(content)
+        names = [f"{stem}.patch"] if len(parts) == 1 else [f"{stem}.part-{number:02d}-of-{len(parts):02d}.patch" for number in range(1, len(parts) + 1)]
+        entries = []
+        for name, part in zip(names, parts):
+            path = folder / name
+            pending.append((path, part))
+            paths.append(str(path))
+            entries.append(f"`{path}` ({len(_patch_lines(part))} lines)")
+        if len(entries) == 1:
+            lines.append(f"- {label} (`{shown}`): {entries[0]}")
+        else:
+            lines.append(f"- {label} (`{shown}`), {len(entries)} parts:")
+            lines.extend(f"  - {entry}" for entry in entries)
+        patch_lines = _patch_lines(content)
+        if any(BINARY_PATCH_LINE.match(line) for line in patch_lines):
+            notes.append(f"- Left out: the binary changes of {label}, which Git shows only as a `Binary files … differ` line.")
+        if any(len(line) > PATCH_LONG_LINE for line in patch_lines):
+            notes.append(
+                f"- {label} holds lines longer than {PATCH_LONG_LINE} characters, which a reader may cut: "
+                "read those files at the reviewed commit."
+            )
+    folder.mkdir(parents=True, exist_ok=True)
+    for stale in folder.glob("*.patch"):
+        if stale.is_file() and GENERATED_PATCH.fullmatch(stale.name):
+            stale.unlink()
+    for path, part in pending:
+        path.write_bytes(part)
+    lines.extend(notes or ["- Nothing is left out."])
+    return "\n".join(lines), str(folder), paths, left_out
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -1695,7 +1962,7 @@ def build_parser() -> argparse.ArgumentParser:
     validation.add_argument("--validation-file", type=Path, help="Author-reported validation, one '- command: result' line each")
     validation.add_argument("--no-validation", metavar="REASON", help="Why no check ran, when no validation file exists")
     brief_parser.add_argument("--repository-name", help="OWNER/REPOSITORY (default: read from the origin URL)")
-    brief_parser.add_argument("--output", type=Path, help="Write the brief here and print a JSON summary instead")
+    brief_parser.add_argument("--output", type=Path, help="Write the brief here, its patch files into <name>.patches next to it (outside the checkout), and print a JSON summary instead")
     brief_parser.add_argument(
         "--exclude-remote-defaults", action="store_true",
         help="Exclude current remote default-branch history; pass the saved brief to approve and reconcile",
@@ -1755,6 +2022,7 @@ def run_command(argv: list[str] | None) -> int:
         updates = sys.stdin.read().splitlines()
         check_ref_updates(updates)
         check_push_leases(args.url, updates)
+        check_commit_messages(args.url, updates)
         for _name, check in main_push_checks():
             check(args.url, updates)
         decisions = evaluate_push(args.remote, updates)
@@ -1786,7 +2054,7 @@ def report_push(decisions: list[dict[str, object]]) -> int:
     )
     for decision in missing:
         commit = str(decision["commit"])
-        subject = git("log", "--no-show-signature", "-1", "--format=%s", commit).stdout.strip()
+        subject = git("log", "--no-show-signature", "--encoding=UTF-8", "-1", "--format=%s", commit).stdout.strip()
         needed = "a full independent review" if decision["tier"] == REVIEW_FULL else "a light (checklist) review or a full one"
         print(
             f"  {commit[:12]} {subject}\n    tier {decision['tier']}: needs {needed}; "

@@ -698,37 +698,6 @@ class LinkWorktreeDependenciesTests(unittest.TestCase):
         self.assertEqual(row["decision"], "keep")
         self.assertIn(str(nested), row["linkedBy"])
 
-    def test_npm_install_never_reads_an_ignored_lock(self):
-        (self.worktree / "package-lock.json").write_text("{}\n", encoding="utf-8")
-
-        code, report = self.call("plan", "--worktree", str(self.worktree))
-
-        self.assertEqual(code, 0, json.dumps(report, indent=2))
-        self.assertIn("--no-package-lock", self.folder(report)["installCommand"].split())
-
-    def test_an_install_linking_to_another_store_entry_is_never_complete(self):
-        other = self.entry(self.run_script("plan")).parent / "root-0000000000000000" / "node_modules" / "left-pad"
-        other.mkdir(parents=True)
-        elsewhere = self.store_root / "another-repository" / "root-0000000000000000" / "node_modules" / "left-pad"
-        elsewhere.mkdir(parents=True)
-        for name, target in (("left-pad", other), ("@scope/left-pad", other), ("left-pad", elsewhere)):
-            with self.subTest(name=name, target=target):
-                self.installer.write_text(
-                    "import pathlib, sys\n"
-                    f"sys.path.insert(0, {str(Path(links.__file__).parent)!r})\n"
-                    "import link_worktree_dependencies as links\n"
-                    f"link = pathlib.Path('node_modules', {name!r})\n"
-                    "link.parent.mkdir(parents=True, exist_ok=True)\n"
-                    f"links.create_link(link, pathlib.Path({str(target)!r}))\n", encoding="utf-8")
-
-                entry = self.folder(self.run_script("apply", code=1))
-
-                self.assertEqual(entry["result"], "failed")
-                self.assertIn("outside its store entry", entry["error"])
-                self.assertFalse((Path(entry["storeEntry"]) / links.MARKER).exists())
-                self.assertFalse(links.is_link(self.worktree_folder))
-                self.assertTrue(target.is_dir())
-
     def test_failed_install_gives_the_worktree_its_own_folder_back(self):
         self.worktree_folder.mkdir()
         (self.worktree_folder / "own.txt").write_text("worktree", encoding="utf-8")

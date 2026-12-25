@@ -20,7 +20,7 @@ compatibility: Requires Git, Python 3.11+, and the Claude Code CLI (claude on PA
 
 | Command | Effect |
 | --- | --- |
-| `stage <mod-folder>` | Replaces `claude-mods/<name>/` with the mod, without the engine-written `tsconfig.json` and `.claude-plugin/types/`, nor `.git`, `.hg`, `.svn`, `.env`, `.envrc`, `.env.*`, `node_modules` and `__pycache__`. Copies into a hidden sibling folder and swaps it in only after a complete copy, so a failure keeps the old mod. Refuses a symbolic link. Adds or updates the marketplace entry. Refuses an external mod. |
+| `stage <mod-folder>` | Replaces `claude-mods/<name>/` with the mod, without the engine-written `tsconfig.json` and `.claude-plugin/types/`, nor `.git`, `.hg`, `.svn`, `.env`, `.envrc`, `.env.*`, `node_modules` and `__pycache__`. Copies into a hidden sibling folder and swaps it in only after a complete copy, so a failure keeps the old mod. Refuses a symbolic link or junction, before entering it. Adds or updates the marketplace entry. Refuses an external mod. |
 | `check [--mod <name>] [--skip-cli]` | Checks that the marketplace and `claude-mods/` agree and that no generated file would be published. Runs `claude plugin validate` on the repository and `claude plugin test` on each mod with tests, and lists the mods without a test file under `untested`. An entry whose `source` is `{"source": "github", "repo": "<owner>/<repo>"}` is a mod published from its own repository: `check` lists it under `external` and requires that it has no `claude-mods/<mod>/` folder. |
 | `install [--checkout <folder>] [--dry-run] [--repoint]` | Registers the main checkout (the first `git worktree list` entry) and installs each listed mod at the user scope. Leaves current ones alone; a current external mod reports `external` and its GitHub `source` instead of `readFrom`. A mod read from another folder than the checkout's `claude-mods/<mod>`, or an installed copy at another version than the checkout's `plugin.json`, is `stale` with its `reason` and an `updateWith` command, which `install` never runs. `--repoint` moves an `agent-context` marketplace that points elsewhere. |
 | `edit <mod> --to <mods-folder>` | Copies a published mod into a session's mods folder. Never overwrites an existing copy. Refuses an external mod. |
@@ -50,7 +50,7 @@ Pass `--repository-root <worktree>` before the command, and `--claude <path>` wh
    - resolve the scope (project `Skills`, route `mod-publication`);
    - apply the Agent Context-only Jira exception;
    - create a temporary worktree detached at `origin/main`, never the shared checkout;
-   - save the run-scoped plan and publish it with `evidence_store.py publish` before the first source write.
+   - save the run-scoped plan and publish it with `dev_run.py publish` before the first source write.
 3. **Stage.** `python <skill>/scripts/claude_mods.py --repository-root <worktree> stage <mod-folder>`. Review the copied `files` list. The `version` of `plugin.json` is the mod's version; raise it for a behavior change to a published mod.
 4. **Clean the published copy.** Agent Context applies `code-quality/authoring-rules.md` to mods too:
    - no comments or TSDoc in test files, and no comments in rendered JSX or on nested functions;
