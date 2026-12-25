@@ -435,6 +435,9 @@ class GateTests(unittest.TestCase):
             "tests passed 0 mismatches",
             "tsc passed 0 type errors",
             "tests passed 21/22, 1 skipped",
+            "tests passed 21/22 before the fix, 22/22 passed after",
+            "npm test on Node 20/22 passed",
+            "npm test step 1/3 passed",
             "dotnet build passed 0 errors",
         ):
             with self.subTest(entry=entry):

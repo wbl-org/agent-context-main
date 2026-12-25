@@ -126,12 +126,12 @@ RUNNER_COUNT_RE = re.compile(
     r"|#\s*fail\s+(\d+)\b",
     re.IGNORECASE,
 )
-# "21/22 passed" or "passed 21/22": some did not pass, unless the rest were skipped. A shard or attempt number is no
-# count, and a count from before the fix is history.
+# "21/22 passed" or "passed 21/22": some did not pass, unless the rest were skipped. A shard, attempt, step or Node version number is
+# no count, and a count from before the fix is history.
 PARTIAL_PASS_RE = re.compile(
-    r"(?<![\w./-])(?<!shard )(?<!attempt )(\d+)/(\d+)\s+(?:tests?\s+)?pass(?:ed|ing)?\b"
+    r"(?<![\w./-])(?<!shard )(?<!attempt )(?<!step )(?<!node )(\d+)/(\d+)\s+(?:tests?\s+)?pass(?:ed|ing)?\b"
     r"(?!\s+before\s+the\s+(?:fix|change|correction))(?:[\s,;(]+(\d+)\s+skip(?:ped)?\b)?"
-    r"|\bpass(?:ed)?\s*[:=]?\s+(\d+)/(\d+)\b(?:[\s,;(]+(\d+)\s+skip(?:ped)?\b)?",
+    r"|\bpass(?:ed)?\s*[:=]?\s+(\d+)/(\d+)\b(?!\s+before\s+the\s+(?:fix|change|correction))(?:[\s,;(]+(\d+)\s+skip(?:ped)?\b)?",
     re.IGNORECASE,
 )
 FAILED_RE = re.compile(r"\b(failed|skipped)\b", re.IGNORECASE)
