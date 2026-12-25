@@ -34,14 +34,11 @@ merge which drops another parent's change outside ``logs/**`` (``merge_drops``:
 a path it writes itself or that Git's automatic merge leaves in conflict, as
 ``git merge -s ours`` or a conflict resolved with ``--ours`` does, that its
 first-parent diff does not list) or that Git cannot remerge needs the full
-review, and so does a commit that undoes a change a default branch holds
-(``approval_tier``): ``approve --review light`` refuses it, a light record
-does not cover it, and its brief asks for the full review; a deletion alone
-does not count, since the commit's own diff shows it whole. The gate
-prints each commit's tier and how it was approved, and a refusal names the
-exact review that is missing and what the commit would take away from the
-remote (``losses``). The brief lists the paths a merge may drop, the other
-paths it resolves itself, and what each other commit undoes.
+review. The gate prints each commit's tier and how it was approved, and a
+refusal names the exact review that is missing and what the commit would take
+away from the remote (``losses``). The brief lists the paths a merge may drop,
+the other paths it resolves itself, and what each other commit takes away.
+Those loss lines are information for the reviewer: they never change a tier.
 
 The pre-push entry point also refuses non-fast-forward or unverifiable branch
 updates and replacements of existing non-branch refs. Ref deletions are not
@@ -390,14 +387,14 @@ def light_refusal(commits: list[str]) -> GateError:
     return GateError(
         f"A light review cannot approve {named}: it changes a path that needs the full review "
         "(scripts, hooks, setup, workflows, routing, permissions or other non-documentation files), "
-        "it is a merge that drops another parent's change, or it undoes a change already on a remote. "
+        "or it is a merge that drops another parent's change or that Git cannot remerge. "
         "Have the full review done and record it without --review light."
     )
 
 
 def approve(revision: str, verdict_file: Path, reviewer: str, review: str = REVIEW_FULL) -> dict[str, object]:
     sha = resolve_commit(revision)
-    if review == REVIEW_LIGHT and approval_tier(sha) == REVIEW_FULL:
+    if review == REVIEW_LIGHT and commit_tier(sha) == REVIEW_FULL:
         raise light_refusal([sha])
     text = read_verdict(verdict_file)
     record = reviewer_record(sha, text, reviewer, review)
@@ -416,7 +413,7 @@ def approve_range(
         raise GateError("--brief-file requires --brief-sha256, which `brief --output` prints as briefSha256.")
     base, head = split_range(revision_range)
     commits, filtered = approval_selection(base, head, brief_file, brief_sha256)
-    tiers = {commit: approval_tier(commit) for commit in commits}
+    tiers = {commit: commit_tier(commit) for commit in commits}
     reviewed = [commit for commit in commits if tiers[commit] != REVIEW_NONE]
     if not reviewed:
         raise GateError(f"No commit of {base[:12]}..{head[:12]} changes a path outside logs/**, so none needs a review.")
@@ -546,7 +543,7 @@ def reconcile_range(
     base, head = split_range(revision_range)
     label = f"{base}..{head}"
     commits, _ = approval_selection(base, head, brief_file, brief_sha256)
-    tiers = {commit: approval_tier(commit) for commit in commits}
+    tiers = {commit: commit_tier(commit) for commit in commits}
     reviewed = [commit for commit in commits if tiers[commit] != REVIEW_NONE]
     if not reviewed:
         raise GateError("No commits in the range require approval.")
@@ -716,7 +713,7 @@ def range_key_valid(label: object) -> bool:
 
 def approval_by_content(commit: str) -> dict[str, object] | None:
     """A `content-reuse` approval of `commit` from a valid approval whose change has one of its content keys."""
-    tier = approval_tier(commit)
+    tier = commit_tier(commit)
     directory = approvals_root() / KEYS_DIRECTORY
     for kind, key in reuse_keys(commit):
         try:
@@ -829,7 +826,7 @@ def approval_of(commit: str, remote: str = "", seen: frozenset[str] = frozenset(
     later checks and a merge of this merge find it directly.
     """
     approval = load_approval(commit)
-    if approval is not None and (approval.get("review", REVIEW_FULL) == REVIEW_FULL or covers(approval, approval_tier(commit))):
+    if approval is not None and (approval.get("review", REVIEW_FULL) == REVIEW_FULL or covers(approval, commit_tier(commit))):
         return approval
     reused = approval_by_content(commit)
     if reused is not None:
@@ -1064,8 +1061,8 @@ def linux_tested_path(path: str) -> bool:
     return lowered.endswith(LINUX_TESTED_SUFFIXES) or lowered in LINUX_TESTED_PATHS or lowered.startswith(LINUX_TESTED_PREFIXES)
 
 
-# While `main` runs, each merge is remerged once for each list (a remerge costs a whole merge), and each commit's losses
-# are read once per remote: a SHA names its parents and tree, and the remote refs do not move during one run.
+# While `main` runs, each merge is remerged once for each list (a remerge costs a whole merge): a SHA names its parents
+# and tree, so the answer does not change.
 _MERGE_PATHS: dict[str, list[str] | None] | None = None
 
 
@@ -1233,7 +1230,7 @@ def evaluate_push(remote: str, lines: list[str]) -> list[dict[str, object]]:
             if commit in seen:
                 continue
             seen.add(commit)
-            tier = approval_tier(commit)
+            tier = commit_tier(commit)
             approval = None if tier == REVIEW_NONE else approval_of(commit, remote, record=True)
             decision = {"commit": commit, "tier": tier, "approval": approval, "localSha": parts[1], "remoteSha": parts[3]}
             if tier != REVIEW_NONE and approval is None:
@@ -1321,15 +1318,15 @@ def default_branch_tips(remote: str) -> list[str]:
 
 
 def losses(commit: str, remote: str) -> list[str]:
-    """What a commit would take away from a remote (of any remote when `remote` is empty), in the gate's words."""
-    cache = _MERGE_PATHS
-    key = f"losses {commit} {remote}"
-    if cache is not None and key in cache:
-        return list(cache[key] or [])
-    found = _losses(commit, remote)
-    if cache is not None:
-        cache[key] = found
-    return list(found)
+    """What a commit would take away from a remote (of any remote when `remote` is empty), in the gate's words.
+
+    Information only: what cannot be read is said, and never fails the brief or
+    hides the refusal.
+    """
+    try:
+        return _losses(commit, remote)
+    except GateError as exc:
+        return [f"what it takes away from the remote could not be read ({exc})"]
 
 
 def _losses(commit: str, remote: str) -> list[str]:
@@ -1391,17 +1388,6 @@ def _losses(commit: str, remote: str) -> list[str]:
             if kept is False and change_kept(previous, before, after):
                 found.append(f"undoes {path} of {change[:12]}")
     return found + unchecked(paths)
-
-
-def undoes_remote_work(commit: str) -> bool:
-    """Whether a commit that is not a merge takes back a change a remote's default branch holds (``undoes`` in ``losses``)."""
-    return len(commit_parents(commit)) < 2 and any(loss.startswith("undoes ") for loss in losses(commit, ""))
-
-
-def approval_tier(commit: str) -> str:
-    """The review an approval of `commit` needs: its ``commit_tier``, full for a light one that undoes remote work."""
-    tier = commit_tier(commit)
-    return REVIEW_FULL if tier == REVIEW_LIGHT and undoes_remote_work(commit) else tier
 
 
 def missing_of(decisions: list[dict[str, object]]) -> list[dict[str, object]]:
@@ -1617,7 +1603,7 @@ def review_scope(commits: list[str], bundle: Path, context_supplied: bool) -> st
                     )
         elif parents:
             for loss in losses(commit, ""):
-                inventory.append(f"  - {loss}: check that taking away this work, already on a remote, is intended")
+                inventory.append(f"  - {loss}: check that taking away work already on a remote is intended")
         for record in _nul_paths(git("diff", "--no-ext-diff", "--no-textconv", "--numstat", "-z", "--no-renames", base, commit).stdout):
             a, d, _ = record.split("\t", 2)
             if a == "-" or d == "-":
@@ -1668,7 +1654,7 @@ def build_brief(args: argparse.Namespace) -> tuple[str, dict[str, object]]:
     if args.exclude_remote_defaults and args.output is None:
         raise GateError("--exclude-remote-defaults requires a saved brief via --output.")
     commits = range_commits(base, head, exclude_remote_defaults=args.exclude_remote_defaults)
-    tiers = {commit: approval_tier(commit) for commit in commits}
+    tiers = {commit: commit_tier(commit) for commit in commits}
     reviewed = [commit for commit in commits if tiers[commit] != REVIEW_NONE]
     if not reviewed:
         raise GateError(f"No commit of {base[:12]}..{head[:12]} changes a path outside logs/**, so none needs a review.")
@@ -1999,7 +1985,7 @@ def run_command(argv: list[str] | None) -> int:
             return {"matched": 0, "absent": 3, "uncertain": 1}[str(result["decision"])]
         if args.command == "status":
             sha = resolve_commit(args.commit)
-            tier = approval_tier(sha)
+            tier = commit_tier(sha)
             approval = None if tier == REVIEW_NONE else approval_of(sha)
             print(json.dumps({
                 "commit": sha,

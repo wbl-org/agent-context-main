@@ -247,15 +247,16 @@ class MainRevertTests(TrivialMergeTestCase):
         self.assertIn(f"- {bump}:", self.scope(bump))
         self.assertIn("approve --range", self.refused())
 
-    def test_a_binary_revert_needs_the_full_review(self):
+    def test_a_binary_revert_is_named_and_keeps_its_tier(self):
         self.approve_with(self.commit(self.clone, "docs/image.png", "\0\1old", "docs: image"), "--review", "light")
         self.assert_pushed()
         remote = self.publish_from_other("docs/image.png", "\0\1new", "docs: new image")
         self.git(self.clone, "pull", "-q", "--no-rebase", "origin", "main")
         reverted = self.commit(self.clone, "docs/image.png", "\0\1old", "docs: old image again")
-        self.assertEqual(self.status(reverted)["tier"], "full")
+        self.assertEqual(self.status(reverted)["tier"], "light")
         self.assertIn(f"undoes docs/image.png of {remote[:12]}", self.refused())
-        self.assertNotEqual(self.approve_with(reverted, "--review", "light").returncode, 0)
+        self.assertEqual(self.approve_with(reverted, "--review", "light").returncode, 0)
+        self.assert_pushed()
 
     def test_a_revert_of_a_change_a_merge_wrote_itself_is_named(self):
         self.merge_stopped_on_both_edits_of_line_ten()
@@ -279,21 +280,45 @@ class MainRevertTests(TrivialMergeTestCase):
         self.assertIn(f"undoes scripts/shared.py of {fix[:12]}", stderr)
         self.assertEqual(stderr.count("undoes "), 1)
 
-    def test_a_documentation_squash_that_undoes_remote_work_needs_the_full_review(self):
+    def test_a_documentation_squash_that_undoes_remote_work_is_named_and_stays_light(self):
         self.approve_with(self.commit(self.clone, "docs/remote.md", "shared\n", "docs: shared"), "--review", "light")
         self.assert_pushed()
         self.commit(self.clone, "docs/own.md", "own\n", "docs: own")
         remote = self.publish_from_other("docs/remote.md", "remote\n", "docs: remote")
         squashed = self.squash_onto_remote()
-        self.assertEqual(self.status(squashed)["tier"], "full")
+        self.assertEqual(self.status(squashed)["tier"], "light")
         stderr = self.refused()
         self.assertIn(f"undoes docs/remote.md of {remote[:12]}", stderr)
-        self.assertIn("needs a full independent review", stderr)
-        self.assertNotIn("--review light", stderr)
-        self.assertNotEqual(self.approve_with(squashed, "--review", "light").returncode, 0)
+        self.assertIn("needs a light (checklist) review or a full one", stderr)
         self.assertIn(f"undoes docs/remote.md of {remote[:12]}", self.scope(squashed))
-        self.assertEqual(self.approve_with(squashed).returncode, 0)
+        self.assertEqual(self.approve_with(squashed, "--review", "light").returncode, 0)
         self.assert_pushed()
+
+    def test_losses_that_cannot_be_read_are_said_and_fail_nothing(self):
+        gate = load_gate()
+
+        def unreadable(commit: str, remote: str) -> list[str]:
+            raise gate.GateError("no object")
+
+        gate._losses = unreadable
+        self.assertEqual(gate.losses("HEAD", ""), ["what it takes away from the remote could not be read (no object)"])
+
+    def test_a_squash_of_an_approved_range_on_its_own_base_needs_no_new_review(self):
+        self.commit(self.clone, "scripts/first.py", "first = 1\n", "feat: first")
+        self.commit(self.clone, "scripts/second.py", "second = 1\n", "feat: second")
+        self.assertEqual(self.approve_with("--range", "origin/main..HEAD").returncode, 0)
+        squashed = self.squash_onto_remote()
+        self.assert_pushed()
+        self.assertEqual(self.record(squashed)["kind"], "content-reuse")
+
+    def test_a_clean_merge_of_remote_work_needs_no_new_review(self):
+        self.approve(self.commit(self.clone, "scripts/feature.py", "feature = 1\n", "feat: feature"))
+        self.publish_from_other("scripts/security_fix.py", "fixed = True\n", "fix: security")
+        self.assertEqual(self.merge_remote().returncode, 0)
+        merge = self.head(self.clone)
+        self.assertNotIn("may drop", self.scope(merge))
+        self.assert_pushed()
+        self.assertEqual(self.record(merge)["kind"], "trivial-merge")
 
     def test_a_conflict_resolution_that_keeps_both_sides_keeps_its_tier(self):
         self.merge_stopped_on_both_edits_of_line_ten()
