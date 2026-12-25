@@ -30,7 +30,7 @@ checkout:
   or the target root), and every
   `--include` path. A `filesModified` path also counts when the merge of the
   record's `target.pullRequest` on a main branch (`<remote>/main`, or the branch
-  `<remote>/HEAD` names, of a remote that names the run's target repository, else
+  `<remote>/HEAD` names, of a remote whose fetch URL names the run's target repository, else
   of `origin`) changed it, or when a commit of that pull request changed
   it and one of those branches contains the recorded
   `sourceSnapshot.processedHead`, as after an integration batch. A
@@ -152,7 +152,7 @@ def merged_paths(root: Path, base_sha: str, pull_request: object, head: object =
 
     Its merge commit names the pull request in its subject, and since `base_sha`
     it is in HEAD and on the first-parent chain of a main branch of a remote
-    that names `repository`, else of `origin` (`main_refs`): a merge inside
+    whose fetch URL names `repository`, else of `origin` (`main_refs`): a merge inside
     the pull request branch is not on it. A pull request that landed through an
     integration batch has no such merge, so the commits of its branch up to
     `head` count too. Without those refs nothing counts.
@@ -195,7 +195,7 @@ def main_refs(root: Path, repository: object = None) -> list[str]:
     """The fetched remote branches a pull request merges into, when they exist.
 
     They are the branch `<remote>/HEAD` names and `<remote>/main` of each remote
-    that names `repository`, the run's target, so a fork checkout reads the
+    whose fetch URL names `repository`, the run's target, so a fork checkout reads the
     upstream's when that is the target. Without such a remote, those of `origin`.
     """
     remotes = [
