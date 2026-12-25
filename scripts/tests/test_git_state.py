@@ -691,16 +691,19 @@ class GitStateTests(unittest.TestCase):
         run_git(self.clone, "checkout", "-q", "-b", "task")
         head = self.commit(self.clone, "scripts/x.py", "print(1)\n", "wip")
         self.approve(head)
-        run_git(self.clone, "remote", "set-url", "--push", "origin", "https://example.com/other.git")
-        run_git(self.clone, "remote", "set-url", "--add", "--push", "origin", "https://github.com/wbl-org/agent-context.git")
-        blockers = self.state("--push-preflight", "--base", "origin/main", code=1)["pushPreflight"]["blockers"]
-        self.assertEqual(len(blockers), 1, blockers)
-        self.assertIn(head[:12], blockers[0])
-        gate = self.clone / "scripts" / "review_approval.py"
+        other, agent_context = "https://example.com/other.git", "https://github.com/wbl-org/agent-context.git"
+        for first, second in ((other, agent_context), (agent_context, other)):
+            with self.subTest(first=first):
+                run_git(self.clone, "config", "--replace-all", "remote.origin.pushurl", first)
+                run_git(self.clone, "config", "--add", "remote.origin.pushurl", second)
+                blockers = self.state("--push-preflight", "--base", "origin/main", code=1)["pushPreflight"]["blockers"]
+                self.assertEqual(len(blockers), 1, blockers)
+                self.assertIn(head[:12], blockers[0])
+        gate =self.clone / "scripts" / "review_approval.py"
         gate.write_text(gate.read_text(encoding="utf-8") + "\n\ndel check_commit_messages\n", encoding="utf-8")
         self.assertTrue(self.state("--push-preflight", "--base", "origin/main")["pushPreflight"]["ready"])
 
-    LINUX_RUN ="the push to main would be refused by the Linux-run check: "
+    LINUX_RUN = "the push to main would be refused by the Linux-run check: "
 
     def code_main_push(self, tampering: str) -> str:
         self.agent_context_main_push()
