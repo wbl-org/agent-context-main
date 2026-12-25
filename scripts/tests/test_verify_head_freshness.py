@@ -159,7 +159,7 @@ class BaseMergeTests(unittest.TestCase):
         return sha
 
     def merge_main(self) -> str:
-        git(self.root, "merge", "--quiet", "--no-ff", "--no-edit", "main")
+        git(self.root, *(("-c", "merge.default=") if key == "merge..driver" else ()), "merge", "--quiet", "--no-ff", "--no-edit", "main")
         return git(self.root, "rev-parse", "HEAD")
 
     def check(self, *arguments: str) -> tuple[int, dict | None, str]:
@@ -243,8 +243,9 @@ class UserMergeSettingsTests(unittest.TestCase):
             "merge.renormalize": ({"f.txt": "one\r\ntwo\r\nthree\r\n"}, {".gitattributes": "*.txt text\n", "f.txt": "one\ntwo\nthree\n"}, {"f.txt": "one\r\nTWO\r\nthree\r\n"}),
             "core.attributesFile": ({"f.txt": "base\n"}, {"f.txt": "work\n"}, {"f.txt": "main\n"}),
             "merge.default": ({"f.txt": "base\n"}, {"f.txt": "work\n"}, {"f.txt": "main\n"}),
+                "merge..driver": ({"f.txt": "base\n"}, {"f.txt": "work\n"}, {"f.txt": "main\n"}),
         }
-        for setting in ("merge.directoryRenames=true", "merge.directoryRenames=false", "merge.renormalize=true", "core.attributesFile", "merge.default=union"):
+        for setting in ("merge.directoryRenames=true", "merge.directoryRenames=false", "merge.renormalize=true", "core.attributesFile", "merge.default=union", "merge..driver=true"):
             with self.subTest(setting=setting):
                 temporary = tempfile.TemporaryDirectory()
                 self.addCleanup(temporary.cleanup)
@@ -266,7 +267,7 @@ class UserMergeSettingsTests(unittest.TestCase):
                     self.write(main)
                 git(self.root, "checkout", "--quiet", "work")
                 git(self.root, "config", key, value or str(attributes))
-                git(self.root, "merge", "--quiet", "--no-ff", "--no-edit", "main")
+                git(self.root, *(("-c", "merge.default=") if key == "merge..driver" else ()), "merge", "--quiet", "--no-ff", "--no-edit", "main")
                 _, result, _ = run("--repository", str(self.root), "--expected", expected, "--current", "HEAD", "--base", "main")
                 self.assertFalse(result["baseMergeOnly"])
 

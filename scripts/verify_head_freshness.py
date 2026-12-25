@@ -77,7 +77,7 @@ COMPARE_RELATIONS = {"identical": "unchanged", "ahead": "advanced", "behind": "b
 # The review gate's `MERGE_CONFIG` (`review_approval.py`), kept equal by a test: this script does not load the gate.
 MERGE_CONFIG = (
     "-c", "merge.renames=true", "-c", "merge.renameLimit=7000", "-c", "merge.directoryRenames=conflict",
-    "-c", "merge.renormalize=false", "-c", "merge.default=", "-c", "core.attributesFile=",
+    "-c", "merge.renormalize=false", "-c", "merge.default=agent-context-builtin-text", "-c", "core.attributesFile=",
 )
 
 

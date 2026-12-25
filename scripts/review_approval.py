@@ -179,7 +179,7 @@ PATCH_LONG_LINE = 2_000
 # `merge` attribute in the user's own attributes file, or `merge.default` for a path without one, picks a merge driver
 # (`union`, `ours`, a configured one) that resolves conflicts, so each can turn a conflicting merge clean or a clean one
 # into a conflict. `git()` pins Git's defaults (`merge.renames`, which Git 2.45's merge ignores, for any Git that reads
-# it), an empty `merge.default` and an empty `core.attributesFile` on every `merge-tree`, `diff`, `show` and
+# it), a reserved `merge.default` name that no driver uses (an empty one would pick a `[merge ""]` driver) and an empty `core.attributesFile` on every `merge-tree`, `diff`, `show` and
 # `diff-tree`. The system attributes file is not pinned (Git for Windows sets only `diff` attributes there), and
 # `ort` merges with its own diff algorithm whatever `diff.algorithm` says. The repository's attributes still apply:
 # a merge driver they name keeps the user's settings of that driver (this repository's attributes name none).
@@ -188,7 +188,7 @@ PATCH_LONG_LINE = 2_000
 DIFF_CONFIG = ("-c", "core.attributesFile=", "-c", "core.bigFileThreshold=512m", "-c", "diff.default.binary=auto")
 MERGE_CONFIG = (
     "-c", "merge.renames=true", "-c", "merge.renameLimit=7000", "-c", "merge.directoryRenames=conflict",
-    "-c", "merge.renormalize=false", "-c", "merge.default=", "-c", "core.attributesFile=",
+    "-c", "merge.renormalize=false", "-c", "merge.default=agent-context-builtin-text", "-c", "core.attributesFile=",
 )
 PATH_LIST_OPTIONS = ("--no-relative", "--ignore-submodules=none", "-O/dev/null", "-l1000", "--diff-algorithm=myers")
 PATCH_CONFIG = (
