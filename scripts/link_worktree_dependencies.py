@@ -73,7 +73,8 @@ Decisions, one per dependency folder:
   tracked `pnpm-workspace.yaml` declares `packages` (an install there writes
   outside the package), the package takes a dependency from a
   local path such as `file:` or `link:` (npm links it to the installing
-  worktree's folder), or another process installs the entry
+  worktree's folder), the pnpm settings it reads name local files or patches,
+  or another process installs the entry
   (its lock is younger than three hours); nothing is changed.
 
 Every deletion and install refuses a path that is, or lies under, a link. The install command is `npm ci` when
@@ -254,9 +255,24 @@ def store_root(override: Path | None) -> Path:
 PNPM_WORKSPACE = "pnpm-workspace.yaml"
 # The top-level `packages` key that makes the file a workspace; without it the file only holds pnpm settings.
 PNPM_PACKAGES_RE = re.compile(r"""(?m)^(?:\{.*?)?["']?packages["']?[ \t]*:""")
-# Settings that make an install read files the store fingerprint does not cover: a local path spec or value, a patch
-# file or a pnpmfile.
-PNPM_LOCAL_RE = re.compile(r"""(?:file|link|portal):|patchedDependencies|pnpmfile|:[ \t]*["']?(?:\.{1,2}|~)?[/\\]""", re.IGNORECASE)
+# Settings that name files the store fingerprint does not cover, whatever their value.
+PNPM_FILE_KEYS_RE = re.compile(r"patchedDependencies|pnpmfile", re.IGNORECASE)
+# What separates the keys and values of a YAML line, block or flow style.
+PNPM_SEPARATOR_RE = re.compile(r"[{}\[\],]|:(?=\s|$)|^\s*-\s")
+
+
+def pnpm_names_local_files(settings: str) -> bool:
+    """Whether the pnpm settings make an install read local files: a patch, a pnpmfile or a local path as in
+    `LOCAL_SPEC`, comments and URLs aside."""
+    for line in settings.splitlines():
+        line = re.sub(r"(?:^|\s)#.*", "", line)
+        if PNPM_FILE_KEYS_RE.search(line):
+            return True
+        for token in PNPM_SEPARATOR_RE.split(line):
+            value = token.strip().strip("\"'")
+            if LOCAL_SPEC.match(value) and ("://" not in value or value.startswith("file:")):
+                return True
+    return False
 
 
 def tracked_paths(repository: Path) -> set[str]:
@@ -571,7 +587,7 @@ def decide(worktree: Path, main: Path, store: Path, directory: str, tracked: set
     if settings and not (worktree / settings).is_file():
         settings = None
     if settings:
-        if PNPM_LOCAL_RE.search((worktree / settings).read_text(encoding="utf-8-sig")):
+        if pnpm_names_local_files((worktree / settings).read_text(encoding="utf-8-sig")):
             return decided(entry, "blocked", f"{settings} names local files, such as a `file:` override or a patch; the store fingerprint does not cover them, so this script never installs or links")
         entry["pnpmSettings"] = settings
     store_entry = store / entry_name(directory, fingerprint(package, manifests, command, node, worktree / settings if settings else None))

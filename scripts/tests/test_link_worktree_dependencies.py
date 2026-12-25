@@ -593,7 +593,12 @@ class LinkWorktreeDependenciesTests(unittest.TestCase):
         self.assertNotEqual(self.entry(self.run_script("plan")), first)
 
     def test_pnpm_settings_naming_local_files_block(self):
-        for settings in ("overrides:\n  shared: file:../shared\n", "patchedDependencies:\n  a: patches/a.patch\n", "overrides:\n  shared: ../shared\n"):
+        for settings in (
+            "overrides:\n  shared: file:../shared\n",
+            "patchedDependencies:\n  a: patches/a.patch\n",
+            "overrides:\n  shared: '../shared'\n",
+            "overrides: {shared: vendor/shared.tgz}\n",
+        ):
             with self.subTest(settings):
                 self.pnpm_package(settings)
 
@@ -601,6 +606,18 @@ class LinkWorktreeDependenciesTests(unittest.TestCase):
 
                 self.assertEqual(entry["decision"], "blocked")
                 self.assertIn("pnpm-workspace.yaml", entry["reason"])
+
+    def test_pnpm_settings_with_urls_and_comments_block_nothing(self):
+        self.pnpm_package("# see https://pnpm.io/settings, not file: or patchedDependencies\nregistry: https://registry.npmjs.org/\nsymlink: false\n")
+
+        self.assertNotEqual(self.folder(self.run_script("plan"))["decision"], "blocked")
+
+    def test_the_nearest_pnpm_settings_at_or_above_a_package_are_read(self):
+        tracked = {"pnpm-workspace.yaml", "apps/pnpm-workspace.yaml"}
+
+        self.assertEqual(links.pnpm_settings("apps/web", tracked), "apps/pnpm-workspace.yaml")
+        self.assertEqual(links.pnpm_settings("tools", tracked), "pnpm-workspace.yaml")
+        self.assertIsNone(links.pnpm_settings("tools", set()))
 
     def test_a_local_path_dependency_blocks_every_install(self):
         cases = [(spec, {"devDependencies": {"shared": spec}}) for spec in (
