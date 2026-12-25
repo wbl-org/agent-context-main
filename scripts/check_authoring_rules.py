@@ -160,6 +160,7 @@ KEY_COLUMN = re.compile(r"^\[?(?P<column>\w+_Key)\]?\s+\[?\w")
 NOT_A_COLUMN = re.compile(r"^(?:CONSTRAINT|PRIMARY|FOREIGN|UNIQUE|CHECK|INDEX|PERIOD)\b", re.I)
 WAIT, POLL, RETRY, SKIP = "test-wall-clock-wait", "test-polling-loop", "test-retry-or-timeout", "test-untracked-skip"
 MOCK_STREAM = "test-mock-std-stream"
+STALE_BOOTSTRAP = "stale-bootstrap-block"
 STD_STREAMS = {"stdin", "stdout", "stderr"}
 MOCK_FACTORIES = {"Mock", "MagicMock", "AsyncMock", "NonCallableMock", "NonCallableMagicMock", "create_autospec"}
 LIMIT_CONSTANT = re.compile(
@@ -771,6 +772,40 @@ def _file_text(root: Path, path: str, head: str | None) -> str | None:
     return decode_text(completed.stdout)
 
 
+def bootstrap_findings(root: Path, base: str, head: str | None) -> list[dict]:
+    """A generated shared bootstrap block that the change leaves unlike its source, a deletion-only edit included."""
+    if not (root / "setup/shared/bootstrap-common.md").is_file():
+        return []
+    revisions = [base, head] if head else [base]
+    command = ["git", "-C", str(root), "diff", "--name-only", "--no-renames", "--no-relative", *revisions, "--", ":/setup"]
+    changed = run_bounded(command, binary=True)
+    if changed.returncode != 0:
+        raise AuthoringError(f"git diff failed: {changed.stderr.decode('utf-8', 'replace').strip()}")
+    if not changed.stdout.strip():
+        return []
+    import render_bootstrap_fragments as bootstrap
+
+    paths = set(changed.stdout.decode("utf-8", "replace").splitlines())
+    if paths.isdisjoint([bootstrap.COMMON, *(client[0] for client in bootstrap.CLIENTS)]):
+        return []
+    common = _file_text(root, bootstrap.COMMON, head)
+    findings = []
+    for relative, profile, python in bootstrap.CLIENTS:
+        fragment = _file_text(root, relative, head)
+        if common is None or fragment is None:
+            continue
+        fragment = fragment.replace("\r\n", "\n")
+        try:
+            expected = bootstrap.expected_fragment(fragment, common.replace("\r\n", "\n"), profile, python)
+        except ValueError as error:
+            findings.append(finding(relative, 1, STALE_BOOTSTRAP, str(error)))
+            continue
+        if fragment != expected:
+            detail = "run scripts/render_bootstrap_fragments.py --write after editing its source"
+            findings.append(finding(relative, 1, STALE_BOOTSTRAP, detail))
+    return findings
+
+
 def check(root: Path, base: str, head: str | None = None) -> dict:
     """Return the findings on the lines added from `base` to `head`, or to the working tree."""
     try:
@@ -788,6 +823,7 @@ def check(root: Path, base: str, head: str | None = None) -> dict:
             continue
         checked += 1
         findings += check_file(path, text, {number for number, _ in lines})
+    findings += bootstrap_findings(root, base, head)
     return {"base": base, "head": head, "checkedFiles": checked, "findings": findings, "valid": not findings}
 
 

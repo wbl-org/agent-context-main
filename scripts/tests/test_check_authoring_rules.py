@@ -16,6 +16,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts"))
 
 import check_authoring_rules as checker
+import render_bootstrap_fragments as bootstrap
 from scripts.tests.support import git
 
 HEADER = """-- ============================================================================
@@ -628,6 +629,46 @@ class RepositoryTests(unittest.TestCase):
             if lines:
                 found[path.relative_to(ROOT).as_posix()] = lines
         self.assertEqual({}, found)
+
+
+class BootstrapBlockTests(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name)
+        git(self.root, "init", "--quiet")
+        for key, value in (("user.name", "WBLD4A"), ("user.email", "test@example.invalid"), ("core.autocrlf", "false"), ("commit.gpgsign", "false")):
+            git(self.root, "config", key, value)
+        for relative in (bootstrap.COMMON, *(client[0] for client in bootstrap.CLIENTS)):
+            path = self.root / relative
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes((ROOT / relative).read_bytes().replace(b"\r\n", b"\n"))
+        git(self.root, "add", "--all")
+        git(self.root, "commit", "--quiet", "-m", "feat: base")
+        self.base = git(self.root, "rev-parse", "HEAD")
+        self.fragment = bootstrap.CLIENTS[0][0]
+
+    def findings(self) -> list[tuple[str, str]]:
+        git(self.root, "add", "--all")
+        git(self.root, "commit", "--quiet", "--allow-empty", "-m", "docs: change")
+        report = checker.check(self.root, self.base, "HEAD")
+        return [(item["path"], item["rule"]) for item in report["findings"]]
+
+    def rewrite(self, relative: str, old: str, new: str) -> None:
+        path = self.root / relative
+        text = path.read_text(encoding="utf-8")
+        self.assertIn(old, text)
+        path.write_text(text.replace(old, new, 1), encoding="utf-8", newline="\n")
+
+    def test_a_hand_edit_of_a_generated_block_is_refused_even_when_it_only_deletes(self):
+        text = (self.root / self.fragment).read_text(encoding="utf-8")
+        line = text.split(bootstrap.BEGIN + "\n", 1)[1].split("\n", 1)[0]
+        self.rewrite(self.fragment, line + "\n", "")
+        self.assertEqual([(self.fragment, "stale-bootstrap-block")], self.findings())
+
+    def test_a_change_outside_the_block_is_accepted(self):
+        self.rewrite(self.fragment, bootstrap.BEGIN, "A local line.\n\n" + bootstrap.BEGIN)
+        self.assertEqual([], self.findings())
 
 
 class CommandLineTests(unittest.TestCase):
