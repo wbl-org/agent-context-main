@@ -10,7 +10,7 @@ checkout:
 - checkout: the repository root, or `--target-root` for a run of another
   repository such as an application, is the Git top level, and `--base` is an
   ancestor of its HEAD. A target root must hold the run's target repository
-  (its `origin` names it), and the run record must be in an evidence snapshot;
+  (one of its remotes names it), and the run record must be in an evidence snapshot;
   `--repository-root` stays the Agent Context checkout that the governance
   files come from;
 - run record: the strict schema-3 checks of `dev_run.py validate`;
@@ -63,7 +63,7 @@ from pathlib import Path
 
 from classify_changed_paths import is_forbidden_tracked
 from compact_receipt import change_errors
-from dev_run import SHA_PATTERN, DevRunError, checkout_origin, load_index, record_errors
+from dev_run import SHA_PATTERN, DevRunError, checkout_repositories, load_index, record_errors
 from evidence_store import EvidenceError, blob_id, configured_store, logical_path, safe_file, snapshot_store_root
 from project_development_state import ProjectionError, render_target
 from repository_identity import AGENT_CONTEXT_REPOSITORY, same_repository
@@ -206,7 +206,7 @@ def _relative(path: Path, root: Path) -> str:
 
 
 def _verify_target_root(target_root: Path, run_path: Path) -> None:
-    """Stop unless the `origin` of `target_root` names the target repository of the run record at `run_path`."""
+    """Stop unless a remote of `target_root` names the target repository of the run record at `run_path`."""
     try:
         target = json.loads(run_path.read_text(encoding="utf-8")).get("target")
     except (OSError, UnicodeDecodeError, ValueError, AttributeError):
@@ -214,9 +214,9 @@ def _verify_target_root(target_root: Path, run_path: Path) -> None:
     repository = target.get("repository") if isinstance(target, dict) else None
     if isinstance(repository, str) and same_repository(repository, AGENT_CONTEXT_REPOSITORY):
         raise HandoffError("--target-root is for a run of another repository; an Agent Context run is checked in --repository-root")
-    origin = checkout_origin(target_root)
-    if not isinstance(repository, str) or origin is None or not same_repository(origin, repository):
-        raise HandoffError(f"--target-root {target_root} is a checkout of {origin or 'no GitHub origin'}, not of the run's target {repository}")
+    named = checkout_repositories(target_root)
+    if not isinstance(repository, str) or not any(same_repository(name, repository) for name in named):
+        raise HandoffError(f"--target-root {target_root} is a checkout of {', '.join(named) or 'no GitHub remote'}, not of the run's target {repository}")
 
 
 def _lifecycle_errors(record: dict, config: dict) -> tuple[object, list[str]]:

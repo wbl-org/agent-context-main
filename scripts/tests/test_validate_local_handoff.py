@@ -3,6 +3,7 @@ from __future__ import annotations
 import contextlib
 import io
 import json
+import os
 import shutil
 import stat
 import subprocess
@@ -18,6 +19,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts"))
 
 import validate_local_handoff
+import dev_run
 import evidence_store
 from project_development_state import render_target
 from scripts.tests.support import git
@@ -636,6 +638,21 @@ class LocalHandoffTests(unittest.TestCase):
             code, result, error = run(str(run_path), "--repository-root", str(self.root), "--base", base, "--target-root", str(app))
         self.assertEqual((2, None), (code, result))
         self.assertIn("is a checkout of Owner/other, not of the run's target Owner/app", error)
+
+    def test_application_handoff_accepts_a_fork_checkout_whose_origin_is_the_upstream(self):
+        app, run_path, base, store = self.application_run(["src/app.py"])
+        git(app, "remote", "set-url", "origin", "https://github.com/Upstream/app.git")
+        git(app, "remote", "add", "fork", "https://github.com/Owner/app.git")
+        with mock.patch.object(validate_local_handoff, "configured_store", return_value=store):
+            code, result, _ = run(str(run_path), "--repository-root", str(self.root), "--base", base, "--target-root", str(app))
+        self.assertEqual(0, code, result and result["errors"])
+        previous = Path.cwd()
+        os.chdir(app)
+        try:
+            found = dev_run.target_checkout([run_path], None)
+        finally:
+            os.chdir(previous)
+        self.assertEqual(app.resolve(), found.resolve())
 
     def test_application_checkout_of_another_repository_is_named_before_its_base(self):
         app, run_path, _, store = self.application_run(["src/app.py"])
