@@ -259,6 +259,7 @@ PNPM_PACKAGES_RE = re.compile(r"""(?m)^(?:\{.*?)?["']?packages["']?[ \t]*:""")
 PNPM_FILE_KEYS_RE = re.compile(r"patchedDependencies|pnpmfile", re.IGNORECASE)
 # What separates the words of a YAML line: spaces, quotes and flow punctuation.
 PNPM_SEPARATOR_RE = re.compile(r"""[\s"'{}\[\],=]+""")
+PNPM_VALUE_RE = re.compile(r":(?:\s|$)|\s+")
 
 
 def pnpm_names_local_files(settings: str) -> bool:
@@ -273,9 +274,10 @@ def pnpm_names_local_files(settings: str) -> bool:
         line = re.sub(r"(?:^|\s)#.*", "", line)
         if PNPM_FILE_KEYS_RE.search(line):
             return True
-        for word in PNPM_SEPARATOR_RE.split(line):
+        # Cutting at every separator splits a path holding a quote or `=`, so whole values are tested too.
+        for word in [*PNPM_SEPARATOR_RE.split(line), *(value.strip("\"'") for value in PNPM_VALUE_RE.split(line))]:
             local = LOCAL_SPEC.match(word) or word.lower().endswith((".tgz", ".tar.gz", ".tar"))
-            remote = (word.startswith("//") and "/:" in word) or ("://" in word and not word.startswith("file:"))
+            remote = (word.startswith("//") and "/:" in word) or ("://" in word and not word.lower().startswith("file:"))
             if local and not remote:
                 return True
     return False
