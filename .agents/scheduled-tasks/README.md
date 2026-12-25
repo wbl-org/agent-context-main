@@ -54,7 +54,7 @@ Prompts without `task.json`, never installed on a workstation:
 | [`agent-context-agent-release-watch`](agent-context-agent-release-watch/SKILL.md) | hosted workflow | `agent-context-maintainer`; `github-issue-reporter` for an entry that needs a design choice |
 | [`agent-context-anthropic-docs-watch`](agent-context-anthropic-docs-watch/SKILL.md) | hosted workflow | `github-issue-reporter`; issues only, release notes stay with the release watch |
 | [`agent-context-instruction-drift`](agent-context-instruction-drift/SKILL.md) | hosted workflow, after its deterministic scan finds something | `agent-context-maintainer`; `github-issue-reporter` for a contradiction that needs a decision |
-| [`agent-context-dependabot-merge`](agent-context-dependabot-merge/SKILL.md) | hosted workflow, which only reports; a local session run on request lands the update | none; the "Dependabot merge" authorization of `claude-local.md` |
+| [`agent-context-dependabot-merge`](agent-context-dependabot-merge/SKILL.md) | local session run on request | none; the "Dependabot merge" authorization of `claude-local.md` |
 | `agent-context-pr-review-merge` (prompt [`.github/prompts/pr-review-merge.md`](../../.github/prompts/pr-review-merge.md), no directory here) | hosted workflow | `pr-reviewer`, then `review-follow-up`; the "Agent pull-request review and merge" authorization of [`claude-app.md`](../../docs/runtime-profiles/claude-app.md) |
 
 The pull requests that the issue, CI, improvement, release-watch, and instruction-drift tasks open are reviewed and merged by `agent-context-pr-review-merge`, whose one runner is its [hosted workflow](#github-actions-execution); the local setup never installs it.
@@ -73,7 +73,6 @@ daylight saving time, and run Monday through Friday, except the three weekly tas
 | CI red fixer | Every hour at :15, 08:15–17:15 | `agent-context-ci-red-fixer` |
 | Daily issue fixer | 12:00 | `daily-agent-context-issue-fixer` |
 | New issue fixer | No schedule: each issue opened or reopened | `agent-context-new-issue-fixer` |
-| [Dependabot merge](../../.github/workflows/dependabot-merge.yml) | 10:00 | `agent-context-dependabot-merge` |
 | Weekly agent release watch | Monday 11:00 | `agent-context-agent-release-watch` |
 | Weekly Anthropic docs watch | Tuesday 11:00 | `agent-context-anthropic-docs-watch` |
 | Weekly instruction drift | Wednesday 11:00 | `agent-context-instruction-drift`, only when `scripts/instruction_drift.py repo` reports a finding |
@@ -84,7 +83,7 @@ runs before the agent and starts it only when [`automation_gate.py`](../../scrip
 finds work: a new warning of the `main` checks or an owner issue labelled `documentation` (daily
 improvement), a failure of the current `main` head without an earlier attempt (CI red fixer), a
 list of eligible issues that no earlier run attempted (daily issue fixer), an eligible new issue (new
-issue fixer), a Dependabot update ready to land, or a pull request to review.
+issue fixer), or a pull request to review.
 The candidate is part of the agent job's name, so the Actions history records each attempt. A
 manual run ignores earlier attempts. When the gate cannot read GitHub, no agent starts. The gate
 is disabled together with the reusable runner.

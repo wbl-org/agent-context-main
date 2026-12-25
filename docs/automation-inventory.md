@@ -16,7 +16,6 @@ Hosted agent tasks share the `run-agent-task.yml` ceiling of 240 minutes and a c
 | `daily-improvement-pr.yml` | Weekdays at 14:30, manual. Find and address maintenance needs. | Shared ceiling and task concurrency. The gate needs a new check warning or a labelled backlog issue, and no open improvement PR. | No candidate, proposal, opened PR and disposition. |
 | `daily-issue-fixer.yml` | Weekdays at noon, manual. Catch open defects the event path missed. | Shared ceiling. The gate needs an eligible issue list that no earlier run attempted; the task chooses one issue. | Issue selected, skip reason and linked PR. |
 | `new-issue-fixer.yml` | Issue opened or reopened, manual. Address the supplied issue promptly. | Shared ceiling, issue-specific concurrency. The gate and the task check the common eligibility. | Issue selected, skip reason and linked PR. |
-| `dependabot-merge.yml` | Weekdays at 10:00, manual. Process eligible dependency PRs. | Shared ceiling. The gate needs a ready update without an earlier attempt; the task applies the standing Dependabot merge criteria. | Eligible PR reported for a local session to land, or the reason it is not eligible. |
 | `pr-review-merge.yml` | Weekdays at 16:30, manual. Review and integrate eligible agent PRs. | Shared ceiling. The gate needs an eligible PR; the prompt applies the scoped review and merge rules. | PR/head reviewed, verdict and merge outcome. |
 | `weekly-agent-release-watch.yml` | Monday 11:00, manual. Turn actionable release notes into follow-ups. | Shared ceiling. Skip covered changes and existing open PRs. | New releases checked and actionable PRs or issues. |
 | `weekly-anthropic-docs-watch.yml` | Tuesday 11:00, manual. Detect changes in watched documentation. | Shared ceiling. Compare snapshots, check open issues and advance only handled snapshots. | Pages changed, findings deduplicated and issues opened. |
@@ -43,7 +42,6 @@ The eight hosted task skill files map to the workflow rows above and inherit the
 | `agent-context-anthropic-docs-watch` | `weekly-anthropic-docs-watch.yml` |
 | `agent-context-ci-red-fixer` | `ci-red-fixer.yml` |
 | `agent-context-daily-improvement-pr` | `daily-improvement-pr.yml` |
-| `agent-context-dependabot-merge` | `dependabot-merge.yml` |
 | `agent-context-instruction-drift` | `weekly-instruction-drift.yml` |
 | `agent-context-new-issue-fixer` | `new-issue-fixer.yml` |
 | `daily-agent-context-issue-fixer` | `daily-issue-fixer.yml` |
@@ -70,7 +68,7 @@ Adopted on December 22, 2026. Every schedule stays: the gate removes agent start
 2. **Issue fixing:** the event path and the oldest-first catch-up path stay. Their gate and both task texts read one eligibility predicate, `automation_gate.py issues`. It also skips `local-agent-required`. The catch-up agent starts once per distinct list of eligible issues, so a list of requests it cannot fix does not start it every weekday. No claim closes the short gap between the catch-up agent's choice of an issue and its PR: New issue fixer is disabled on GitHub, so the paths cannot overlap now. Add the claim before enabling it again.
 3. **CI recovery:** one attempt per failing `main` head, read from the job history. A manual run is the explicit retry after a transient failure. The hourly schedule stays because an idle hour now costs one short read-only job.
 4. **Generated files and branches:** no change. The shared generator already skips a no-op, and the baseline does not show that the failed or skipped branch updates were redundant work. Preserve fresh-head reconciliation and bounded update attempts.
-5. **Watch and release jobs:** no change. Documentation snapshots and release notes produce different outcomes, and the drift task already has its deterministic scan. Dependabot merge and PR review and merge get the same gate as the other daily tasks.
+5. **Watch and release jobs:** no change. Documentation snapshots and release notes produce different outcomes, and the drift task already has its deterministic scan. PR review and merge gets the same gate as the other daily tasks.
 
 The hosted agents and this gate stay disabled until [runner isolation #226](https://github.com/wbl-org/agent-context/issues/226) allows them, so the saving is measurable only after that. Then compare agent starts, accepted PRs and estimated usage per scheduled opportunity with the measured baseline.
 
