@@ -24,6 +24,8 @@ the ``blockers`` that would stop or spoil a push of HEAD to the comparison
 reference, namely a failed fetch or no comparison reference, a branch behind
 it, nothing to push, an operation in progress or conflicts, a pre-push gate
 that ``core.hooksPath`` does not activate, missing approvals, the refusal the
+gate's commit-message check (``check_commit_messages``) would give a push of HEAD
+to ``--push-to``, else to the current branch, the refusal the
 gate's main-push checks (``main_push_checks()``: the signed-main and Linux-run
 checks) would give a push of HEAD to ``main`` of ``--remote`` (``--push-to
 main``, or HEAD on ``main`` without ``--push-to``), credential or
@@ -420,6 +422,32 @@ def main_push_refusals(root: Path, report: dict[str, object], remote: str, push_
     return refusals
 
 
+def commit_message_refusals(root: Path, report: dict[str, object], remote: str, push_to: str | None) -> list[str]:
+    """Return what the gate's commit-message check refuses for HEAD pushed to its destination of `remote`, as blockers.
+
+    The destination is `push_to`, else the current branch; a detached HEAD without `push_to` has none to check. The
+    check runs once per push URL of `remote`, as the pre-push hook runs it for every destination.
+    """
+    destination = push_to.removeprefix("refs/heads/") if push_to is not None else report["branch"]
+    gate = load_gate(root) if destination else None
+    check = getattr(gate, "check_commit_messages", None)
+    if check is None:
+        return []
+    head = str(report["head"])
+    current = git(root, "rev-parse", "--verify", "--quiet", f"refs/remotes/{remote}/{destination}^{{commit}}", check=False).stdout.strip()
+    update = f"HEAD {head} refs/heads/{destination} {current or '0' * len(head)}"
+    urls = git(root, "remote", "get-url", "--push", "--all", "--", remote, check=False).stdout.splitlines()
+    try:
+        with inside(root, gate):
+            for url in urls:
+                check(url, [update])
+    except GateFailure:
+        raise
+    except StateError as exc:
+        return [f"the push would be refused by the commit-messages check: {exc}"]
+    return []
+
+
 def push_preflight(root: Path, report: dict[str, object], remote: str = "origin", push_to: str | None = None) -> dict[str, object]:
     """Return whether HEAD can be pushed to the comparison reference, with every blocker found."""
     blockers: list[str] = []
@@ -455,6 +483,7 @@ def push_preflight(root: Path, report: dict[str, object], remote: str = "origin"
     if missing:
         blockers.append(f"{len(missing)} commit(s) lack an independent review approval: {', '.join(sha[:12] for sha in missing)}")
     if shas:
+        blockers.extend(commit_message_refusals(root, report, remote, push_to))
         blockers.extend(main_push_refusals(root, report, remote, push_to))
     findings = None
     try:
