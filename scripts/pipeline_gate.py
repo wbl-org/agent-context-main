@@ -79,7 +79,8 @@ PASSED_RE = re.compile(r"\b(pass|passed|ok|green|success|valid)\b", re.IGNORECAS
 # all-passed count such as "9/9", or no error, failure or violation.
 PASS_SIGNAL_RE = re.compile(
     r"(?<!\bnot )(?<!n't )(?<!\bnever )(?<!\b0 )(?<!-)"
-    r"\b(?:pass(?:ed|es|ing)?|ok|green|success(?:ful(?:ly)?)?|succeed(?:ed|s)?|valid|clean)\b(?!\s*[:=]\s*0\b)"
+    r"\b(?:pass(?:ed|es|ing)?|ok|green|success(?:ful(?:ly)?)?|succeed(?:ed|s)?|valid"
+    r"|(?<!:)clean(?=\s*(?:$|[.;,·()])))\b(?!\s*[:=]?\s*0(?!\w|\.\d))"
     r"|\bpassed\s*[:=]?\s*[1-9]"
     r"|\bexit(?:s|ed)?(?:\s+with)?(?:[ _-]?(?:code|status))?\s*[:=]?\s*0(?!\w|\.\d)"
     r"|\b(?P<count>[1-9]\d*)/(?P=count)\b"
@@ -103,14 +104,15 @@ FAILURE_TEXT_RE = re.compile(
     r"|\bexit(?:ed)?(?:\s+with)?(?:[ _-]?(?:code|status))?(?:\s*[:=]\s*|\s+)-?[1-9]\d*\b",
     re.IGNORECASE,
 )
-# The entry up to its last passed status; only a value after it, such as a `result`, can still report a failure.
-PASSED_STATUS_RE = re.compile(r"^.*·\s*status:\s*(?:pass(?:ed)?|success|succeeded|ok)\b[^·]*", re.IGNORECASE | re.DOTALL)
+# The text before the entry's last passed status, which decides over it; that value and any later one can still report
+# a failure.
+PASSED_STATUS_RE = re.compile(r"^.*·\s*(?=status:\s*(?:pass(?:ed)?|success|succeeded|ok)\b)", re.IGNORECASE | re.DOTALL)
 # A runner's "10 pass, 2 fail", "2 fail, 10 pass", "pass 10, fail 2" or "# fail 2", each capturing its fail count; the
 # last one of the entry is its result.
 RUNNER_COUNT_RE = re.compile(
-    r"\b\d+\s+pass(?:ed)?\s*[,;·]?\s*(\d+)\s+fail\b"
+    r"\b\d+\s+pass(?:ed)?[\s,;·(]*(?:\d+\s+skip(?:ped)?[\s,;·]*)?\b(\d+)\s+fail\b"
     r"|\b(\d+)\s+fail\s*[,;·]?\s*\d+\s+pass(?:ed)?\b"
-    r"|\bpass(?:ed)?:?\s+\d+\s*[,;·]?\s*fail:?\s+(\d+)\b"
+    r"|\bpass(?:ed)?:?\s+\d+[\s,;·ℹ]*fail:?\s+(\d+)\b"
     r"|#\s*fail\s+(\d+)\b",
     re.IGNORECASE,
 )
@@ -122,7 +124,7 @@ ZERO_COUNT_RE = re.compile(
 FAILURE_WORD_RE = re.compile(r"\b(?:failed|failures?|failing)\b", re.IGNORECASE)
 NO_FAILURE_RE = re.compile(
     r"\b(?:no|0|zero|without|not|never)\s+(?:\w+\s+)?(?:failed|failures?|failing)\b"
-    r"|\b(?:failed|failures?|errors)\s*[:=]\s*0\b",
+    r"|\b(?:failed|failures?|failing|errors)\s*[:=]\s*0\b",
     re.IGNORECASE,
 )
 # A failure the entry places before the fix or reports fixed, such as "the target test failed before the fix",
