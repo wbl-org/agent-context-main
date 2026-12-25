@@ -257,7 +257,7 @@ PNPM_WORKSPACE = "pnpm-workspace.yaml"
 PNPM_PACKAGES_RE = re.compile(r"""(?m)^(?:\{.*?)?["']?packages["']?[ \t]*:""")
 # Settings that name files the store fingerprint does not cover, whatever their value.
 PNPM_FILE_KEYS_RE = re.compile(r"patchedDependencies|pnpmfile", re.IGNORECASE)
-# What separates the words of a YAML line: spaces, quotes and flow punctuation.
+# What separates the words of a YAML line: spaces, quotes, `=` and flow punctuation.
 PNPM_SEPARATOR_RE = re.compile(r"""[\s"'{}\[\],=]+""")
 PNPM_VALUE_RE = re.compile(r":(?:\s|$)|\s+")
 
