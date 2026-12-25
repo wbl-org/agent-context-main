@@ -67,8 +67,9 @@ Decisions, one per dependency folder:
 - `already-linked`: the folder links to the complete entry.
 - `skip`: the `package.json` declares no dependency, or nothing shows the
   package is needed (name it with `--only`).
-- `blocked`: a `package.json` of the worktree declares `workspaces` (an install
-  there writes outside the package), the package takes a dependency from a
+- `blocked`: a `package.json` of the worktree declares `workspaces`, or a
+  tracked `pnpm-workspace.yaml` declares `packages` (an install there writes
+  outside the package), the package takes a dependency from a
   local path such as `file:` or `link:` (npm links it to the installing
   worktree's folder), or another process installs the entry
   (its lock is younger than three hours); nothing is changed.
@@ -248,9 +249,14 @@ def store_root(override: Path | None) -> Path:
     return (Path(configured) if configured else Path.home() / ".agent-deps").resolve()
 
 
+PNPM_WORKSPACE = "pnpm-workspace.yaml"
+# The top-level `packages` key that makes the file a workspace; without it the file only holds pnpm settings.
+PNPM_PACKAGES_RE = re.compile(r"""(?m)^(?:\{.*?)?["']?packages["']?[ \t]*:""")
+
+
 def tracked_paths(repository: Path) -> set[str]:
     """The tracked manifests and solution files of `repository`, as paths relative to its root."""
-    patterns = [f":(glob)**/{name}" for name in MANIFESTS]
+    patterns = [f":(glob)**/{name}" for name in (*MANIFESTS, PNPM_WORKSPACE)]
     # Visual Studio and NuGet treat these names without regard to case.
     patterns += [f":(glob,icase)**/{name}" for name in ("packages.*config", f"*{SOLUTION_SUFFIX}")]
     output = git(repository, "ls-files", "-z", "--", *patterns)
@@ -500,15 +506,28 @@ def resolve_entry(store_entry: Path, folder_name: str) -> Path:
 
 
 def workspace_packages(root: Path, tracked: set[str]) -> set[str]:
-    """Package directories of `root` whose tracked `package.json` declares `workspaces`."""
+    """The tracked files of `root` that declare a workspace: a `package.json` with `workspaces`, a pnpm
+    workspace file with `packages`. An unreadable pnpm workspace file is taken to declare one."""
     packages = set()
+    for path in tracked:
+        if path.rpartition("/")[2] != PNPM_WORKSPACE:
+            continue
+        try:
+            text = (root / path).read_text(encoding="utf-8-sig")
+        except FileNotFoundError:
+            continue
+        except (OSError, ValueError):
+            packages.add(path)
+            continue
+        if PNPM_PACKAGES_RE.search(text):
+            packages.add(path)
     for directory in package_directories(tracked):
         try:
             content = json.loads((root / directory / PACKAGE_MANIFEST).read_text(encoding="utf-8-sig"))
         except (OSError, ValueError):
             continue
         if isinstance(content, dict) and content.get("workspaces"):
-            packages.add(directory)
+            packages.add(relative(directory, PACKAGE_MANIFEST))
     return packages
 
 
@@ -524,7 +543,7 @@ def decide(worktree: Path, main: Path, store: Path, directory: str, tracked: set
     if not declares_dependencies(package / PACKAGE_MANIFEST):
         return decided(entry, "skip", "the package.json declares no dependency")
     if workspaces:
-        return decided(entry, "blocked", f"the package.json of {', '.join(workspaces)} declares workspaces; an install there writes outside the package, so this script never installs or links")
+        return decided(entry, "blocked", f"{', '.join(workspaces)}: declares workspaces; an install there writes outside the package, so this script never installs or links")
     if local := local_dependencies(package / PACKAGE_MANIFEST):
         return decided(entry, "blocked", f"the package.json takes {', '.join(local)} from a local path; npm links or unpacks it from the installing worktree's folder, so a shared store entry would hand other worktrees that copy, and this script never installs or links")
     command = install_command(directory, tracked, override)

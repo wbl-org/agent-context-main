@@ -559,6 +559,25 @@ class LinkWorktreeDependenciesTests(unittest.TestCase):
         self.assertEqual(self.installs(), [])
         self.assertFalse(self.worktree_folder.exists())
 
+    def test_a_pnpm_workspace_blocks_every_install(self):
+        (self.worktree / "pnpm-workspace.yaml").write_text("packages:\n  - tools\n", encoding="utf-8")
+        run_git(self.worktree, "add", "pnpm-workspace.yaml")
+
+        entry = self.folder(self.run_script("apply", code=1))
+
+        self.assertEqual(entry["decision"], "blocked")
+        self.assertIn("pnpm-workspace.yaml", entry["reason"])
+        self.assertEqual(self.installs(), [])
+        self.assertFalse(self.worktree_folder.exists())
+
+    def test_a_pnpm_settings_file_without_packages_blocks_nothing(self):
+        (self.worktree / "pnpm-workspace.yaml").write_text("onlyBuiltDependencies:\n  - esbuild\n", encoding="utf-8")
+        run_git(self.worktree, "add", "pnpm-workspace.yaml")
+
+        entry = self.folder(self.run_script("plan"))
+
+        self.assertNotEqual(entry["decision"], "blocked")
+
     def test_a_local_path_dependency_blocks_every_install(self):
         cases = [(spec, {"devDependencies": {"shared": spec}}) for spec in (
             "file:../shared", "link:./lib", "../shared", "portal:../shared", "/opt/shared", "~/shared", "C:\\shared",
