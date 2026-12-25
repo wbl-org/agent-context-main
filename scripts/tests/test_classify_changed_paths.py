@@ -121,6 +121,7 @@ class PathRuleTests(unittest.TestCase):
             ".github/workflows/publish-agent-context-release.yml",
             "scripts/lint_knowledge_base.py",
             "scripts/refresh_knowledge_index.py",
+            "scripts/commit_msg_hook.py",
             ".github/workflows/refresh-knowledge-index.yml",
             "setup/git-hooks/pre-push",
             "setup/git-hooks/pre-commit",

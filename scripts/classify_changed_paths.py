@@ -67,6 +67,7 @@ UPSTREAM_SENSITIVE_PATHS = frozenset(
         "scripts/publish_release.py",
         "scripts/publish_repository_projection.py",
         "scripts/refresh_knowledge_index.py",
+        "scripts/commit_msg_hook.py",
         "scripts/repository_identity.py",
         "scripts/review_approval.py",
         "scripts/run_checks.py",

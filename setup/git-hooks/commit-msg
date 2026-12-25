@@ -1,0 +1,17 @@
+#!/bin/sh
+# Agent Context commit message check (see setup/README.md): a commit whose
+# message the pre-push gate would refuse is refused here, before other commits
+# build on it (scripts/commit_msg_hook.py). The gate stays authoritative, so the
+# commit goes through when the check cannot run.
+repository_root=$(git rev-parse --show-toplevel) || exit 0
+script="$repository_root/scripts/commit_msg_hook.py"
+[ -f "$script" ] || exit 0
+for python in python3 python py; do
+    if command -v "$python" >/dev/null 2>&1 && "$python" --version >/dev/null 2>&1; then
+        "$python" -B "$script" "$1"
+        [ $? -eq 3 ] && exit 1
+        exit 0
+    fi
+done
+echo "Agent Context commit-msg: Python 3 was not found; the message was not checked." >&2
+exit 0

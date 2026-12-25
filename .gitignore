@@ -20,3 +20,4 @@ claude-mods/*/.claude-plugin/types/
 # Code indexes and benchmark caches are local and never staged.
 /.codegraph/
 /graphify-out/
+*.stackdump
