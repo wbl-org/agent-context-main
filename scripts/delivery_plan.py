@@ -39,7 +39,9 @@ field or value, and a full 40-character commit SHA in the new plan or handoff
 text. Neither edits a plan whose session status is already terminal.
 `--dry-run` runs every check and publishes nothing. The JSON report keeps the
 receipt and snapshot paths, so a candidate that a check or the publication
-refused stays inspectable in its snapshot.
+refused stays inspectable in its snapshot. It shows at most `INVENTORY_LIMIT`
+paths of each inventory list of the handoff check and counts the others in
+`omittedPaths`; `validate_local_handoff.py` prints them all.
 
 Usage:
   python scripts/delivery_plan.py record --plan logs/Development/<owner>__<repository>/<target>/plans/<run-id>/delivery-plan.md --row "review|pr-reviewer|subagent|Approved at 1a2b3c4d5e6f|<advisory comment link>" --state "Current stage=review"
@@ -116,6 +118,8 @@ WAIT_PATTERN = re.compile(rf"new session from handoff (?:{'|'.join(HANDOFF_PHASE
 COUNT_PATTERN = re.compile(r"[0-9]+")
 KEY_SEPARATORS = re.compile(r"[\s_-]+")
 TIME_FORMAT = "%Y-%m-%dT%H:%M:%SZ"
+# A client that cuts a long command output leaves no JSON that `finisher_check.py` can read as the close receipt.
+INVENTORY_LIMIT = 20
 
 
 class DeliveryPlanError(RuntimeError):
@@ -528,6 +532,16 @@ def plan_check(path: Path) -> dict[str, object]:
     return {"valid": result["valid"], "errors": result["errors"]}
 
 
+def bounded_inventory(result: dict[str, object]) -> dict[str, object]:
+    """`result` with each inventory list cut to `INVENTORY_LIMIT` paths, and the number left out of each cut list."""
+    inventory = result["inventory"]
+    omitted = {key: len(paths) - INVENTORY_LIMIT for key, paths in inventory.items() if len(paths) > INVENTORY_LIMIT}
+    if not omitted:
+        return result
+    shown = {key: paths[:INVENTORY_LIMIT] for key, paths in inventory.items()}
+    return {**result, "inventory": {**shown, "omittedPaths": omitted}}
+
+
 def handoff_check(
     root: Path,
     record_file: Path,
@@ -552,14 +566,16 @@ def handoff_check(
     try:
         target = target_checkout([record_file], target_root, command="close")
         if projection_dir:
-            return validate_handoff(root, record_file, base, includes, allow_unrelated, Path(projection_dir), target_root=target)
+            return bounded_inventory(
+                validate_handoff(root, record_file, base, includes, allow_unrelated, Path(projection_dir), target_root=target)
+            )
         with tempfile.TemporaryDirectory(prefix="delivery-plan-projection-", ignore_cleanup_errors=True) as temporary:
             result = validate_handoff(root, record_file, base, includes, allow_unrelated, Path(temporary), target_root=target)
     except (HandoffError, DevRunError, LifecycleError, OSError, ValueError) as error:
         return {"valid": False, "errors": [str(error)]}
     if isinstance(result.get("stateProjection"), dict):
         result["stateProjection"]["outputPath"] = None
-    return result
+    return bounded_inventory(result)
 
 
 def finish(store: EvidenceStore, evidence: dict, request: Request, report: dict, checks: dict, paths: list[str]) -> tuple[dict, int]:
