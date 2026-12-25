@@ -312,23 +312,24 @@ class MainRevertTests(TrivialMergeTestCase):
         self.assertEqual(self.in_clone(lambda: gate.losses(revert, "origin")), [f"undoes scripts/shared.py of {fix[:12]}"])
         gate._LOSS_SECONDS_SPENT = gate.LOSS_SECONDS
         self.assertEqual(self.in_clone(lambda: gate.losses(revert, "origin")), ["1 more path(s) were not checked"])
+        gate._LOSS_SECONDS_SPENT = 0.0
+        gate.time = Mock(monotonic=Mock(side_effect=[0, 0, 100, 100]))
+        self.assertEqual(self.in_clone(lambda: gate.losses(revert, "origin")), ["1 more path(s) were not checked"])
 
-    def test_a_rename_conflict_that_keeps_the_remote_name_drops_nothing(self):
-        self.approve_with(self.commit(self.clone, "docs/a.md", NUMBERED, "docs: a"), "--review", "light")
+    def test_an_ours_merge_that_drops_a_file_added_to_a_renamed_folder_needs_the_full_review(self):
+        for name in ("a", "b"):
+            self.commit(self.clone, f"scripts/old/{name}.py", f"{name} = 1\n" * 9, f"feat: {name}")
+        self.assertEqual(self.approve_with("--range", "origin/main..HEAD").returncode, 0)
         self.assert_pushed()
         self.git(self.other, "pull", "-q", "--no-rebase", "origin", "main")
-        for repository, name in ((self.clone, "docs/own.md"), (self.other, "docs/remote.md")):
-            self.git(repository, "mv", "docs/a.md", name)
-            self.git(repository, "commit", "-q", "-m", f"docs: rename to {name}")
-        self.git(self.other, "push", "-q", "origin", "main")
-        self.assertNotEqual(self.merge_remote().returncode, 0)
-        self.git(self.clone, "rm", "-q", "--cached", "docs/a.md", "docs/own.md")
-        (self.clone / "docs/own.md").unlink()
-        self.git(self.clone, "add", "-A")
-        self.git(self.clone, "commit", "-q", "--no-edit")
-        merge = self.head(self.clone)
-        self.assertEqual(self.status(merge)["tier"], "light")
-        self.assertNotIn("may drop", self.scope(merge))
+        self.git(self.clone, "mv", "scripts/old", "scripts/new")
+        self.git(self.clone, "commit", "-q", "-m", "refactor: move the folder")
+        self.approve(self.head(self.clone))
+        fix = self.publish_from_other("scripts/old/security_fix.py", "fixed = True\n", "fix: security")
+        merge = self.ours_merge()
+        self.assertEqual(self.status(merge)["tier"], "full")
+        self.assertIn("may drop scripts/new/security_fix.py", self.refused())
+        self.assertEqual(self.remote_main(), fix)
 
     def test_a_squash_of_an_approved_range_on_its_own_base_needs_no_new_review(self):
         self.commit(self.clone, "scripts/first.py", "first = 1\n", "feat: first")

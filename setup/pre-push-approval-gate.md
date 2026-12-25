@@ -25,7 +25,7 @@ The changed paths set each commit's review tier, which `brief --output` reports 
 
 ### Merges that drop work
 
-A merge that drops another parent's change needs the full review, even when the dropped paths are documentation; dropped `logs/**` paths alone need none. It drops a path that `git show --remerge-diff` shows it writing itself, or that `git merge-tree --write-tree` leaves in conflict, but that its first-parent diff does not list, as after `git merge -s ours` or a conflict resolved with `--ours`; a path that the merge holds as its other parent does loses nothing. A merge that Git cannot remerge, such as an octopus merge, needs the full review too. The brief lists each path a merge may drop and each other path it resolves itself, to check with `git show --remerge-diff`. An intended drop passes once that review approves it.
+A merge that drops another parent's change needs the full review, even when the dropped paths are documentation; dropped `logs/**` paths alone need none. It drops a path that `git show --remerge-diff` shows it writing itself, or that `git merge-tree --write-tree` leaves in conflict, but that its first-parent diff does not list, as after `git merge -s ours` or a conflict resolved with `--ours`. A rename conflict can list a name that lost nothing; that merge needs the full review too. A merge that Git cannot remerge, such as an octopus merge, needs the full review too. The brief lists each path a merge may drop and each other path it resolves itself, to check with `git show --remerge-diff`. An intended drop passes once that review approves it.
 
 ## What the gate refuses
 

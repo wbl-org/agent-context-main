@@ -308,9 +308,9 @@ def merge_drops(commit: str, parents: list[str], paths: list[str]) -> list[str] 
     automatic merge leaves in conflict (``merge_conflicts``), but that its
     first-parent diff (`paths`) does not list, keeps the first parent's version
     although the other side changed it, as ``git merge -s ours`` or a conflict
-    resolved with ``--ours`` does: the other side's change is lost. A path that
-    the merge holds as the other parent does, such as the old name of a file
-    both sides renamed, loses nothing and is not listed. An octopus
+    resolved with ``--ours`` does: the other side's change is lost. A rename
+    conflict can list a name that lost nothing, which costs a review rather than
+    risks a silent loss: Git may put a lost file under a name no parent has. An octopus
     merge, or a Git without ``--remerge-diff`` and ``merge-tree --write-tree``,
     cannot be remerged.
     """
@@ -319,12 +319,7 @@ def merge_drops(commit: str, parents: list[str], paths: list[str]) -> list[str] 
     if conflicts is None:
         return None
     listed = set(paths)
-    kept = [path for path in dict.fromkeys([*written, *conflicts]) if path not in listed]
-    if not kept:
-        return []
-    differing = git("diff", "--no-ext-diff", "--name-only", "--no-renames", "-z", parents[1], commit)
-    lost = set(_nul_paths(differing.stdout))
-    return [path for path in kept if path in lost]
+    return [path for path in dict.fromkeys([*written, *conflicts]) if path not in listed]
 
 
 def requires_approval(commit: str) -> bool:
@@ -1403,6 +1398,8 @@ def _losses(commit: str, remote: str, deadline: float) -> list[str]:
                 found.append(f"deletes {path}, last changed on the remote by {changes[0][:12]}")
             continue
         for index, change in enumerate(changes):
+            if time.monotonic() > deadline:
+                return found + unchecked(len(paths) - position)
             before, after = ids[2 + 2 * index], ids[3 + 2 * index]
             kept = change_kept(current, before, after)
             if kept:
