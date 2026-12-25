@@ -686,7 +686,21 @@ class GitStateTests(unittest.TestCase):
         self.approve(run_git(self.clone, "rev-parse", "HEAD"))
         self.assertTrue(self.state("--push-preflight", "--base", "origin/main", "--push-to", "task")["pushPreflight"]["ready"])
 
-    LINUX_RUN = "the push to main would be refused by the Linux-run check: "
+    def test_push_preflight_checks_commit_messages_for_every_push_url_and_only_with_the_check(self):
+        self.agent_context_main_push()
+        run_git(self.clone, "checkout", "-q", "-b", "task")
+        head = self.commit(self.clone, "scripts/x.py", "print(1)\n", "wip")
+        self.approve(head)
+        run_git(self.clone, "remote", "set-url", "--push", "origin", "https://example.com/other.git")
+        run_git(self.clone, "remote", "set-url", "--add", "--push", "origin", "https://github.com/wbl-org/agent-context.git")
+        blockers = self.state("--push-preflight", "--base", "origin/main", code=1)["pushPreflight"]["blockers"]
+        self.assertEqual(len(blockers), 1, blockers)
+        self.assertIn(head[:12], blockers[0])
+        gate = self.clone / "scripts" / "review_approval.py"
+        gate.write_text(gate.read_text(encoding="utf-8") + "\n\ndel check_commit_messages\n", encoding="utf-8")
+        self.assertTrue(self.state("--push-preflight", "--base", "origin/main")["pushPreflight"]["ready"])
+
+    LINUX_RUN ="the push to main would be refused by the Linux-run check: "
 
     def code_main_push(self, tampering: str) -> str:
         self.agent_context_main_push()
