@@ -3,7 +3,8 @@
 The verdict is the one of `review_approval.check_commit_messages`: it applies
 to a checkout with a push URL of Agent Context, skips a merge commit, and
 refuses a commit that changes a path needing review; a commit that changes only
-exempt paths, or none, gets a warning. An amend is judged on the paths of the
+exempt paths, or none, gets a warning. A `fixup!`, `squash!` or `amend!` commit
+is not judged, since `rebase --autosquash` folds it before the push. An amend is judged on the paths of the
 amended commit, a new commit on the staged ones. The pre-push gate stays
 authoritative, so a check that cannot run prints why and lets the commit through,
 and a case the hook cannot tell apart is judged the lenient way.
@@ -89,7 +90,8 @@ def amended_parents(root: Path) -> list[str] | None:
     author = (os.environ.get("GIT_AUTHOR_NAME"), os.environ.get("GIT_AUTHOR_EMAIL"))
     if author != (name, email) or os.environ.get("GIT_AUTHOR_DATE", "").removeprefix("@") != date:
         return None
-    if time.time() - int(date.split()[0]) <= AMBIGUOUS_SECONDS:
+    # A merge stays an amended merge, which is skipped.
+    if time.time() - int(date.split()[0]) <= AMBIGUOUS_SECONDS and len(parents.split()) < 2:
         return None
     return parents.split()
 
@@ -115,7 +117,7 @@ def check(root: Path, message_file: Path) -> int:
     messages = recorded_messages(root, message_file)
     # Git aborts an empty message itself; a reading without a subject cannot be the recorded one.
     messages = [message for message in messages if validate_commit_message.split_message(message)[0]]
-    if not messages:
+    if not messages or validate_commit_message.split_message(messages[0])[0].startswith(("fixup! ", "squash! ", "amend! ")):
         return 0
     amended = amended_parents(root)
     merging = git(root, "rev-parse", "--verify", "--quiet", "MERGE_HEAD", check=False).returncode == 0

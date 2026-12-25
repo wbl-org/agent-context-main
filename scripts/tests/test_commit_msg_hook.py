@@ -73,6 +73,22 @@ class CommitMessageHookTests(unittest.TestCase):
         self.assertIn(REFUSED, completed.stderr)
         self.assertIn(fragment, completed.stderr)
 
+    def test_a_fresh_merge_amended_with_a_staged_change_is_not_checked(self):
+        self.git("checkout", "-q", "-b", "work")
+        self.stage("docs/work.md", "work\n")
+        self.assert_accepted(self.commit("-m", "docs: work"))
+        self.git("checkout", "-q", "main")
+        self.git("merge", "-q", "--no-ff", "--no-edit", "work")
+        self.stage("docs/more.md", "more\n")
+        self.assert_accepted(self.commit("--amend", "--no-edit"))
+
+    def test_commits_meant_for_autosquash_are_not_checked(self):
+        self.stage("docs/guide.md", "guide\n")
+        self.assert_accepted(self.commit("-m", "docs: guide"))
+        for option in ("--fixup", "--squash"):
+            self.stage("docs/guide.md", option + "\n")
+            self.assert_accepted(self.commit(option, "HEAD", "--no-edit"))
+
     def assert_accepted(self, completed) -> None:
         self.assertEqual(completed.returncode, 0, completed.stderr)
         self.assertNotIn("Agent Context commit-msg", completed.stderr)
