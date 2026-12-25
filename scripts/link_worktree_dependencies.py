@@ -270,7 +270,8 @@ def pnpm_names_local_files(settings: str) -> bool:
             return True
         for token in PNPM_SEPARATOR_RE.split(line):
             value = token.strip().strip("\"'")
-            if LOCAL_SPEC.match(value) and ("://" not in value or value.startswith("file:")):
+            local = LOCAL_SPEC.match(value) or value.lower().endswith((".tgz", ".tar.gz", ".tar"))
+            if local and ("://" not in value or value.startswith("file:")):
                 return True
     return False
 
