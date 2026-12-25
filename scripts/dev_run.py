@@ -653,13 +653,10 @@ def record_errors(record: object, path: Path, index: dict[str, set[str]]) -> lis
     if not in_runs:
         errors.append("the record must sit in a runs directory")
     plan = record.get("planPath")
-    # A read-only analysis that changed nothing has no plan to name.
-    planless = ("planPath" in record and plan is None and record.get("mode") == "read-only"
-                and record.get("filesModified") == [] and record.get("commitsCreated") == [])
     match = PLAN_PATH_PATTERN.fullmatch(plan) if isinstance(plan, str) else None
-    if not planless and (match is None or not RUN_ID_RE.fullmatch(match.group(1))):
+    if match is None or not RUN_ID_RE.fullmatch(match.group(1)):
         errors.append("planPath must be plans/<run-id>/implementation-plan.md or review-plan.md")
-    elif not planless and in_runs and not (path.parent.parent / plan).is_file():
+    elif in_runs and not (path.parent.parent / plan).is_file():
         errors.append(f"planPath does not exist: {plan}")
     if in_runs:
         errors.extend(_target_errors(record.get("target"), path.parent.parent))
@@ -826,9 +823,7 @@ def check_fields(files: list[Path], root: Path) -> list[dict[str, object]]:
 def run_gate_errors(record: dict, path: Path, root: Path = CHECKOUT) -> list[str]:
     """The finalization gates of the valid run record at `path`, which `publish` and `delivery_plan.py close` share: its
     missing pipeline gates, and what its listed files and its commits in `root` change beyond its compact receipt."""
-    plan = record["planPath"]
-    receipt = [] if plan is None else receipt_record_errors(record, path.parent.parent / plan, root)
-    return [*gate_errors(record), *receipt]
+    return [*gate_errors(record), *receipt_record_errors(record, path.parent.parent / record["planPath"], root)]
 
 
 def check_gates(files: list[Path], results: list[dict[str, object]]) -> None:
@@ -867,12 +862,17 @@ def handoff_checkout(repository_root: str | None) -> Path:
     return CHECKOUT
 
 
-def checkout_repositories(directory: Path) -> list[str]:
-    """Each `owner/name` that a fetch or push URL of a remote of the checkout at `directory` names, `origin` first."""
+def remote_repositories(directory: Path) -> list[tuple[str, str]]:
+    """Each remote of the checkout at `directory` with the `owner/name` a fetch or push URL of it names, `origin` first."""
     lines = (_git_output(directory, "remote", "--verbose") or "").splitlines()
     remotes = sorted((line.split() for line in lines), key=lambda remote: remote[0] != "origin")
-    names = (origin_repository(remote[1]) for remote in remotes if len(remote) > 1)
-    return list(dict.fromkeys(name for name in names if name))
+    named = ((remote[0], origin_repository(remote[1])) for remote in remotes if len(remote) > 1)
+    return list(dict.fromkeys((remote, repository) for remote, repository in named if repository))
+
+
+def checkout_repositories(directory: Path) -> list[str]:
+    """Each `owner/name` that a remote of the checkout at `directory` names, `origin`'s first."""
+    return list(dict.fromkeys(repository for _, repository in remote_repositories(directory)))
 
 
 def target_checkout(files: list[Path], target_root: str | None, command: str = "publish") -> Path | None:

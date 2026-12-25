@@ -63,7 +63,7 @@ from pathlib import Path
 
 from classify_changed_paths import is_forbidden_tracked
 from compact_receipt import change_errors
-from dev_run import SHA_PATTERN, DevRunError, checkout_repositories, load_index, record_errors
+from dev_run import SHA_PATTERN, DevRunError, checkout_repositories, load_index, record_errors, remote_repositories
 from evidence_store import EvidenceError, blob_id, configured_store, logical_path, safe_file, snapshot_store_root
 from project_development_state import ProjectionError, render_target
 from repository_identity import AGENT_CONTEXT_REPOSITORY, same_repository
@@ -73,7 +73,6 @@ from script_helpers import is_untracked_worktree_path, run_git
 
 CHECKOUT = Path(__file__).resolve().parents[1]
 REMOTE_PERSISTENCE = "pending/delegated"
-MAIN_REF = "refs/remotes/origin/main"
 
 
 class HandoffError(RuntimeError):
@@ -147,17 +146,17 @@ def _branch_paths(root: Path, base_sha: str, head: object, refs: list[str]) -> s
     return _committed_paths(root, head, f"^{base_sha}", f"^{own[-1]}^@") if own else set()
 
 
-def merged_paths(root: Path, base_sha: str, pull_request: object, head: object = None) -> set[str]:
+def merged_paths(root: Path, base_sha: str, pull_request: object, head: object = None, repository: object = None) -> set[str]:
     """Paths that `pull_request` landed on a main branch and that still differ from `base_sha`.
 
     Its merge commit names the pull request in its subject, and since `base_sha`
-    it is in HEAD and on the first-parent chain of `origin/main` or of the
-    remote default branch that `origin/HEAD` names (`main_refs`): a merge inside
+    it is in HEAD and on the first-parent chain of a main branch of a remote
+    that names `repository`, else of `origin` (`main_refs`): a merge inside
     the pull request branch is not on it. A pull request that landed through an
     integration batch has no such merge, so the commits of its branch up to
     `head` count too. Without those refs nothing counts.
     """
-    refs = main_refs(root) if type(pull_request) is int else []
+    refs = main_refs(root, repository) if type(pull_request) is int else []
     if not refs:
         return set()
     subject = re.compile(rf"Merge pull request #{pull_request} from .*|.*\(#{pull_request}\)")
@@ -191,11 +190,25 @@ def _in_scope(path: str, scope: str | None) -> bool:
     return scope is not None and (path == scope or path.startswith(scope + "/"))
 
 
-def main_refs(root: Path) -> list[str]:
-    """The fetched remote branches a pull request merges into: the one `origin/HEAD` names, and `origin/main`, when they exist."""
-    named = git(root, "symbolic-ref", "--quiet", "refs/remotes/origin/HEAD", allowed=(0, 1, 128)).stdout.strip()
-    candidates = dict.fromkeys([named, MAIN_REF] if named.startswith("refs/remotes/origin/") else [MAIN_REF])
-    return [ref for ref in candidates if not git(root, "rev-parse", "--verify", "--quiet", ref, allowed=(0, 1)).returncode]
+def main_refs(root: Path, repository: object = None) -> list[str]:
+    """The fetched remote branches a pull request merges into, when they exist.
+
+    They are the branch `<remote>/HEAD` names and `<remote>/main` of each remote
+    that names `repository`, the run's target, so a fork checkout reads the
+    upstream's when that is the target. Without such a remote, those of `origin`.
+    """
+    remotes = [
+        remote
+        for remote, named in remote_repositories(root)
+        if isinstance(repository, str) and same_repository(named, repository)
+    ]
+    candidates: list[str] = []
+    for remote in dict.fromkeys(remotes or ["origin"]):
+        prefix = f"refs/remotes/{remote}/"
+        default = git(root, "symbolic-ref", "--quiet", f"{prefix}HEAD", allowed=(0, 1, 128)).stdout.strip()
+        candidates += [default] if default.startswith(prefix) else []
+        candidates.append(f"{prefix}main")
+    return [ref for ref in dict.fromkeys(candidates) if not git(root, "rev-parse", "--verify", "--quiet", ref, allowed=(0, 1)).returncode]
 
 
 def _relative(path: Path, root: Path) -> str:
@@ -368,7 +381,7 @@ def validate(
             expected |= modified
             source = record.get("sourceSnapshot")
             head = source.get("processedHead") if isinstance(source, dict) else None
-            changed |= merged_paths(work_root, checkout["base"], target.get("pullRequest"), head) & modified
+            changed |= merged_paths(work_root, checkout["base"], target.get("pullRequest"), head, target_repository) & modified
     # A local file proves persistence only when its exact bytes exist at the
     # receipt head and its path is inside the scope the publisher can accept.
     persisted = []

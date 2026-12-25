@@ -688,6 +688,23 @@ class LocalHandoffTests(unittest.TestCase):
         git(app, "update-ref", "refs/remotes/origin/main", "HEAD")
         self.assertEqual(["refs/remotes/origin/trunk", "refs/remotes/origin/main"], validate_local_handoff.main_refs(app))
 
+    def test_merges_count_on_the_remote_that_names_the_target_in_a_fork_checkout(self):
+        app, _, _, _ = self.application_run(["src/app.py"])
+        git(app, "remote", "set-url", "origin", "https://github.com/Contributor/app.git")
+        git(app, "remote", "add", "upstream", "https://github.com/Owner/app.git")
+        git(app, "update-ref", "refs/remotes/origin/main", "HEAD")
+        git(app, "update-ref", "refs/remotes/upstream/main", "HEAD")
+        self.assertEqual(["refs/remotes/upstream/main"], validate_local_handoff.main_refs(app, "Owner/app"))
+        self.assertEqual(["refs/remotes/origin/main"], validate_local_handoff.main_refs(app, "Owner/unnamed"))
+
+    def test_application_checkout_without_a_github_remote_is_refused(self):
+        app, run_path, _, store = self.application_run(["src/app.py"])
+        git(app, "remote", "remove", "origin")
+        with mock.patch.object(validate_local_handoff, "configured_store", return_value=store):
+            code, result, error = run(str(run_path), "--repository-root", str(self.root), "--base", self.base, "--target-root", str(app))
+        self.assertEqual((2, None), (code, result))
+        self.assertIn("is a checkout of no GitHub remote, not of the run's target Owner/app", error)
+
     def test_agent_context_run_refuses_a_target_root(self):
         store, receipt = self.evidence_snapshot(TARGET)
         with mock.patch.object(validate_local_handoff, "configured_store", return_value=store):
