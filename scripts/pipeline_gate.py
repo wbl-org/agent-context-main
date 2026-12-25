@@ -244,8 +244,9 @@ def _partial_pass(line: str) -> bool:
     counts = PARTIAL_PASS_RE.findall(PAST_COUNT_RE.sub(" ", line))
     # The skip field of an object entry belongs to its count only when the entry has one count.
     field = " ".join(match[0] for match in SKIP_FIELD_RE.finditer(line)) if len(counts) == 1 else ""
+    # Skips excuse the rest only of a run where something passed: with none, nothing ran.
     return any(
-        int(passed or other) + _excused(f"{skipped or other_skipped} {field}") < int(total or other_total)
+        not int(passed or other) or int(passed or other) + _excused(f"{skipped or other_skipped} {field}") < int(total or other_total)
         for passed, total, skipped, other, other_total, other_skipped in counts
     )
 

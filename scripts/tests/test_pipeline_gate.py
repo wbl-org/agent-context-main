@@ -415,6 +415,9 @@ class GateTests(unittest.TestCase):
         for entry in (
             {"command": "npm test", "result": "2/4 passed", "skipped": 1},
             "npm test: 2/4 passed, skipped 1",
+            {"command": "npm test", "result": "0/4 passed", "skipped": 4},
+            "npm test: 0/4 passed, 4 skipped",
+            "npm test: passed 0/4, 4 todo",
             {"command": "npm test", "result": "2/4 passed, 1 skipped", "skipped": 1},
             "npm test: 2/4 passed, 1 skipped, skipped: 1",
             "npm test: 2/4 passed, 1 skipped (skipped 1)",
