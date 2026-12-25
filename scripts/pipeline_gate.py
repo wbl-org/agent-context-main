@@ -131,7 +131,7 @@ RUNNER_COUNT_RE = re.compile(
 PARTIAL_PASS_RE = re.compile(
     r"(?<![\w./-])(?<!shard )(?<!attempt )(\d+)/(\d+)\s+(?:tests?\s+)?pass(?:ed|ing)?\b"
     r"(?!\s+before\s+the\s+(?:fix|change|correction))(?:[\s,;(]+(\d+)\s+skip(?:ped)?\b)?"
-    r"|\bpass(?:ed)?\s*[:=]?\s+(\d+)/(\d+)\b",
+    r"|\bpass(?:ed)?\s*[:=]?\s+(\d+)/(\d+)\b(?:[\s,;(]+(\d+)\s+skip(?:ped)?\b)?",
     re.IGNORECASE,
 )
 FAILED_RE = re.compile(r"\b(failed|skipped)\b", re.IGNORECASE)
@@ -174,7 +174,7 @@ ZERO_PASS_RE = re.compile(
     # "errors 0 passing" counts errors; "0 failed 0 passed" counts passes.
     r"(?<![\w./])(?<!(?<!\d )errors )(?<!(?<!\d )failures )(?<!(?<!\d )failed )0\s+(?:tests?\s+)?pass(?:ed|ing)?\b"
     # "passed: 0 errors" counts errors.
-    r"|\bpass(?:ed|ing)?\s*[:=]?\s*0(?:\.0+)?(?![\w/]|\.\d)(?!\s+(?:errors?|violations?|problems?|warnings?)\b)",
+    r"|\bpass(?:ed|ing)?\s*[:=]?\s*0(?:\.0+)?(?![\w/]|\.\d)(?!\s+(?:\w+\s+)?(?:errors?|failures?|violations?|problems?|warnings?|mismatch(?:es)?)\b)",
     re.IGNORECASE,
 )
 EXIT_KEY_RE = re.compile(r"exit_?(?:code|status)", re.IGNORECASE)
@@ -227,8 +227,8 @@ def _failed_count(line: str) -> bool:
 
 def _partial_pass(line: str) -> bool:
     return any(
-        int(passed or other or 0) + int(skipped or 0) < int(total or other_total or 0)
-        for passed, total, skipped, other, other_total in PARTIAL_PASS_RE.findall(PAST_COUNT_RE.sub(" ", line))
+        int(passed or other or 0) + int(skipped or other_skipped or 0) < int(total or other_total or 0)
+        for passed, total, skipped, other, other_total, other_skipped in PARTIAL_PASS_RE.findall(PAST_COUNT_RE.sub(" ", line))
     )
 
 

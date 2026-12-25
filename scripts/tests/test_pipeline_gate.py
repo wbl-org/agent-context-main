@@ -430,6 +430,11 @@ class GateTests(unittest.TestCase):
             "tSQLt: 3/4 passed, 1 skipped",
             "npm test shard 1/4 passed",
             "lint passed: 0 errors",
+            "tests passed 0 failures",
+            "npm test passed: 0 failures",
+            "tests passed 0 mismatches",
+            "tsc passed 0 type errors",
+            "tests passed 21/22, 1 skipped",
             "dotnet build passed 0 errors",
         ):
             with self.subTest(entry=entry):
