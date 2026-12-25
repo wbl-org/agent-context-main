@@ -228,6 +228,53 @@ class BaseMergeTests(unittest.TestCase):
                 self.assertIn(option, error)
 
 
+class UserMergeSettingsTests(unittest.TestCase):
+    def write(self, files: dict[str, str]) -> str:
+        for relative, text in files.items():
+            (self.root / relative).parent.mkdir(parents=True, exist_ok=True)
+            (self.root / relative).write_bytes(text.encode("utf-8"))
+        git(self.root, "add", "--all")
+        git(self.root, "commit", "--quiet", "-m", ", ".join(files))
+        return git(self.root, "rev-parse", "HEAD")
+
+    def test_a_user_merge_setting_does_not_make_a_conflicting_merge_a_base_merge(self):
+        sides = {
+            "merge.directoryRenames": ({"dir/a.txt": "a\n", "dir/b.txt": "b\n"}, {"dir/added.txt": "x\n"}, None),
+            "merge.renormalize": ({"f.txt": "one\r\ntwo\r\nthree\r\n"}, {".gitattributes": "*.txt text\n", "f.txt": "one\ntwo\nthree\n"}, {"f.txt": "one\r\nTWO\r\nthree\r\n"}),
+            "core.attributesFile": ({"f.txt": "base\n"}, {"f.txt": "work\n"}, {"f.txt": "main\n"}),
+        }
+        for setting in ("merge.directoryRenames=true", "merge.directoryRenames=false", "merge.renormalize=true", "core.attributesFile"):
+            with self.subTest(setting=setting):
+                temporary = tempfile.TemporaryDirectory()
+                self.addCleanup(temporary.cleanup)
+                self.root = Path(temporary.name)
+                git(self.root, "init", "--quiet", "-b", "main")
+                configure(self.root)
+                attributes = self.root / ".git" / "user-attributes"
+                attributes.write_text("*.txt merge=union\n", encoding="utf-8")
+                key, _, value = setting.partition("=")
+                base, work, main = sides[key]
+                self.write(base)
+                git(self.root, "checkout", "--quiet", "-b", "work")
+                expected = self.write(work)
+                git(self.root, "checkout", "--quiet", "main")
+                if main is None:
+                    git(self.root, "mv", "dir", "new")
+                    git(self.root, "commit", "--quiet", "-m", "move")
+                else:
+                    self.write(main)
+                git(self.root, "checkout", "--quiet", "work")
+                git(self.root, "config", key, value or str(attributes))
+                git(self.root, "merge", "--quiet", "--no-ff", "--no-edit", "main")
+                _, result, _ = run("--repository", str(self.root), "--expected", expected, "--current", "HEAD", "--base", "main")
+                self.assertFalse(result["baseMergeOnly"])
+
+    def test_the_merge_pins_match_the_review_gate(self):
+        import review_approval
+
+        self.assertEqual(verify_head_freshness.MERGE_CONFIG, review_approval.MERGE_CONFIG)
+
+
 class RemoteRefTests(unittest.TestCase):
     def setUp(self):
         self.temporary = tempfile.TemporaryDirectory()

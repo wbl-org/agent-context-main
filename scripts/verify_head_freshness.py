@@ -29,8 +29,11 @@ base in, as the Update Pull Request Branches workflow does. Each commit on the
 first-parent chain from the current head back to the expected commit must be a
 two-parent merge whose second parent is already in the base and whose tree is
 exactly the clean automatic merge of its parents (`git merge-tree
---write-tree`), so a merge with a resolved conflict or any other edit does not
-qualify. It does not change `fresh`: the head still moved.
+--write-tree`, with Git's default merge settings pinned as the review gate pins
+them, so the user's rename, directory-rename and renormalize settings and own
+attributes file cannot make a conflicting merge clean), so a merge with a
+resolved conflict or any other edit does not qualify. It does not change
+`fresh`: the head still moved.
 With `--base-ref <branch or full ref>`, read the live remote base after capturing
 the current head instead of using a potentially stale local base revision. The
 result also reports the pinned `baseCommit` SHA. Both refs use `--remote`.
@@ -70,6 +73,11 @@ NETWORK_TIMEOUT_SECONDS = script_helpers.NETWORK_GIT_TIMEOUT_SECONDS
 # GitHub's comparison lists at most 300 files and gives no total.
 COMPARE_FILE_LIMIT = 300
 COMPARE_RELATIONS = {"identical": "unchanged", "ahead": "advanced", "behind": "behind", "diverged": "diverged"}
+# The review gate's `MERGE_CONFIG` (`review_approval.py`), kept equal by a test: this script does not load the gate.
+MERGE_CONFIG = (
+    "-c", "merge.renames=true", "-c", "merge.renameLimit=7000", "-c", "merge.directoryRenames=conflict",
+    "-c", "merge.renormalize=false", "-c", "core.attributesFile=",
+)
 
 
 class FreshnessError(RuntimeError):
@@ -205,7 +213,7 @@ def merge_parents(root: Path, commit: str) -> list[str]:
 
 def clean_merge_tree(root: Path, first: str, second: str) -> str | None:
     """The tree of the automatic merge of two commits, or None when it conflicts."""
-    completed = script_helpers.run_git(root, "merge-tree", "--write-tree", first, second, error=FreshnessError, allowed=(0, 1))
+    completed = script_helpers.run_git(root, *MERGE_CONFIG, "merge-tree", "--write-tree", first, second, error=FreshnessError, allowed=(0, 1))
     if completed.returncode != 0:
         return None
     return completed.stdout.split("\n", 1)[0].strip()

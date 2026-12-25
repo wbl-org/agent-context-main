@@ -169,18 +169,25 @@ PATCH_LONG_LINE = 2_000
 # `core.attributesFile`, the default `core.bigFileThreshold` and `diff.default.binary=auto` (the driver of a path
 # without a `diff` attribute) keep the user's own attributes file, threshold or default driver from marking text files
 # binary or binary files text; the repository's attributes (`.gitattributes`, `.git/info/attributes`) and the diff
-# drivers they name, with the user's settings of those drivers, apply as in every Git command of that checkout. `git()` passes these settings and options to every `diff`, `show` and `diff-tree`, except the settings for
-# `--remerge-diff`, which merges again with the user's attributes as `merge-tree` does. Patch commands run without
-# `GIT_DIFF_OPTS`, which would override their context width.
-# The merges of `git merge-tree` and `git show --remerge-diff` read `merge.renameLimit`, which falls back to
-# `diff.renameLimit` (`-l` reaches only the diff), so a low limit leaves renames unfound and turns a clean merge into a
-# conflict. `git()` pins Git's default limit, and `merge.renames` (which Git 2.45's merge ignores) for any Git that reads
-# it, on every `merge-tree`, `diff`, `show` and `diff-tree`, so a user's rename detection and limit settings cannot
-# change which merge is clean (`merge.directoryRenames` is not pinned).
+# drivers they name, with the user's settings of those drivers, apply as in every Git command of that checkout.
+# `git()` passes these settings and options to every `diff`, `show` and `diff-tree`, except the settings for
+# `--remerge-diff`, which merges again as `merge-tree` does. Patch commands run without `GIT_DIFF_OPTS`, which would
+# override their context width.
+# The merges of `git merge-tree` and `git show --remerge-diff` follow the user's merge settings: `merge.renameLimit`
+# (which falls back to `diff.renameLimit`; `-l` reaches only the diff) leaves renames unfound, `merge.directoryRenames`
+# moves or keeps files that Git's default leaves in conflict, `merge.renormalize` hides line-ending conflicts, and a
+# `merge` attribute in the user's own attributes file picks a merge driver (`union`, `ours`, a configured one) that
+# resolves conflicts, so each can turn a conflicting merge clean or a clean one into a conflict. `git()` pins Git's
+# defaults (`merge.renames`, which Git 2.45's merge ignores, for any Git that reads it) and an empty
+# `core.attributesFile` on every `merge-tree`, `diff`, `show` and `diff-tree`. The repository's attributes still apply:
+# a merge driver they name keeps the user's settings of that driver (this repository's attributes name none).
 # A patch file also pins every other diff and log setting that changes its bytes to Git's defaults, among them the
 # default driver's hunk-header rule (Git's built-in one, as a pattern), and widens `--stat` so that no path name is cut.
 DIFF_CONFIG = ("-c", "core.attributesFile=", "-c", "core.bigFileThreshold=512m", "-c", "diff.default.binary=auto")
-MERGE_CONFIG = ("-c", "merge.renames=true", "-c", "merge.renameLimit=7000")
+MERGE_CONFIG = (
+    "-c", "merge.renames=true", "-c", "merge.renameLimit=7000", "-c", "merge.directoryRenames=conflict",
+    "-c", "merge.renormalize=false", "-c", "core.attributesFile=",
+)
 PATH_LIST_OPTIONS = ("--no-relative", "--ignore-submodules=none", "-O/dev/null", "-l1000", "--diff-algorithm=myers")
 PATCH_CONFIG = (
     *DIFF_CONFIG, "-c", "diff.suppressBlankEmpty=false", "-c", "core.abbrev=auto", "-c", "core.quotePath=true",
@@ -236,7 +243,7 @@ def git(*arguments: str, check: bool = True) -> subprocess.CompletedProcess:
     if arguments[:1] == ("merge-tree",):
         arguments = (*MERGE_CONFIG, *arguments)
     elif arguments[:1] in (("diff",), ("show",), ("diff-tree",)):
-        # --remerge-diff merges again, with the attributes that `merge-tree` reads.
+        # --remerge-diff merges again, with the settings that `merge-tree` reads.
         config = () if "--remerge-diff" in arguments else DIFF_CONFIG
         arguments = (*config, *MERGE_CONFIG, arguments[0], *PATH_LIST_OPTIONS, *arguments[1:])
     return COMMAND_HELPERS.run_git(None, *arguments, error=GateError, check=check)
