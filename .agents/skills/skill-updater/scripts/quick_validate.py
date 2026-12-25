@@ -20,6 +20,7 @@ import json
 import os
 import re
 import stat
+import subprocess
 import sys
 from pathlib import Path
 from typing import Iterable
@@ -105,6 +106,25 @@ def _is_temp(path: Path) -> bool:
         or path.suffix.lower() in TEMP_SUFFIXES
         or "__pycache__" in path.parts
     )
+
+
+def _ignored_bytecode(root: Path, files: list[Path]) -> set[Path]:
+    """The bytecode caches Git ignores; without Git or a repository, none."""
+    caches = {
+        path.relative_to(root).as_posix(): path
+        for path in files
+        if "__pycache__" in path.parts and path.suffix.lower() in {".pyc", ".pyo"}
+    }
+    if not caches:
+        return set()
+    try:
+        done = subprocess.run(
+            ["git", "check-ignore", "-z", "--stdin"], cwd=root, input="\0".join(caches).encode("utf-8"),
+            capture_output=True, check=False,
+        )
+    except OSError:
+        return set()
+    return {caches[name] for name in done.stdout.decode("utf-8", "replace").split("\0") if name in caches}
 
 
 def _local_references(skill_md: str) -> Iterable[str]:
@@ -361,10 +381,11 @@ def check_skill(skill_path: str | Path) -> tuple[list[str], list[str]]:
     if skill_entries != [root / "SKILL.md"]:
         errors.append("The folder must contain exactly one root SKILL.md entrypoint.")
 
+    ignored = _ignored_bytecode(root, files)
     for path in files:
         if is_link(path):
             errors.append(f"Symlinks and junctions are not allowed in packaged skills: {path.relative_to(root)}")
-        if _is_temp(path):
+        if _is_temp(path) and path not in ignored:
             errors.append(f"Temporary or generated file must be removed: {path.relative_to(root)}")
 
     skill_md_path = root / "SKILL.md"
