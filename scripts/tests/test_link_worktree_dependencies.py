@@ -598,6 +598,7 @@ class LinkWorktreeDependenciesTests(unittest.TestCase):
             "patchedDependencies:\n  a: patches/a.patch\n",
             "overrides:\n  shared: '../shared'\n",
             "overrides: {shared: vendor/shared.tgz}\n",
+            "pnpmfile: hooks.cjs\n",
         ):
             with self.subTest(settings):
                 self.pnpm_package(settings)
