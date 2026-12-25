@@ -11,7 +11,7 @@ uses. The tier is computed from the paths, never declared:
   that lists a glob, a directory, or a path that needs the full review;
 - `check` compares the receipt with what the run really changed. Run it before
   each commit and before the push;
-- `dev_run.py publish` and `validate_local_handoff.py` repeat it on the record's
+- `dev_run.py publish`, `delivery_plan.py close` and `validate_local_handoff.py` repeat it on the record's
   `filesModified` and commits, and on the handoff's changed paths.
 
 Every refusal has the same remedy: escalate to the full lifecycle, or, for an

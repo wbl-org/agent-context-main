@@ -77,14 +77,22 @@ TEST_RE = re.compile(
 PASSED_RE = re.compile(r"\b(pass|passed|ok|green|success|valid)\b", re.IGNORECASE)
 # The result a test entry must state: a pass word that is not negated or counted as zero, a zero exit code, an
 # all-passed count such as "9/9", or no error, failure or violation.
-PASS_SIGNAL_RE = re.compile(
+PASS_COUNT_OR_WORD = (
     r"(?<!\bnot )(?<!n't )(?<!\bnever )(?<!\b0 )(?<!-)"
     r"\b(?:pass(?:ed|es|ing)?|ok|green|success(?:ful(?:ly)?)?|succeed(?:ed|s)?|valid"
     r"|(?<!:)clean(?=\s*(?:$|[.;,·()])))\b(?!\s*[:=]?\s*0(?!\w|\.\d))"
     r"|\bpassed\s*[:=]?\s*[1-9]|(?<![\w./])[1-9]\d*\s+pass(?:ed|ing)?\b"
-    r"|\bexit(?:s|ed)?(?:\s+with)?(?:[ _-]?(?:code|status))?\s*[:=]?\s*0(?!\w|\.\d)"
     r"|\b(?P<count>[1-9]\d*)/(?P=count)\b"
-    r"|\b(?:0|zero|no)\s+(?:\w+\s+)?(?:errors?|failures?|violations?|problems?|mismatch(?:es)?)\b|\b0\s+failed\b"
+)
+ZERO_EXIT = r"\bexit(?:s|ed)?(?:\s+with)?(?:[ _-]?(?:code|status))?\s*[:=]?\s*0(?!\w|\.\d)"
+ZERO_EXIT_RE = re.compile(ZERO_EXIT, re.IGNORECASE)
+# With a zero pass count, only a pass word or a non-zero count states a pass: no error count does.
+ZERO_PASS_SIGNAL_RE = re.compile(PASS_COUNT_OR_WORD, re.IGNORECASE)
+PASS_SIGNAL_RE = re.compile(
+    PASS_COUNT_OR_WORD
+    + r"|"
+    + ZERO_EXIT
+    + r"|\b(?:0|zero|no)\s+(?:\w+\s+)?(?:errors?|failures?|violations?|problems?|mismatch(?:es)?)\b|\b0\s+failed\b"
     r"|\b(?:errors?|failures?|failed)\s*[:=]?\s*(?:0(?!\w|\.\d)|\[\s*\])",
     re.IGNORECASE,
 )
@@ -92,7 +100,7 @@ PASS_SIGNAL_RE = re.compile(
 # failure told in other words is missed, rather than a pass refused for the failure it describes.
 # A `status`, `result`, exit code or `fail` count of an object entry that is a failure.
 FAILURE_VALUE_RE = re.compile(
-    r"\bstatus:\s*(?:fail(?:s|ed|ure)?|errors?|errored|skipped)\s*(?:\(|\.(?!\w)|[;·]|$)|(?:^|·\s)(?:exit_?(?:code|status):\s-?|fail:\s)[1-9]",
+    r"\bstatus:\s*(?:fail(?:s|ed|ure)?|errors?|errored|skipped|[1-9]\d*\s+fails?|fail\s+[1-9]\d*)\s*(?:\(|\.(?!\w)|[;·]|$)|(?:^|·\s)(?:exit_?(?:code|status):\s-?|fail:\s)[1-9]",
     re.IGNORECASE,
 )
 # A failure or an error as a whole value ("npm test: FAIL"), a runner's capital FAIL other than a zero count or a
@@ -112,12 +120,14 @@ PASSED_STATUS_RE = re.compile(
 # A runner's "10 pass, 2 fail", "2 fail, 10 pass", "pass 10, fail 2" or "# fail 2", each capturing its fail count; the
 # last one of the entry is its result.
 RUNNER_COUNT_RE = re.compile(
-    r"\b\d+\s+pass(?:ed)?[\s,;·(]*(?:\d+\s+skip(?:ped)?[\s,;·]*)?\b(\d+)\s+fail\b"
+    r"\b\d+\s+pass(?:ed)?[\s,;·(]*(?:\d+\s+(?:skip(?:ped)?|todo)[\s,;·]*)*\b(\d+)\s+fail\b"
     r"|\b(\d+)\s+fail\s*[,;·]?\s*\d+\s+pass(?:ed)?\b"
     r"|\bpass(?:ed)?:?\s+\d+[\s,;·ℹ]*fail:?\s+(\d+)\b"
     r"|#\s*fail\s+(\d+)\b",
     re.IGNORECASE,
 )
+# "21/22 passed": some did not pass.
+PARTIAL_PASS_RE = re.compile(r"(?<![\w./-])(\d+)/(\d+)\s+pass(?:ed|ing)?\b", re.IGNORECASE)
 FAILED_RE = re.compile(r"\b(failed|skipped)\b", re.IGNORECASE)
 # A zero count of them is no failure and no skipped run: "0 failed", "skipped: 0".
 ZERO_COUNT_RE = re.compile(
@@ -155,7 +165,7 @@ TESTS_EXEMPT_RE = re.compile(
 )
 # "0 passed, 0 failed" ran nothing: with a zero pass count, a zero count of failures is no pass.
 ZERO_PASS_RE = re.compile(
-    r"(?<![\w./])0\s+pass(?:ed|ing)?\b|\bpass(?:ed|ing)?\s*[:=]?\s*0(?![\w/]|\.\d)", re.IGNORECASE
+    r"(?<![\w./])(?<!errors )(?<!failures )(?<!failed )0\s+pass(?:ed|ing)?\b|\bpass(?:ed|ing)?\s*[:=]?\s*0(?:\.0+)?(?![\w/]|\.\d)", re.IGNORECASE
 )
 EXIT_KEY_RE = re.compile(r"exit_?(?:code|status)", re.IGNORECASE)
 WAIVER_RE = re.compile(r"pipeline gate (regression|review|tests) waived\s*:\s*[^\s<]", re.IGNORECASE)
@@ -205,7 +215,9 @@ def _failed_count(line: str) -> bool:
 
 def _states_a_pass(line: str) -> bool:
     """Whether the entry states a passing result."""
-    return bool(PASS_SIGNAL_RE.search(ZERO_COUNT_RE.sub(" ", line) if ZERO_PASS_RE.search(line) else line))
+    if ZERO_PASS_RE.search(ZERO_EXIT_RE.sub(" ", line)):
+        return bool(ZERO_PASS_SIGNAL_RE.search(ZERO_COUNT_RE.sub(" ", line)))
+    return bool(PASS_SIGNAL_RE.search(line))
 
 
 def _did_not_pass(line: str) -> bool:
@@ -214,6 +226,7 @@ def _did_not_pass(line: str) -> bool:
     return bool(
         NOT_RUN_RE.search(line)
         or FAILURE_COUNT_RE.search(line)
+        or any(int(passed) < int(total) for passed, total in PARTIAL_PASS_RE.findall(PAST_COUNT_RE.sub(" ", line)))
         or FAILURE_WORD_RE.search(NO_FAILURE_RE.sub(" ", PAST_FAILURE_RE.sub(" ", line)))
         or (FAILED_RE.search(ZERO_COUNT_RE.sub(" ", line)) and not PASSED_RE.search(line))
         or FAILURE_VALUE_RE.search(line)

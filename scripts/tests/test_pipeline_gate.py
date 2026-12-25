@@ -395,6 +395,28 @@ class GateTests(unittest.TestCase):
         regression = pipeline_gate._lines([{"command": "regression-finder", "passed": 0}])
         self.assertFalse(pipeline_gate.regression_passed(regression))
 
+    def test_no_passing_test_partial_counts_and_bare_fail_counts_fail_the_tests(self):
+        for entry in (
+            "pytest: 0 passed, 0 errors",
+            {"command": "npm test", "passed": 0, "exitCode": 0},
+            {"command": "npm test", "status": "passed", "result": "2 fail"},
+            {"command": "npm test", "status": "passed", "result": "fail 2"},
+            "npm test: 10 pass, 1 todo, 2 fail",
+            "tSQLt: 21/22 passed",
+        ):
+            with self.subTest(entry=entry):
+                self.assertEqual(gates(record(validation=(REGRESSION, REVIEW, entry))), ["tests"])
+
+    def test_complete_counts_still_pass_the_tests(self):
+        for entry in (
+            "tSQLt: 22/22 passed",
+            "npm test: 10 pass, 1 todo, 0 fail",
+            "pytest: 3 passed, 0 errors",
+            "pytest: failed before the fix (21/22 passed), now 22/22 passed",
+        ):
+            with self.subTest(entry=entry):
+                self.assertEqual(gates(record(validation=(REGRESSION, REVIEW, entry))), [])
+
     def test_object_entries_are_read(self):
         lines = (
             {"command": "regression-finder (subagent)", "status": "passed", "details": "REGRESSION: NONE"},
