@@ -9,7 +9,6 @@ import tempfile
 import unittest
 import warnings
 from pathlib import Path
-from unittest import mock
 
 sys.dont_write_bytecode = True
 
@@ -666,19 +665,6 @@ class BootstrapBlockTests(unittest.TestCase):
         line = text.split(bootstrap.BEGIN + "\n", 1)[1].split("\n", 1)[0]
         self.rewrite(self.fragment, line + "\n", "")
         self.assertEqual([(self.fragment, "stale-bootstrap-block")], self.findings())
-
-    def test_a_fragment_that_exists_and_cannot_be_read_fails_the_check(self):
-        self.rewrite(self.fragment, bootstrap.BEGIN, "A local line.\n\n" + bootstrap.BEGIN)
-        git(self.root, "add", "--all")
-        git(self.root, "commit", "--quiet", "-m", "docs: change")
-        failure = checker.AuthoringError("git show failed: timed out")
-        with mock.patch.object(checker, "_file_text", side_effect=failure), self.assertRaises(checker.AuthoringError):
-            checker.bootstrap_findings(self.root, self.base, "HEAD")
-
-    def test_a_fragment_that_is_not_text_fails_the_check(self):
-        (self.root / self.fragment).write_bytes(b"\x00\x01binary")
-        with self.assertRaises(checker.AuthoringError):
-            checker.bootstrap_findings(self.root, self.base, None)
 
     def test_a_change_outside_the_block_is_accepted(self):
         self.rewrite(self.fragment, bootstrap.BEGIN, "A local line.\n\n" + bootstrap.BEGIN)

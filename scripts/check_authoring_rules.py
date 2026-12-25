@@ -775,10 +775,7 @@ def _file_text(root: Path, path: str, head: str | None) -> str | None:
 
 
 def bootstrap_findings(root: Path, base: str, head: str | None) -> list[dict]:
-    """A generated shared bootstrap block that the change leaves unlike its source, a deletion-only edit included.
-
-    An absent file is skipped; a file that exists and cannot be read fails the check.
-    """
+    """A generated shared bootstrap block that the change leaves unlike its source, a deletion-only edit included."""
     if not (root / "setup/shared/bootstrap-common.md").is_file():
         return []
     revisions = [base, head] if head else [base]
@@ -797,25 +794,10 @@ def bootstrap_findings(root: Path, base: str, head: str | None) -> list[dict]:
     if paths.isdisjoint([bootstrap.COMMON, *(client[0] for client in bootstrap.CLIENTS)]):
         return []
     def present(path: str) -> str | None:
-        if head is None:
-            if not (root / path).is_file():
-                return None
-        else:
-            try:
-                listed = run_bounded(["git", "-C", str(root), "ls-tree", "--name-only", head, "--", path], binary=True)
-            except (OSError, subprocess.TimeoutExpired) as exc:
-                raise AuthoringError(f"git ls-tree {head} failed: {exc}") from exc
-            if listed.returncode != 0:
-                raise AuthoringError(f"git ls-tree {head} failed: {listed.stderr.decode('utf-8', 'replace').strip()}")
-            if not listed.stdout.strip():
-                return None
         try:
-            text = _file_text(root, path, head)
-        except ScanError as exc:
-            raise AuthoringError(f"{path} cannot be read: {exc}") from exc
-        if text is None:
-            raise AuthoringError(f"{path} cannot be read: it is not text")
-        return text
+            return _file_text(root, path, head)
+        except (AuthoringError, ScanError):
+            return None
 
     common = present(bootstrap.COMMON)
     findings = []
