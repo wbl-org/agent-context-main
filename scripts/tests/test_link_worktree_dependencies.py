@@ -709,15 +709,17 @@ class LinkWorktreeDependenciesTests(unittest.TestCase):
     def test_an_install_linking_to_another_store_entry_is_never_complete(self):
         other = self.entry(self.run_script("plan")).parent / "root-0000000000000000" / "node_modules" / "left-pad"
         other.mkdir(parents=True)
-        for name in ("left-pad", "@scope/left-pad"):
-            with self.subTest(name=name):
+        elsewhere = self.store_root / "another-repository" / "root-0000000000000000" / "node_modules" / "left-pad"
+        elsewhere.mkdir(parents=True)
+        for name, target in (("left-pad", other), ("@scope/left-pad", other), ("left-pad", elsewhere)):
+            with self.subTest(name=name, target=target):
                 self.installer.write_text(
                     "import pathlib, sys\n"
                     f"sys.path.insert(0, {str(Path(links.__file__).parent)!r})\n"
                     "import link_worktree_dependencies as links\n"
                     f"link = pathlib.Path('node_modules', {name!r})\n"
                     "link.parent.mkdir(parents=True, exist_ok=True)\n"
-                    f"links.create_link(link, pathlib.Path({str(other)!r}))\n", encoding="utf-8")
+                    f"links.create_link(link, pathlib.Path({str(target)!r}))\n", encoding="utf-8")
 
                 entry = self.folder(self.run_script("apply", code=1))
 
@@ -725,7 +727,7 @@ class LinkWorktreeDependenciesTests(unittest.TestCase):
                 self.assertIn("outside its store entry", entry["error"])
                 self.assertFalse((Path(entry["storeEntry"]) / links.MARKER).exists())
                 self.assertFalse(links.is_link(self.worktree_folder))
-                self.assertTrue(other.is_dir())
+                self.assertTrue(target.is_dir())
 
     def test_failed_install_gives_the_worktree_its_own_folder_back(self):
         self.worktree_folder.mkdir()

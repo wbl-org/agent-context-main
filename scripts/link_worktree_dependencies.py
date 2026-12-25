@@ -78,8 +78,8 @@ the worktree tracks `package-lock.json` or `npm-shrinkwrap.json`, `yarn install
 --frozen-lockfile` or `pnpm install --frozen-lockfile` for their lock files,
 else `npm install --no-audit --no-fund --no-package-lock`, which never reads an
 ignored lock; `--install-command` replaces it and runs through the shell in the
-worktree's package folder. An install that links into another store entry fails
-and never completes its entry.
+worktree's package folder. An install whose top-level or scoped packages link
+into another store entry, of any repository, fails and never completes its entry.
 
 `store` lists the entries of each `--repository` checkout's repository and the
 folders that link to them, tracked or ignored, in every worktree of every
@@ -870,7 +870,7 @@ def install_entry(store: Path, worktree: Path, entry: dict) -> bool:
 
 def refuse_links_to_other_entries(store_entry: Path, folder: Path) -> None:
     """Refuse an installed `folder` whose packages link into the store outside their own entry."""
-    store = Path(os.path.realpath(store_entry.parent))
+    store = Path(os.path.realpath(store_entry.parent.parent))
     own = Path(os.path.realpath(store_entry))
     for child in folder.iterdir():
         for package in child.iterdir() if child.name.startswith("@") and not is_link(child) else (child,):
