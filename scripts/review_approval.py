@@ -180,7 +180,8 @@ PATCH_LONG_LINE = 2_000
 # (`union`, `ours`, a configured one) that resolves conflicts, so each can turn a conflicting merge clean or a clean one
 # into a conflict. `git()` pins Git's defaults (`merge.renames`, which Git 2.45's merge ignores, for any Git that reads
 # it), an empty `merge.default` and an empty `core.attributesFile` on every `merge-tree`, `diff`, `show` and
-# `diff-tree`. The repository's attributes still apply:
+# `diff-tree`. The system attributes file is not pinned (Git for Windows sets only `diff` attributes there), and
+# `ort` merges with its own diff algorithm whatever `diff.algorithm` says. The repository's attributes still apply:
 # a merge driver they name keeps the user's settings of that driver (this repository's attributes name none).
 # A patch file also pins every other diff and log setting that changes its bytes to Git's defaults, among them the
 # default driver's hunk-header rule (Git's built-in one, as a pattern), and widens `--stat` so that no path name is cut.
