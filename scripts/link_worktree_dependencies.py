@@ -16,7 +16,9 @@ package directory with `/` as `__` (`root` for the root) and `<fingerprint>`
 16 hex digits of a SHA-256 over the install command, `node --version`, and the
 name and bytes of each manifest the worktree tracks in that package:
 `package.json`, `package-lock.json`, `npm-shrinkwrap.json`, `yarn.lock`,
-`pnpm-lock.yaml`. An untracked (ignored) lock file never counts. An entry holds
+`pnpm-lock.yaml`. An untracked (ignored) lock file never counts. A pnpm install
+also counts and copies the nearest tracked `pnpm-workspace.yaml` at or above the
+package, and is blocked when that file names local files or patches. An entry holds
 copies of those manifests, its `node_modules`, and `.agent-deps.json` once its
 install completed; `.agent-deps.lock` exists while one process installs it.
 Each directory holding a tracked `.sln` whose listed projects have a tracked
@@ -252,6 +254,9 @@ def store_root(override: Path | None) -> Path:
 PNPM_WORKSPACE = "pnpm-workspace.yaml"
 # The top-level `packages` key that makes the file a workspace; without it the file only holds pnpm settings.
 PNPM_PACKAGES_RE = re.compile(r"""(?m)^(?:\{.*?)?["']?packages["']?[ \t]*:""")
+# Settings that make an install read files the store fingerprint does not cover: a local path spec or value, a patch
+# file or a pnpmfile.
+PNPM_LOCAL_RE = re.compile(r"""(?:file|link|portal):|patchedDependencies|pnpmfile|:[ \t]*["']?(?:\.{1,2}|~)?[/\\]""", re.IGNORECASE)
 
 
 def tracked_paths(repository: Path) -> set[str]:
@@ -432,13 +437,26 @@ def package_manifests(directory: str, tracked: set[str]) -> list[str]:
     return [name for name in MANIFESTS if relative(directory, name) in tracked]
 
 
-def fingerprint(package: Path, manifests: list[str], command: str, node: str) -> str:
+def pnpm_settings(directory: str, tracked: set[str]) -> str | None:
+    """The tracked pnpm workspace file an install in `directory` reads: the nearest one there or above it."""
+    parts = [] if directory == "." else directory.split("/")
+    for depth in range(len(parts), -1, -1):
+        path = relative("/".join(parts[:depth]) or ".", PNPM_WORKSPACE)
+        if path in tracked:
+            return path
+    return None
+
+
+def fingerprint(package: Path, manifests: list[str], command: str, node: str, settings: Path | None = None) -> str:
     digest = hashlib.sha256()
     for part in (f"command={command}", f"node={node}"):
         digest.update(part.encode("utf-8") + b"\0")
     for name in manifests:
         digest.update(name.encode("utf-8") + b"\0")
         digest.update((package / name).read_bytes() + b"\0")
+    if settings:
+        digest.update(PNPM_WORKSPACE.encode("utf-8") + b"\0")
+        digest.update(settings.read_bytes() + b"\0")
     return digest.hexdigest()[:FINGERPRINT_LENGTH]
 
 
@@ -548,7 +566,15 @@ def decide(worktree: Path, main: Path, store: Path, directory: str, tracked: set
         return decided(entry, "blocked", f"the package.json takes {', '.join(local)} from a local path; npm links or unpacks it from the installing worktree's folder, so a shared store entry would hand other worktrees that copy, and this script never installs or links")
     command = install_command(directory, tracked, override)
     manifests = package_manifests(directory, tracked)
-    store_entry = store / entry_name(directory, fingerprint(package, manifests, command, node))
+    pnpm = "pnpm" in command or "pnpm-lock.yaml" in manifests
+    settings = pnpm_settings(directory, tracked) if pnpm else None
+    if settings and not (worktree / settings).is_file():
+        settings = None
+    if settings:
+        if PNPM_LOCAL_RE.search((worktree / settings).read_text(encoding="utf-8-sig")):
+            return decided(entry, "blocked", f"{settings} names local files, such as a `file:` override or a patch; the store fingerprint does not cover them, so this script never installs or links")
+        entry["pnpmSettings"] = settings
+    store_entry = store / entry_name(directory, fingerprint(package, manifests, command, node, worktree / settings if settings else None))
     entry.update(installCommand=command, manifests=manifests, storeEntry=str(store_entry))
     return decide_link(entry, worktree, main, store_entry, named)
 
@@ -914,6 +940,8 @@ def fill_entry(store_entry: Path, worktree: Path, package: Path, name: str, entr
         refuse_links_to_other_entries(store_entry, store_entry / name)
     for manifest in entry.get("manifests", []):
         shutil.copyfile(package / manifest, store_entry / manifest)
+    if entry.get("pnpmSettings"):
+        shutil.copyfile(worktree / entry["pnpmSettings"], store_entry / PNPM_WORKSPACE)
     (store_entry / name / CONTENTS_MARKER).touch()
     marker = {
         "folder": name,

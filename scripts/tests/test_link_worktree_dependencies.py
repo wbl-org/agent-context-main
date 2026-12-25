@@ -578,6 +578,30 @@ class LinkWorktreeDependenciesTests(unittest.TestCase):
 
         self.assertNotEqual(entry["decision"], "blocked")
 
+    def pnpm_package(self, settings: str) -> None:
+        (self.worktree / "pnpm-lock.yaml").write_text("lockfileVersion: '9.0'\n", encoding="utf-8")
+        (self.worktree / "pnpm-workspace.yaml").write_text(settings, encoding="utf-8")
+        run_git(self.worktree, "add", "pnpm-lock.yaml", "pnpm-workspace.yaml")
+
+    def test_pnpm_settings_are_part_of_the_store_entry(self):
+        self.pnpm_package("onlyBuiltDependencies:\n  - esbuild\n")
+
+        first = self.entry(self.run_script("apply"))
+        self.assertEqual((first / "pnpm-workspace.yaml").read_text(encoding="utf-8"), "onlyBuiltDependencies:\n  - esbuild\n")
+        (self.worktree / "pnpm-workspace.yaml").write_text("nodeLinker: hoisted\n", encoding="utf-8")
+
+        self.assertNotEqual(self.entry(self.run_script("plan")), first)
+
+    def test_pnpm_settings_naming_local_files_block(self):
+        for settings in ("overrides:\n  shared: file:../shared\n", "patchedDependencies:\n  a: patches/a.patch\n", "overrides:\n  shared: ../shared\n"):
+            with self.subTest(settings):
+                self.pnpm_package(settings)
+
+                entry = self.folder(self.run_script("plan", code=1))
+
+                self.assertEqual(entry["decision"], "blocked")
+                self.assertIn("pnpm-workspace.yaml", entry["reason"])
+
     def test_a_local_path_dependency_blocks_every_install(self):
         cases = [(spec, {"devDependencies": {"shared": spec}}) for spec in (
             "file:../shared", "link:./lib", "../shared", "portal:../shared", "/opt/shared", "~/shared", "C:\\shared",
