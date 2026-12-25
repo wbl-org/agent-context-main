@@ -176,17 +176,18 @@ PATCH_LONG_LINE = 2_000
 # The merges of `git merge-tree` and `git show --remerge-diff` follow the user's merge settings: `merge.renameLimit`
 # (which falls back to `diff.renameLimit`; `-l` reaches only the diff) leaves renames unfound, `merge.directoryRenames`
 # moves or keeps files that Git's default leaves in conflict, `merge.renormalize` hides line-ending conflicts, and a
-# `merge` attribute in the user's own attributes file picks a merge driver (`union`, `ours`, a configured one) that
-# resolves conflicts, so each can turn a conflicting merge clean or a clean one into a conflict. `git()` pins Git's
-# defaults (`merge.renames`, which Git 2.45's merge ignores, for any Git that reads it) and an empty
-# `core.attributesFile` on every `merge-tree`, `diff`, `show` and `diff-tree`. The repository's attributes still apply:
+# `merge` attribute in the user's own attributes file, or `merge.default` for a path without one, picks a merge driver
+# (`union`, `ours`, a configured one) that resolves conflicts, so each can turn a conflicting merge clean or a clean one
+# into a conflict. `git()` pins Git's defaults (`merge.renames`, which Git 2.45's merge ignores, for any Git that reads
+# it), an empty `merge.default` and an empty `core.attributesFile` on every `merge-tree`, `diff`, `show` and
+# `diff-tree`. The repository's attributes still apply:
 # a merge driver they name keeps the user's settings of that driver (this repository's attributes name none).
 # A patch file also pins every other diff and log setting that changes its bytes to Git's defaults, among them the
 # default driver's hunk-header rule (Git's built-in one, as a pattern), and widens `--stat` so that no path name is cut.
 DIFF_CONFIG = ("-c", "core.attributesFile=", "-c", "core.bigFileThreshold=512m", "-c", "diff.default.binary=auto")
 MERGE_CONFIG = (
     "-c", "merge.renames=true", "-c", "merge.renameLimit=7000", "-c", "merge.directoryRenames=conflict",
-    "-c", "merge.renormalize=false", "-c", "core.attributesFile=",
+    "-c", "merge.renormalize=false", "-c", "merge.default=", "-c", "core.attributesFile=",
 )
 PATH_LIST_OPTIONS = ("--no-relative", "--ignore-submodules=none", "-O/dev/null", "-l1000", "--diff-algorithm=myers")
 PATCH_CONFIG = (

@@ -331,6 +331,7 @@ class UserMergeSettingsTests(RepositoryCase):
             "merge.directoryRenames": ({"dir/a.txt": "a\n", "dir/b.txt": "b\n"}, None, {"dir/added.txt": "x\n"}),
             "merge.renormalize": ({"f.txt": "one\r\ntwo\r\nthree\r\n"}, {".gitattributes": "*.txt text\n", "f.txt": "one\ntwo\nthree\n"}, {"f.txt": "one\r\nTWO\r\nthree\r\n"}),
             "core.attributesFile": ({"f.txt": "base\n"}, {"f.txt": "work\n"}, {"f.txt": "main\n"}),
+            "merge.default": ({"f.txt": "base\n"}, {"f.txt": "work\n"}, {"f.txt": "main\n"}),
         }
         key, _, value = setting.partition("=")
         base, work, main = sides[key]
@@ -360,6 +361,7 @@ class UserMergeSettingsTests(RepositoryCase):
             "merge.directoryRenames=false": ["dir/added.txt", "new/added.txt"],
             "merge.renormalize=true": ["f.txt"],
             "core.attributesFile": ["f.txt"],
+            "merge.default=union": ["f.txt"],
         }
         for setting, paths in written.items():
             with self.subTest(setting=setting):

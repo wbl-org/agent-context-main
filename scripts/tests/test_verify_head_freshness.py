@@ -242,8 +242,9 @@ class UserMergeSettingsTests(unittest.TestCase):
             "merge.directoryRenames": ({"dir/a.txt": "a\n", "dir/b.txt": "b\n"}, {"dir/added.txt": "x\n"}, None),
             "merge.renormalize": ({"f.txt": "one\r\ntwo\r\nthree\r\n"}, {".gitattributes": "*.txt text\n", "f.txt": "one\ntwo\nthree\n"}, {"f.txt": "one\r\nTWO\r\nthree\r\n"}),
             "core.attributesFile": ({"f.txt": "base\n"}, {"f.txt": "work\n"}, {"f.txt": "main\n"}),
+            "merge.default": ({"f.txt": "base\n"}, {"f.txt": "work\n"}, {"f.txt": "main\n"}),
         }
-        for setting in ("merge.directoryRenames=true", "merge.directoryRenames=false", "merge.renormalize=true", "core.attributesFile"):
+        for setting in ("merge.directoryRenames=true", "merge.directoryRenames=false", "merge.renormalize=true", "core.attributesFile", "merge.default=union"):
             with self.subTest(setting=setting):
                 temporary = tempfile.TemporaryDirectory()
                 self.addCleanup(temporary.cleanup)
