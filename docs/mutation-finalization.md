@@ -69,7 +69,7 @@ For a local-agent profile, preserve local changes and report the delegated remot
 
 Keep run records concise, immutable, and canonical. Include only volatile or completed execution evidence that should not force plan rewrites:
 
-- run ID, timestamps, workflow, mode, runtime profile, run-scoped `planPath`, and, when the runtime exposes it, the client `session` (`client` and `id`) that ran the run;
+- run ID, timestamps, workflow, mode, runtime profile, run-scoped `planPath` (`null` only in a `read-only` record with no modified file and no commit, so an analysis that changed no repository closes without a plan), and, when the runtime exposes it, the client `session` (`client` and `id`) that ran the run;
 - target plus source snapshot identities such as prior/current head, base, release/delta identity, Jira/review/CI timestamps when materially used, and the deterministic instruction fingerprint;
 - files or symbols inspected/modified when useful, repository mutations and commit SHAs already known, and optional ledger/acceptance identifiers;
 - validation actually run or explicit `not-run` limitations. When `repositoryStatus` is `repository-complete` and `commitsCreated` is not empty, `publish` refuses the record without these three `validation` lines:

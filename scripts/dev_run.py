@@ -653,10 +653,13 @@ def record_errors(record: object, path: Path, index: dict[str, set[str]]) -> lis
     if not in_runs:
         errors.append("the record must sit in a runs directory")
     plan = record.get("planPath")
+    # A read-only analysis that changed nothing has no plan to name.
+    planless = ("planPath" in record and plan is None and record.get("mode") == "read-only"
+                and record.get("filesModified") == [] and record.get("commitsCreated") == [])
     match = PLAN_PATH_PATTERN.fullmatch(plan) if isinstance(plan, str) else None
-    if match is None or not RUN_ID_RE.fullmatch(match.group(1)):
+    if not planless and (match is None or not RUN_ID_RE.fullmatch(match.group(1))):
         errors.append("planPath must be plans/<run-id>/implementation-plan.md or review-plan.md")
-    elif in_runs and not (path.parent.parent / plan).is_file():
+    elif not planless and in_runs and not (path.parent.parent / plan).is_file():
         errors.append(f"planPath does not exist: {plan}")
     if in_runs:
         errors.extend(_target_errors(record.get("target"), path.parent.parent))
@@ -823,7 +826,9 @@ def check_fields(files: list[Path], root: Path) -> list[dict[str, object]]:
 def run_gate_errors(record: dict, path: Path, root: Path = CHECKOUT) -> list[str]:
     """The finalization gates of the valid run record at `path`, which `publish` and `delivery_plan.py close` share: its
     missing pipeline gates, and what its listed files and its commits in `root` change beyond its compact receipt."""
-    return [*gate_errors(record), *receipt_record_errors(record, path.parent.parent / record["planPath"], root)]
+    plan = record["planPath"]
+    receipt = [] if plan is None else receipt_record_errors(record, path.parent.parent / plan, root)
+    return [*gate_errors(record), *receipt]
 
 
 def check_gates(files: list[Path], results: list[dict[str, object]]) -> None:
