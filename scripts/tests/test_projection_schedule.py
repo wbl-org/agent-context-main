@@ -15,6 +15,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts"))
 
 import projection_schedule
+import publish_repository_projection
 
 TARGET = "wbl-org/agent-context-main"
 WORKFLOW = "publish-derived-repositories.yml"
@@ -33,16 +34,34 @@ class FakeApi:
         return self.responses[endpoint]
 
 
+COMMITS = "commits?sha=main&per_page=100&page={}"
+PUBLISHER = publish_repository_projection._git_environment()
+PROJECTION_COMMITTER = (PUBLISHER["GIT_COMMITTER_NAME"], PUBLISHER["GIT_COMMITTER_EMAIL"])
+
+
+def listed(message, committer=PROJECTION_COMMITTER, parents=1, date="2026-12-24T10:00:00Z"):
+    return {"parents": [{}] * parents, "commit": {"message": message, "committer": {"name": committer[0], "email": committer[1], "date": date}}}
+
+
+def foreign(message="Merge pull request #1\n", date="2026-12-24T10:00:00Z"):
+    return listed(message, committer=("GitHub", "noreply@github.com"), parents=2, date=date)
+
+
+def target_list(*commits):
+    pages = [list(commits[start:start + 100]) for start in range(0, len(commits), 100)] or [[]]
+    return FakeApi({COMMITS.format(number): page for number, page in enumerate(pages, 1)})
+
+
 def target_with(message):
-    return FakeApi({"commits/main": {"commit": {"message": message}}})
+    return target_list(listed(message))
 
 
 def recorded(sha, profile="public"):
     return f"Project\n\nProjection-Source: {sha}\nProjection-Profile: {profile}\n"
 
 
-def source_with(*heads):
-    return FakeApi({RUNS: {"workflow_runs": [{"head_sha": head} for head in heads]}})
+def source_with(*heads, started="2026-12-24T09:00:00Z"):
+    return FakeApi({RUNS: {"workflow_runs": [{"head_sha": head, "run_started_at": started} for head in heads]}})
 
 
 class GateTests(unittest.TestCase):
@@ -83,6 +102,39 @@ class GateTests(unittest.TestCase):
         self.assertEqual(answer["publish"], True)
         self.assertEqual(answer["last"], "")
 
+    def test_a_foreign_head_reports_the_newest_projection_below_it(self):
+        target = target_list(foreign(), listed(recorded(OTHER)), listed(recorded("c" * 40)))
+        answer = self.decide(target, source_with())
+        self.assertEqual(answer, {"publish": True, "reason": "main changed since the last publication", "last": OTHER})
+
+    def test_a_foreign_head_recording_the_source_is_not_a_projection(self):
+        answer = self.decide(target_list(foreign(recorded(HEAD)), listed(recorded(OTHER))), source_with())
+        self.assertEqual(answer["publish"], True)
+        self.assertEqual(answer["last"], OTHER)
+
+    def test_a_foreign_head_newer_than_the_last_successful_run_is_published(self):
+        target = target_list(foreign(date="2026-12-24T10:00:00Z"), listed(recorded(HEAD)))
+        answer = self.decide(target, source_with(HEAD, started="2026-12-24T09:00:00Z"))
+        self.assertEqual(answer["publish"], True)
+        self.assertEqual(answer["last"], HEAD)
+
+    def test_a_foreign_head_older_than_the_last_successful_run_is_skipped(self):
+        target = target_list(foreign(date="2026-12-24T08:00:00Z"), listed(recorded(OTHER)))
+        answer = self.decide(target, source_with(HEAD, started="2026-12-24T09:00:00Z"))
+        self.assertEqual(answer["publish"], False)
+        self.assertEqual(answer["last"], OTHER)
+
+    def test_the_newest_projection_is_found_on_a_later_page(self):
+        target = target_list(*[foreign() for _ in range(100)], listed(recorded(OTHER)))
+        self.assertEqual(self.decide(target, source_with())["last"], OTHER)
+        self.assertEqual(target.calls, [COMMITS.format(1), COMMITS.format(2)])
+
+    def test_the_lookup_stops_after_its_page_bound(self):
+        commits = [foreign() for _ in range(100 * projection_schedule.LAST_SOURCE_PAGES)] + [listed(recorded(OTHER))]
+        target = target_list(*commits)
+        self.assertEqual(self.decide(target, source_with())["last"], "")
+        self.assertEqual(len(target.calls), projection_schedule.LAST_SOURCE_PAGES)
+
     def test_main_writes_step_outputs(self):
         with tempfile.TemporaryDirectory() as directory:
             output = Path(directory) / "output"
@@ -99,7 +151,7 @@ class GateTests(unittest.TestCase):
         with contextlib.redirect_stderr(io.StringIO()), contextlib.redirect_stdout(io.StringIO()):
             status = projection_schedule.main(
                 ["gate", "--source-sha", HEAD, "--target-repository", TARGET, "--profile", "public", "--workflow", WORKFLOW],
-                target=FakeApi({"commits/main": {}}),
+                target=FakeApi({COMMITS.format(1): [{}]}),
                 source=source_with(),
             )
         self.assertEqual(status, 2)
@@ -154,6 +206,15 @@ class PlanTests(unittest.TestCase):
         self.git("tag", "v1.1.0")
         head = self.commit("head")
         self.assertEqual(self.plan(head, last), {"sources": head, "tags": "", "held": ""})
+
+    def test_a_release_behind_a_foreign_target_head_is_published_and_mirrored(self):
+        last = self.commit("base")
+        release = self.commit("release")
+        self.git("tag", "v3.0.0")
+        head = self.commit("head")
+        target = target_list(foreign(), listed(recorded(last)))
+        answer = projection_schedule.gate(target, source_with(), source_sha=head, profile="public", workflow=WORKFLOW)
+        self.assertEqual(self.plan(head, answer["last"]), {"sources": f"{release} {head}", "tags": "v3.0.0", "held": ""})
 
     def test_without_a_recorded_source_only_main_is_published(self):
         self.commit("release")

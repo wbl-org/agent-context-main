@@ -2,11 +2,14 @@
 """Decide what a scheduled projection run publishes (docs/repository-projections.md).
 
 ``gate`` runs on a shallow checkout, before the full history, the App token and
-the publisher. It answers ``publish=false`` when the requested source commit
-is the one the derived repository's head records, or the head of the
+the publisher. It answers ``last``, the source of the newest projection commit
+on the derived ``main``, found with the publisher's rule, empty when none. It
+answers ``publish=false`` when the derived head is that projection commit and
+records the requested source, or when the requested source is the head of the
 workflow's last successful run on ``main``: a no-op publication leaves the
 target unchanged, so the run history is the only record that the commit was
-already checked. A manual dispatch follows the same rule. It also answers ``last``, the source the target head records, empty when none.
+already checked. A foreign derived head newer than that run is never a reason
+to skip. A manual dispatch follows the same rules.
 
 ``plan`` runs on the full history with tags. It lists the source commits to
 publish, oldest first: the commit of each release version tag that comes after
@@ -28,6 +31,7 @@ from __future__ import annotations
 
 import argparse
 import sys
+from datetime import datetime
 from pathlib import Path
 
 sys.dont_write_bytecode = True
@@ -43,12 +47,14 @@ from publish_repository_projection import (
     PublicationError,
     _git_text,
     _run_git,
+    is_projection_commit_fields,
     projection_source_sha,
 )
 from repository_identity import AGENT_CONTEXT_REPOSITORY, canonical_repository
 
 FULL_SHA_LENGTH = 40
 DEFAULT_MAX_REPLAY = 100
+LAST_SOURCE_PAGES = 10
 
 
 def gate(
@@ -59,17 +65,45 @@ def gate(
     profile: str,
     workflow: str,
 ) -> dict[str, str | bool]:
-    """Return whether the run publishes `source_sha`, why, and the source the target head records."""
-    head = target.get(f"commits/{DEFAULT_BRANCH}")
-    message = str(head["commit"]["message"]).rstrip("\n") + "\n"
-    last = projection_source_sha(message, profile) or ""
-    if last == source_sha:
+    """Return whether the run publishes `source_sha`, why, and the last source the target projected."""
+    last, foreign_head_date = last_projected_source(target, profile)
+    if foreign_head_date is None and last == source_sha:
         return {"publish": False, "reason": "the target already holds this source", "last": last}
     runs = source.get(f"actions/workflows/{workflow}/runs?branch={DEFAULT_BRANCH}&status=success&per_page=1")
     previous = runs["workflow_runs"]
     if previous and previous[0]["head_sha"] == source_sha:
-        return {"publish": False, "reason": "the last successful run already checked this source", "last": last}
+        if foreign_head_date is None or _instant(previous[0]["run_started_at"]) > _instant(foreign_head_date):
+            return {"publish": False, "reason": "the last successful run already checked this source", "last": last}
+        return {"publish": True, "reason": "the target head is a foreign commit newer than the last successful run", "last": last}
     return {"publish": True, "reason": "main changed since the last publication", "last": last}
+
+
+def _instant(value: str) -> datetime:
+    return datetime.fromisoformat(value.replace("Z", "+00:00"))
+
+
+def last_projected_source(target: GitHubApi, profile: str) -> tuple[str, str | None]:
+    """Return the source of the newest projection commit on the target's main, and the head's date when it is foreign.
+
+    The publisher's rule (``_last_projected_source``) read from the commit list, newest first, for at
+    most `LAST_SOURCE_PAGES` pages: projection commits form one chain, so the first one listed is the
+    newest. The source is empty when no projection commit of `profile` is found; the date is the head's
+    committer date, ``None`` when the head is itself a projection commit.
+    """
+    head_date: str | None = None
+    for page in range(1, LAST_SOURCE_PAGES + 1):
+        commits = target.get(f"commits?sha={DEFAULT_BRANCH}&per_page=100&page={page}")
+        for item in commits:
+            commit = item["commit"]
+            message = str(commit["message"]).rstrip("\n") + "\n"
+            fields = (len(item["parents"]), commit["committer"]["name"], commit["committer"]["email"], message, profile)
+            if is_projection_commit_fields(*fields):
+                return projection_source_sha(message, profile) or "", head_date
+            if head_date is None:
+                head_date = str(commit["committer"]["date"])
+        if len(commits) < 100:
+            break
+    return "", head_date
 
 
 def _is_ancestor(source_root: Path, ancestor: str, descendant: str) -> bool:

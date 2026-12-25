@@ -1313,14 +1313,26 @@ def _is_projection_commit(repository_root: Path, commit_sha: str, profile: str) 
         for match in (COMMITTER_HEADER_PATTERN.fullmatch(line) for line in header_lines)
         if match is not None
     ]
+    return len(committers) == 1 and is_projection_commit_fields(
+        parent_count,
+        committers[0]["name"],
+        committers[0]["email"],
+        message.decode("utf-8", errors="replace"),
+        profile,
+    )
+
+
+def is_projection_commit_fields(
+    parent_count: int, committer_name: str, committer_email: str, message: str, profile: str
+) -> bool:
+    """Apply the projection-commit rule of `_is_projection_commit` to already parsed commit fields."""
+
     environment = _git_environment()
     return (
         parent_count <= 1
-        and len(committers) == 1
-        and committers[0]["name"] == environment["GIT_COMMITTER_NAME"]
-        and committers[0]["email"] == environment["GIT_COMMITTER_EMAIL"]
-        and projection_source_sha(message.decode("utf-8", errors="replace"), profile)
-        is not None
+        and committer_name == environment["GIT_COMMITTER_NAME"]
+        and committer_email == environment["GIT_COMMITTER_EMAIL"]
+        and projection_source_sha(message, profile) is not None
     )
 
 
