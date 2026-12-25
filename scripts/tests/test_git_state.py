@@ -738,6 +738,21 @@ class GitStateTests(unittest.TestCase):
         self.assertTrue(self.state("--fetch", "--push-preflight", "--base", "origin/main")["pushPreflight"]["ready"])
         run_git(self.clone, "rev-parse", "--verify", "refs/remotes/origin/task")
 
+    def test_push_preflight_reads_the_destination_at_the_push_url(self):
+        self.agent_context_main_push()
+        pushed = self.base / "pushed.git"
+        run_git(self.base, "clone", "-q", "--bare", str(self.remote), str(pushed))
+        other = self.other_clone()
+        run_git(other, "checkout", "-q", "-b", "task")
+        self.commit(other, "docs/other.md", "other\n", "docs: other")
+        run_git(other, "push", "-q", str(pushed), "task")
+        run_git(self.clone, "config", "remote.origin.pushurl", str(pushed))
+        run_git(self.clone, "checkout", "-q", "-b", "task")
+        self.approve(self.commit(self.clone, "docs/guide.md", "guide\n", "docs: guide"))
+        blockers = self.state("--fetch", "--push-preflight", "--base", "origin/main", code=1)["pushPreflight"]["blockers"]
+        self.assertEqual(len(blockers), 1, blockers)
+        self.assertTrue(blockers[0].startswith("the push would be refused by the ref-update check: "), blockers)
+
     def test_push_preflight_blocks_a_lease_another_session_holds_and_names_the_session_checked(self):
         self.agent_context_main_push()
         run_git(self.clone, "checkout", "-q", "-b", "task")
