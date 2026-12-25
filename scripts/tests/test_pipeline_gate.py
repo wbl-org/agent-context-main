@@ -415,6 +415,10 @@ class GateTests(unittest.TestCase):
         for entry in (
             {"command": "npm test", "result": "2/4 passed", "skipped": 1},
             "npm test: 2/4 passed, skipped 1",
+            {"command": "npm test", "result": "2/4 passed, 1 skipped", "skipped": 1},
+            "npm test: 2/4 passed, 1 skipped, skipped: 1",
+            "npm test: 2/4 passed, 1 skipped (skipped 1)",
+            {"command": "npm test", "result": "3/4 passed", "details": "e2e 3/4 passed", "skipped": 1},
             {"command": "npm test", "passed": 0.0},
         ):
             with self.subTest(entry=entry):

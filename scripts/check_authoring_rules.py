@@ -808,9 +808,12 @@ def bootstrap_findings(root: Path, base: str, head: str | None) -> list[dict]:
             if not listed.stdout.strip():
                 return None
         try:
-            return _file_text(root, path, head)
+            text = _file_text(root, path, head)
         except ScanError as exc:
             raise AuthoringError(f"{path} cannot be read: {exc}") from exc
+        if text is None:
+            raise AuthoringError(f"{path} cannot be read: it is not text")
+        return text
 
     common = present(bootstrap.COMMON)
     findings = []

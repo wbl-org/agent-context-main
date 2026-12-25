@@ -137,7 +137,8 @@ PARTIAL_PASS_RE = re.compile(
     re.IGNORECASE,
 )
 # The `skipped: 1` or `todo: 1` of an object entry.
-SKIP_FIELD_RE = re.compile(r"(?:^|·\s)(?:skipped|todo):\s*(\d+)(?=\s*(?:·|$))", re.IGNORECASE)
+SKIP_FIELD_RE = re.compile(r"(?:^|·\s)(?:skipped|todo):\s*\d+(?=\s*(?:·|$))", re.IGNORECASE)
+SKIP_MENTION_RE = re.compile(r"(?:(\d+)\s+)?\b(skip(?:ped)?|todo)\b(?(1)|\s*[:=]?\s*(\d+))", re.IGNORECASE)
 FAILED_RE = re.compile(r"\b(failed|skipped)\b", re.IGNORECASE)
 # A zero count of them is no failure and no skipped run: "0 failed", "skipped: 0".
 ZERO_COUNT_RE = re.compile(
@@ -229,11 +230,23 @@ def _failed_count(line: str) -> bool:
     return bool(counts) and any(int(count or 0) for count in counts[-1])
 
 
+def _excused(mentions: str) -> int:
+    """The tests that these mentions excuse: the largest skip count plus the largest todo count, so that one said twice
+    counts once."""
+    largest = {}
+    for before, kind, after in SKIP_MENTION_RE.findall(mentions):
+        kind = kind[:4].lower()
+        largest[kind] = max(largest.get(kind, 0), int(before or after))
+    return sum(largest.values())
+
+
 def _partial_pass(line: str) -> bool:
-    field = sum(map(int, SKIP_FIELD_RE.findall(line)))
+    counts = PARTIAL_PASS_RE.findall(PAST_COUNT_RE.sub(" ", line))
+    # The skip field of an object entry belongs to its count only when the entry has one count.
+    field = " ".join(match[0] for match in SKIP_FIELD_RE.finditer(line)) if len(counts) == 1 else ""
     return any(
-        int(passed or other) + field + sum(map(int, re.findall(r"\d+", skipped or other_skipped))) < int(total or other_total)
-        for passed, total, skipped, other, other_total, other_skipped in PARTIAL_PASS_RE.findall(PAST_COUNT_RE.sub(" ", line))
+        int(passed or other) + _excused(f"{skipped or other_skipped} {field}") < int(total or other_total)
+        for passed, total, skipped, other, other_total, other_skipped in counts
     )
 
 
