@@ -159,7 +159,7 @@ class BaseMergeTests(unittest.TestCase):
         return sha
 
     def merge_main(self) -> str:
-        git(self.root, *(("-c", "merge.default=") if key == "merge..driver" else ()), "merge", "--quiet", "--no-ff", "--no-edit", "main")
+        git(self.root, "merge", "--quiet", "--no-ff", "--no-edit", "main")
         return git(self.root, "rev-parse", "HEAD")
 
     def check(self, *arguments: str) -> tuple[int, dict | None, str]:

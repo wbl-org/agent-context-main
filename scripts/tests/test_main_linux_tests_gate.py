@@ -245,7 +245,7 @@ class CleanMergeTests(RepositoryCase):
         self.commit("b.txt", "b\n")
         self.run_git("checkout", "-q", "main")
         self.commit("c.txt", "c\n")
-        self.run_git(*(("-c", "merge.default=") if key == "merge..driver" else ()), "merge", "-q", "--no-ff", "--no-edit", "work")
+        self.run_git("merge", "-q", "--no-ff", "--no-edit", "work")
         clean = self.run_git("rev-parse", "HEAD")
         self.run_git("reset", "-q", "--hard", "HEAD~1")
         self.run_git("merge", "-q", "--no-ff", "--no-commit", "work")
@@ -309,7 +309,7 @@ class MergeRenameSettingsTests(RepositoryCase):
                 for name, word in (("a.txt", "alpha"), ("c.txt", "gamma")):
                     Path(self.root, name).write_text(numbered.replace("line", word).replace(f"{word} 19\n", "edited\n"), encoding="utf-8")
                 self.run_git("commit", "-q", "-a", "-m", "edit")
-                self.run_git(*(("-c", "merge.default=") if key == "merge..driver" else ()), "merge", "-q", "--no-ff", "--no-edit", "work")
+                self.run_git("merge", "-q", "--no-ff", "--no-edit", "work")
                 merge = self.run_git("rev-parse", "HEAD")
                 self.run_git("config", key, value)
                 with contextlib.chdir(self.root):
