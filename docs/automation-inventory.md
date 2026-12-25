@@ -34,7 +34,7 @@ Hosted agent tasks share the `run-agent-task.yml` ceiling of 240 minutes and a c
 
 ## Task definitions
 
-The eight hosted task skill files map to the workflow rows above and inherit their triggers and bounds.
+The seven hosted task skill files map to the workflow rows above and inherit their triggers and bounds.
 
 | Task skill | Workflow file |
 | --- | --- |
