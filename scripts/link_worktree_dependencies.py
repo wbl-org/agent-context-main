@@ -76,8 +76,10 @@ Decisions, one per dependency folder:
 Every deletion and install refuses a path that is, or lies under, a link. The install command is `npm ci` when
 the worktree tracks `package-lock.json` or `npm-shrinkwrap.json`, `yarn install
 --frozen-lockfile` or `pnpm install --frozen-lockfile` for their lock files,
-else `npm install --no-audit --no-fund`; `--install-command` replaces it and
-runs through the shell in the worktree's package folder.
+else `npm install --no-audit --no-fund --no-package-lock`, which never reads an
+ignored lock; `--install-command` replaces it and runs through the shell in the
+worktree's package folder. An install that links into another store entry fails
+and never completes its entry.
 
 `store` lists the entries of each `--repository` checkout's repository and the
 folders that link to them, tracked or ignored, in every worktree of every
@@ -162,7 +164,8 @@ INSTALL_COMMANDS = (
     ("yarn.lock", "yarn install --frozen-lockfile"),
     ("pnpm-lock.yaml", "pnpm install --frozen-lockfile"),
 )
-DEFAULT_INSTALL_COMMAND = "npm install --no-audit --no-fund"
+# npm would read an ignored lock left in the worktree and leave out what it places elsewhere.
+DEFAULT_INSTALL_COMMAND = "npm install --no-audit --no-fund --no-package-lock"
 STORE_ENVIRONMENT = "AGENT_DEPS_ROOT"
 MARKER = ".agent-deps.json"
 CONTENTS_MARKER = ".agent-deps-complete"
@@ -865,6 +868,17 @@ def install_entry(store: Path, worktree: Path, entry: dict) -> bool:
     raise LinkError("no store entry for these manifests can be locked and cleared; stop the processes holding their files, then rerun: " + "; ".join(busy))
 
 
+def refuse_links_to_other_entries(store_entry: Path, folder: Path) -> None:
+    """Refuse an installed `folder` whose packages link into the store outside their own entry."""
+    store = Path(os.path.realpath(store_entry.parent))
+    own = Path(os.path.realpath(store_entry))
+    for child in folder.iterdir():
+        for package in child.iterdir() if child.name.startswith("@") and not is_link(child) else (child,):
+            target = Path(os.path.realpath(package))
+            if is_link(package) and target.is_relative_to(store) and not target.is_relative_to(own):
+                raise LinkError(f"{package} links to {target}, outside its store entry")
+
+
 def fill_entry(store_entry: Path, worktree: Path, package: Path, name: str, entry: dict) -> None:
     """Install or copy the dependency folder into the cleared, locked `store_entry`, then mark it complete."""
     if entry.get("copySource"):
@@ -878,6 +892,7 @@ def fill_entry(store_entry: Path, worktree: Path, package: Path, name: str, entr
         if is_link(folder) or not folder.is_dir():
             raise LinkError(f"`{command}` did not create {folder}")
         shutil.move(str(folder), str(store_entry / name))
+        refuse_links_to_other_entries(store_entry, store_entry / name)
     for manifest in entry.get("manifests", []):
         shutil.copyfile(package / manifest, store_entry / manifest)
     (store_entry / name / CONTENTS_MARKER).touch()
