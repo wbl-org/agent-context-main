@@ -329,7 +329,8 @@ def merge_drops(commit: str, parents: list[str], paths: list[str]) -> list[str] 
     conflict can list a name that lost nothing, which costs a review rather than
     risks a silent loss: Git may put a lost file under a name no parent has. An octopus
     merge, or a Git without ``--remerge-diff`` and ``merge-tree --write-tree``,
-    cannot be remerged.
+    cannot be remerged. A merge with such a path also lists, first, each path needing review
+    that ``left_out`` finds.
     """
     written = merge_written_paths(commit) if len(parents) == 2 else None
     conflicts = merge_conflicts(commit, parents) if written is not None else None
@@ -338,7 +339,9 @@ def merge_drops(commit: str, parents: list[str], paths: list[str]) -> list[str] 
     listed = set(paths)
     dropped = [path for path in dict.fromkeys([*written, *conflicts]) if path not in listed]
     if dropped:
-        dropped += [path for path in left_out(parents, paths) if path not in dropped and PATH_RULES.requires_review(path)]
+        # First, so a capped list of loss lines names them before the logs.
+        missing = [path for path in left_out(parents, paths) if path not in dropped and PATH_RULES.requires_review(path)]
+        dropped = missing + dropped
     return dropped
 
 
@@ -1633,8 +1636,8 @@ def review_scope(commits: list[str], bundle: Path, context_supplied: bool) -> st
             for path in dropped or []:
                 paths.add(path)
                 inventory.append(
-                    f"  - may drop {json.dumps(path, ensure_ascii=False)}: keeps the first parent's version against Git's "
-                    f"automatic merge, which may discard the change of {parents[1][:12]} (`git show --remerge-diff {commit[:12]}`)"
+                    f"  - may drop {json.dumps(path, ensure_ascii=False)}: keeps the first parent's version, which may discard "
+                    f"the change of {parents[1][:12]} (`git show --remerge-diff {commit[:12]}`, and its change since the merge base)"
                 )
             if dropped is not None:
                 # Its first-parent diff hides which side's lines a resolution kept: a hunk kept from one side only
