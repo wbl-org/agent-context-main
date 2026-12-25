@@ -862,11 +862,15 @@ def handoff_checkout(repository_root: str | None) -> Path:
     return CHECKOUT
 
 
-def remote_repositories(directory: Path) -> list[tuple[str, str]]:
-    """Each remote of the checkout at `directory` with the `owner/name` a fetch or push URL of it names, `origin` first."""
+def remote_repositories(directory: Path, fetch_only: bool = False) -> list[tuple[str, str]]:
+    """Each remote of the checkout at `directory` with the `owner/name` a fetch or push URL of it names, `origin` first.
+
+    `fetch_only` reads the fetch URLs alone, which the remote-tracking branches follow.
+    """
     lines = (_git_output(directory, "remote", "--verbose") or "").splitlines()
     remotes = sorted((line.split() for line in lines), key=lambda remote: remote[0] != "origin")
-    named = ((remote[0], origin_repository(remote[1])) for remote in remotes if len(remote) > 1)
+    named = ((remote[0], origin_repository(remote[1])) for remote in remotes
+             if len(remote) > 1 and not (fetch_only and remote[-1] == "(push)"))
     return list(dict.fromkeys((remote, repository) for remote, repository in named if repository))
 
 

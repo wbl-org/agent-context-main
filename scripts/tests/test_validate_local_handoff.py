@@ -643,9 +643,11 @@ class LocalHandoffTests(unittest.TestCase):
         app, run_path, base, store = self.application_run(["src/app.py"])
         git(app, "remote", "set-url", "origin", "https://github.com/Upstream/app.git")
         git(app, "remote", "add", "fork", "https://github.com/Owner/app.git")
-        with mock.patch.object(validate_local_handoff, "configured_store", return_value=store):
+        merged = mock.patch.object(validate_local_handoff, "merged_paths", wraps=validate_local_handoff.merged_paths)
+        with mock.patch.object(validate_local_handoff, "configured_store", return_value=store), merged as landed:
             code, result, _ = run(str(run_path), "--repository-root", str(self.root), "--base", base, "--target-root", str(app))
         self.assertEqual(0, code, result and result["errors"])
+        self.assertEqual("Owner/app", landed.call_args.args[-1])
         previous = Path.cwd()
         os.chdir(app)
         try:
@@ -696,6 +698,8 @@ class LocalHandoffTests(unittest.TestCase):
         git(app, "update-ref", "refs/remotes/upstream/main", "HEAD")
         self.assertEqual(["refs/remotes/upstream/main"], validate_local_handoff.main_refs(app, "Owner/app"))
         self.assertEqual(["refs/remotes/origin/main"], validate_local_handoff.main_refs(app, "Owner/unnamed"))
+        git(app, "remote", "set-url", "--push", "origin", "https://github.com/Owner/app.git")
+        self.assertEqual(["refs/remotes/upstream/main"], validate_local_handoff.main_refs(app, "Owner/app"))
 
     def test_application_checkout_without_a_github_remote_is_refused(self):
         app, run_path, _, store = self.application_run(["src/app.py"])

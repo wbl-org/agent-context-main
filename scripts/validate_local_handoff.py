@@ -28,9 +28,10 @@ checkout:
   its receipt head, must include the run record, the run's own plan, every
   `filesModified` path when the checkout holds the target (Agent Context itself,
   or the target root), and every
-  `--include` path. A `filesModified` path also counts when the merge on
-  `origin/main`, or on the default branch `origin/HEAD` names, of the record's
-  `target.pullRequest` changed it, or when a commit of that pull request changed
+  `--include` path. A `filesModified` path also counts when the merge of the
+  record's `target.pullRequest` on a main branch (`<remote>/main`, or the branch
+  `<remote>/HEAD` names, of a remote that names the run's target repository, else
+  of `origin`) changed it, or when a commit of that pull request changed
   it and one of those branches contains the recorded
   `sourceSnapshot.processedHead`, as after an integration batch. A
   snapshot file already published unchanged at the receipt head, such as the
@@ -199,7 +200,7 @@ def main_refs(root: Path, repository: object = None) -> list[str]:
     """
     remotes = [
         remote
-        for remote, named in remote_repositories(root)
+        for remote, named in remote_repositories(root, fetch_only=True)
         if isinstance(repository, str) and same_repository(named, repository)
     ]
     candidates: list[str] = []
