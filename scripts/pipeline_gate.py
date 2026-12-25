@@ -81,7 +81,7 @@ PASS_SIGNAL_RE = re.compile(
     r"(?<!\bnot )(?<!n't )(?<!\bnever )(?<!\b0 )(?<!-)"
     r"\b(?:pass(?:ed|es|ing)?|ok|green|success(?:ful(?:ly)?)?|succeed(?:ed|s)?|valid"
     r"|(?<!:)clean(?=\s*(?:$|[.;,·()])))\b(?!\s*[:=]?\s*0(?!\w|\.\d))"
-    r"|\bpassed\s*[:=]?\s*[1-9]"
+    r"|\bpassed\s*[:=]?\s*[1-9]|(?<![\w./])[1-9]\d*\s+pass(?:ed|ing)?\b"
     r"|\bexit(?:s|ed)?(?:\s+with)?(?:[ _-]?(?:code|status))?\s*[:=]?\s*0(?!\w|\.\d)"
     r"|\b(?P<count>[1-9]\d*)/(?P=count)\b"
     r"|\b(?:0|zero|no)\s+(?:\w+\s+)?(?:errors?|failures?|violations?|problems?|mismatch(?:es)?)\b|\b0\s+failed\b"
@@ -92,7 +92,7 @@ PASS_SIGNAL_RE = re.compile(
 # failure told in other words is missed, rather than a pass refused for the failure it describes.
 # A `status`, `result`, exit code or `fail` count of an object entry that is a failure.
 FAILURE_VALUE_RE = re.compile(
-    r"\bstatus:\s*(?:fail(?:s|ed|ure)?|errors?|errored)\s*(?:\(|\.(?!\w)|[;·]|$)|(?:^|·\s)(?:exit_?(?:code|status):\s-?|fail:\s)[1-9]",
+    r"\bstatus:\s*(?:fail(?:s|ed|ure)?|errors?|errored|skipped)\s*(?:\(|\.(?!\w)|[;·]|$)|(?:^|·\s)(?:exit_?(?:code|status):\s-?|fail:\s)[1-9]",
     re.IGNORECASE,
 )
 # A failure or an error as a whole value ("npm test: FAIL"), a runner's capital FAIL other than a zero count or a
@@ -104,9 +104,11 @@ FAILURE_TEXT_RE = re.compile(
     r"|\bexit(?:ed)?(?:\s+with)?(?:[ _-]?(?:code|status))?(?:\s*[:=]\s*|\s+)-?[1-9]\d*\b",
     re.IGNORECASE,
 )
-# The text before the entry's last passed status, which decides over it; that value and any later one can still report
-# a failure.
-PASSED_STATUS_RE = re.compile(r"^.*·\s*(?=status:\s*(?:pass(?:ed)?|success|succeeded|ok)\b)", re.IGNORECASE | re.DOTALL)
+# The text before the first `status` or `result` value of an entry that has a passed one, which decides over that text;
+# each of these values can still report a failure, in any order.
+PASSED_STATUS_RE = re.compile(
+    r"^(?=.*·\s*status:\s*(?:pass(?:ed)?|success|succeeded|ok)\b).*?·\s*(?=status:\s)", re.IGNORECASE | re.DOTALL
+)
 # A runner's "10 pass, 2 fail", "2 fail, 10 pass", "pass 10, fail 2" or "# fail 2", each capturing its fail count; the
 # last one of the entry is its result.
 RUNNER_COUNT_RE = re.compile(
@@ -150,6 +152,10 @@ TESTS_EXEMPT_RE = re.compile(
     r"(?:^|·)\s*tests?\s*:\s*(?:exempt\b\s*\(\s*(?!reason\s*\))[^\s<)][^)]*\)"
     r"|not\s+applicable\b\s*(?:\(\s*(?!reason\s*\))[^\s<)][^)]*\)|[,;:—-]\s*(?!reason\b)[^\s<]))",
     re.IGNORECASE,
+)
+# "0 passed, 0 failed" ran nothing: with a zero pass count, a zero count of failures is no pass.
+ZERO_PASS_RE = re.compile(
+    r"(?<![\w./])0\s+pass(?:ed|ing)?\b|\bpass(?:ed|ing)?\s*[:=]?\s*0(?![\w/]|\.\d)", re.IGNORECASE
 )
 EXIT_KEY_RE = re.compile(r"exit_?(?:code|status)", re.IGNORECASE)
 WAIVER_RE = re.compile(r"pipeline gate (regression|review|tests) waived\s*:\s*[^\s<]", re.IGNORECASE)
@@ -195,6 +201,11 @@ def _failed_count(line: str) -> bool:
     return bool(counts) and any(int(count or 0) for count in counts[-1])
 
 
+def _states_a_pass(line: str) -> bool:
+    """Whether the entry states a passing result."""
+    return bool(PASS_SIGNAL_RE.search(ZERO_COUNT_RE.sub(" ", line) if ZERO_PASS_RE.search(line) else line))
+
+
 def _did_not_pass(line: str) -> bool:
     """Whether the entry reports a check that did not run or failed, not one whose output merely lists failures."""
     undecided = PASSED_STATUS_RE.sub("", line)
@@ -205,7 +216,7 @@ def _did_not_pass(line: str) -> bool:
         or (FAILED_RE.search(ZERO_COUNT_RE.sub(" ", line)) and not PASSED_RE.search(line))
         or FAILURE_VALUE_RE.search(line)
         or FAILURE_TEXT_RE.search(undecided)
-        or _failed_count(undecided)
+        or any(_failed_count(value) for value in re.split(r"·\s*status:", undecided))
     )
 
 
@@ -275,13 +286,13 @@ def tests_passed(lines: list[str]) -> bool:
         if TESTS_EXEMPT_RE.search(line):
             return True
         if not (REGRESSION_RE.search(line) or (REVIEW_RE.search(line) and _approves(line))):
-            if TEST_RE.search(line) and PASS_SIGNAL_RE.search(line) and not _did_not_pass(line):
+            if TEST_RE.search(line) and _states_a_pass(line) and not _did_not_pass(line):
                 return True
             continue
         for segment in _segments(line):
             if REGRESSION_RE.search(segment) or APPROVE_RE.search(segment) or REVIEW_RE.search(segment):
                 continue
-            if TEST_RE.search(segment) and PASS_SIGNAL_RE.search(segment) and not _did_not_pass(segment):
+            if TEST_RE.search(segment) and _states_a_pass(segment) and not _did_not_pass(segment):
                 return True
     return False
 

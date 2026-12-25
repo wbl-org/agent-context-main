@@ -338,9 +338,10 @@ class GateTests(unittest.TestCase):
             {"command": "npm test", "details": "a bad input gives exit 1", "status": "passed", "result": "12 passed"},
             {"command": "npm test", "details": "a bad input gives exit 1", "result": "12 passed", "status": "passed"},
             {"command": "x.ps1 tests", "details": "5 variants fail with exit 1", "status": "passed", "result": "5/5"},
+            "node --test: 0 pass 3 fail at the base; 3 pass 0 fail at the head",
             {"command": "npm test", "passing": 12, "failing": 0}, "tsc: clean.", "node --test: ℹ pass 8 ℹ fail 0",
             {"command": "npm test", "pass": 10, "fail": 0}, {"command": "npm test", "exitCode": "0"},
-            "node --test: pass 8 fail 0", "node --test: pass 8, fail 0", "node --test: 0 fail, 10 pass", "node --test: 10 pass · 0 fail",
+            "bun test: 10 pass 0 fail", "node --test: pass 8 fail 0", "node --test: pass 8, fail 0", "node --test: 0 fail, 10 pass", "node --test: 10 pass · 0 fail",
             "Reviewer targeted run: test_eslint_changed_files.py and test_x.py, 38 passed, 1 skipped",
         ):
             with self.subTest(entry=entry):
@@ -362,6 +363,8 @@ class GateTests(unittest.TestCase):
             {"command": "npm test", "status": "passed", "result": "exit 1"}, {"command": "npm test", "pass": 10, "fail": 2},
             {"command": "node --test", "result": "pass 8, fail 2"}, {"command": "npm test", "status": "passed, exit 1"},
             {"command": "npm test", "result": "ok; exited with code 1"}, {"command": "npm test", "status": "passed: 11, FAIL: 1"},
+            {"command": "npm test", "status": "10 pass, 2 fail", "result": "10 pass, 0 fail"},
+            "pytest: 0 passed, 0 failed", {"command": "npm test", "passed": 0, "failed": 0},
             "node --test: pass 0, fail 0", "bun test: 10 pass, 1 skip, 2 fail", "node --test: ℹ pass 8 ℹ fail 2",
             "npm test: 10 pass (2 fail)", "pytest on a clean checkout", "npm run build:clean",
             "node --test: pass 0 fail 3", "node --test: pass 8, fail 2", "node --test: 2 fail, 10 pass", "node --test: 10 pass · 2 fail",
@@ -374,6 +377,17 @@ class GateTests(unittest.TestCase):
         ):
             with self.subTest(line=line):
                 self.assertEqual(gates(record(validation=(REGRESSION, REVIEW, line))), ["tests"])
+
+    def test_a_failing_status_or_result_value_is_refused_in_any_order(self):
+        for value in ("pass 8, fail 2", "exit 1", "ok; exited with code 1", "passed: 11, FAIL: 1", "fail", "error", "skipped"):
+            for entry in (
+                {"command": "npm test", "result": value, "status": "passed"},
+                {"command": "npm test", "status": "passed", "result": value},
+                {"command": "npm test", "result": value},
+                {"command": "npm test", "status": value},
+            ):
+                with self.subTest(entry=entry):
+                    self.assertEqual(gates(record(validation=(REGRESSION, REVIEW, entry))), ["tests"])
 
     def test_object_entries_are_read(self):
         lines = (
