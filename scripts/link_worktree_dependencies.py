@@ -257,21 +257,26 @@ PNPM_WORKSPACE = "pnpm-workspace.yaml"
 PNPM_PACKAGES_RE = re.compile(r"""(?m)^(?:\{.*?)?["']?packages["']?[ \t]*:""")
 # Settings that name files the store fingerprint does not cover, whatever their value.
 PNPM_FILE_KEYS_RE = re.compile(r"patchedDependencies|pnpmfile", re.IGNORECASE)
-# What separates the keys and values of a YAML line, block or flow style.
-PNPM_SEPARATOR_RE = re.compile(r"[{}\[\],]|:(?=\s|$)|^\s*-\s")
+# What separates the words of a YAML line: spaces, quotes and flow punctuation.
+PNPM_SEPARATOR_RE = re.compile(r"""[\s"'{}\[\],]+""")
 
 
 def pnpm_names_local_files(settings: str) -> bool:
-    """Whether the pnpm settings make an install read local files: a patch, a pnpmfile or a local path as in
-    `LOCAL_SPEC`, comments and URLs aside."""
+    """Whether the pnpm settings may make an install read local files: they name a patch or a pnpmfile, or hold a word
+    that reads as a local path (`LOCAL_SPEC` or a tarball name).
+
+    Every word of every line is tested, whatever its key, comments, URLs and `//host` keys aside, so a setting such as
+    an absolute `storeDir` blocks too. Limit: a path the YAML spells indirectly, with escapes or across lines, is
+    not seen.
+    """
     for line in settings.splitlines():
         line = re.sub(r"(?:^|\s)#.*", "", line)
         if PNPM_FILE_KEYS_RE.search(line):
             return True
-        for token in PNPM_SEPARATOR_RE.split(line):
-            value = token.strip().strip("\"'")
-            local = LOCAL_SPEC.match(value) or value.lower().endswith((".tgz", ".tar.gz", ".tar"))
-            if local and ("://" not in value or value.startswith("file:")):
+        for word in PNPM_SEPARATOR_RE.split(line):
+            local = LOCAL_SPEC.match(word) or word.lower().endswith((".tgz", ".tar.gz", ".tar"))
+            remote = word.startswith("//") or ("://" in word and not word.startswith("file:"))
+            if local and not remote:
                 return True
     return False
 

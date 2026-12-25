@@ -599,6 +599,8 @@ class LinkWorktreeDependenciesTests(unittest.TestCase):
             "overrides:\n  shared: '../shared'\n",
             "overrides: {shared: vendor/shared.tgz}\n",
             "pnpmfile: hooks.cjs\n",
+            'overrides: {"shared":"file:../shared"}\n',
+            "overrides:\n  shared: &local file:../shared\n",
         ):
             with self.subTest(settings):
                 self.pnpm_package(settings)
@@ -609,7 +611,7 @@ class LinkWorktreeDependenciesTests(unittest.TestCase):
                 self.assertIn("pnpm-workspace.yaml", entry["reason"])
 
     def test_pnpm_settings_with_urls_and_comments_block_nothing(self):
-        self.pnpm_package("# see https://pnpm.io/settings, not file: or patchedDependencies\nregistry: https://registry.npmjs.org/\nsymlink: false\n")
+        self.pnpm_package("# see https://pnpm.io/settings, not file: or patchedDependencies\nregistry: https://registry.npmjs.org/\nsymlink: false\n\"//registry.example/:_authToken\": token\n")
 
         self.assertNotEqual(self.folder(self.run_script("plan"))["decision"], "blocked")
 
