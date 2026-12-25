@@ -129,11 +129,41 @@ class GateTests(unittest.TestCase):
         self.assertEqual(self.decide(target, source_with())["last"], OTHER)
         self.assertEqual(target.calls, [COMMITS.format(1), COMMITS.format(2)])
 
-    def test_the_lookup_stops_after_its_page_bound(self):
+    def test_the_lookup_fails_after_its_page_bound(self):
         commits = [foreign() for _ in range(100 * projection_schedule.LAST_SOURCE_PAGES)] + [listed(recorded(OTHER))]
         target = target_list(*commits)
-        self.assertEqual(self.decide(target, source_with())["last"], "")
+        with self.assertRaises(projection_schedule.PublicationError):
+            self.decide(target, source_with())
         self.assertEqual(len(target.calls), projection_schedule.LAST_SOURCE_PAGES)
+
+    def test_a_one_parent_manual_commit_at_the_head_is_foreign(self):
+        manual = listed(recorded(HEAD), committer=("Someone", "someone@users.noreply.github.com"))
+        answer = self.decide(target_list(manual, listed(recorded(OTHER))), source_with())
+        self.assertEqual((answer["publish"], answer["last"]), (True, OTHER))
+
+    def test_a_publisher_merge_commit_at_the_head_is_foreign(self):
+        answer = self.decide(target_list(listed(recorded(HEAD), parents=2), listed(recorded(OTHER))), source_with())
+        self.assertEqual((answer["publish"], answer["last"]), (True, OTHER))
+
+    def test_a_foreign_head_committed_when_the_last_run_started_is_published(self):
+        target = target_list(foreign(date="2026-12-24T09:00:00Z"), listed(recorded(OTHER)))
+        answer = self.decide(target, source_with(HEAD, started="2026-12-24T09:00:00Z"))
+        self.assertEqual(answer["publish"], True)
+
+    def test_a_projection_of_another_profile_at_the_head_is_foreign(self):
+        target = target_list(listed(recorded(HEAD, "company-internal")), listed(recorded(OTHER)))
+        answer = self.decide(target, source_with())
+        self.assertEqual((answer["publish"], answer["last"]), (True, OTHER))
+
+    def test_main_fails_closed_when_no_projection_is_within_the_bound(self):
+        commits = [foreign() for _ in range(100 * projection_schedule.LAST_SOURCE_PAGES)]
+        with contextlib.redirect_stderr(io.StringIO()), contextlib.redirect_stdout(io.StringIO()):
+            status = projection_schedule.main(
+                ["gate", "--source-sha", HEAD, "--target-repository", TARGET, "--profile", "public", "--workflow", WORKFLOW],
+                target=target_list(*commits),
+                source=source_with(),
+            )
+        self.assertEqual(status, 2)
 
     def test_main_writes_step_outputs(self):
         with tempfile.TemporaryDirectory() as directory:

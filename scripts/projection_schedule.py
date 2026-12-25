@@ -8,8 +8,8 @@ answers ``publish=false`` when the derived head is that projection commit and
 records the requested source, or when the requested source is the head of the
 workflow's last successful run on ``main``: a no-op publication leaves the
 target unchanged, so the run history is the only record that the commit was
-already checked. A foreign derived head newer than that run is never a reason
-to skip. A manual dispatch follows the same rules.
+already checked. A foreign derived head committed after that run started is
+never a reason to skip. A manual dispatch follows the same rules.
 
 ``plan`` runs on the full history with tags. It lists the source commits to
 publish, oldest first: the commit of each release version tag that comes after
@@ -85,10 +85,14 @@ def _instant(value: str) -> datetime:
 def last_projected_source(target: GitHubApi, profile: str) -> tuple[str, str | None]:
     """Return the source of the newest projection commit on the target's main, and the head's date when it is foreign.
 
-    The publisher's rule (``_last_projected_source``) read from the commit list, newest first, for at
-    most `LAST_SOURCE_PAGES` pages: projection commits form one chain, so the first one listed is the
-    newest. The source is empty when no projection commit of `profile` is found; the date is the head's
-    committer date, ``None`` when the head is itself a projection commit.
+    The publisher's rule (``_last_projected_source``) read from the commit list, newest committer date
+    first, for at most `LAST_SOURCE_PAGES` pages. Projection commits form one chain and copy the
+    committer dates of their sources, which grow along the first-parent history of the source ``main``,
+    so the first one listed is the newest; were a hand merge to list an older one first, the publisher
+    refuses the older source and the run fails visibly. The source is empty when no projection commit
+    of `profile` exists; the date is the head's committer date, ``None`` when the head is itself a
+    projection commit. A history longer than the bound with no projection commit fails, since an
+    empty source would publish without its releases.
     """
     head_date: str | None = None
     for page in range(1, LAST_SOURCE_PAGES + 1):
@@ -102,8 +106,8 @@ def last_projected_source(target: GitHubApi, profile: str) -> tuple[str, str | N
             if head_date is None:
                 head_date = str(commit["committer"]["date"])
         if len(commits) < 100:
-            break
-    return "", head_date
+            return "", head_date
+    raise PublicationError(f"no projection commit of {profile} in the newest {LAST_SOURCE_PAGES * 100} commits of the target")
 
 
 def _is_ancestor(source_root: Path, ancestor: str, descendant: str) -> bool:
