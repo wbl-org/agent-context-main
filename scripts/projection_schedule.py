@@ -8,8 +8,9 @@ answers ``publish=false`` when the derived head is that projection commit and
 records the requested source, or when the requested source is the head of the
 workflow's last successful run on ``main``: a no-op publication leaves the
 target unchanged, so the run history is the only record that the commit was
-already checked. A foreign derived head committed after that run started is
-never a reason to skip. A manual dispatch follows the same rules.
+already checked. A foreign derived head committed at or after that run's start
+is never a reason to skip; one committed earlier but pushed later is skipped
+until ``main`` changes. A manual dispatch follows the same rules.
 
 ``plan`` runs on the full history with tags. It lists the source commits to
 publish, oldest first: the commit of each release version tag that comes after
@@ -86,13 +87,12 @@ def last_projected_source(target: GitHubApi, profile: str) -> tuple[str, str | N
     """Return the source of the newest projection commit on the target's main, and the head's date when it is foreign.
 
     The publisher's rule (``_last_projected_source``) read from the commit list, newest committer date
-    first, for at most `LAST_SOURCE_PAGES` pages. Projection commits form one chain and copy the
-    committer dates of their sources, which grow along the first-parent history of the source ``main``,
-    so the first one listed is the newest; were a hand merge to list an older one first, the publisher
-    refuses the older source and the run fails visibly. The source is empty when no projection commit
-    of `profile` exists; the date is the head's committer date, ``None`` when the head is itself a
-    projection commit. A history longer than the bound with no projection commit fails, since an
-    empty source would publish without its releases.
+    first, for at most `LAST_SOURCE_PAGES` pages. Projection commits form one linear chain, which the
+    list gives in parent order, so the first one listed is the newest; were a hand merge to list an
+    older one first, the publisher refuses the older source and the run fails visibly. The source is
+    empty when no projection commit of `profile` exists; the date is the head's committer date,
+    ``None`` when the head is itself a projection commit. When all those pages hold no projection
+    commit the lookup fails, since an empty source would publish without its releases.
     """
     head_date: str | None = None
     for page in range(1, LAST_SOURCE_PAGES + 1):
