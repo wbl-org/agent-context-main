@@ -19,8 +19,8 @@ needs a review. Range keys are written only when the range's base is an
 ancestor of its head: from a base the head forked from, ``base..head`` also
 undoes the base's later work, which no reviewed commit touched, and a range key
 from such a base written earlier is ignored (``range_key_valid``). A merge also
-writes a key over every parent's tree and its own (``merge_key``); a merge
-that writes anything itself is reused only by that key, since its first-parent
+writes a key over the trees of its merge bases, of every parent and its own
+(``merge_key``); a merge that writes anything itself is reused only by that key, since its first-parent
 change does not show what it drops from another parent.
 
 The changed paths set a review tier (``review_tier``): ``none`` for
@@ -663,8 +663,12 @@ def commit_change(commit: str) -> tuple[str, str]:
 
 
 def merge_key(commit: str, parents: list[str]) -> tuple[str, str]:
-    """The content key of a merge: every parent's tree and its own, so it names what the merge keeps and drops."""
-    trees = " ".join(tree_of(revision) for revision in (*parents, commit))
+    """The content key of a merge: the trees of its merge bases, of every parent and its own.
+
+    The bases say which side changed what, so two merges of equal trees over different histories differ.
+    """
+    bases = git("merge-base", "--all", "--octopus", *parents, check=False).stdout.split()
+    trees = " ".join([*sorted(map(tree_of, bases)), "/", *(tree_of(revision) for revision in (*parents, commit))])
     return ("merge", f"merge-{hashlib.sha256(trees.encode('ascii')).hexdigest()}")
 
 

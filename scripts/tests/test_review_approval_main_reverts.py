@@ -371,6 +371,28 @@ class MainRevertTests(TrivialMergeTestCase):
         self.in_clone(lambda: gate.write_record({**record, "evidence": {"range": f"{start}..{sha}"}}))
         self.assertIsNotNone(self.in_clone(lambda: gate.approval_of(sha)))
 
+    def test_the_merge_key_depends_on_the_merge_base(self):
+        def tree(content: str) -> str:
+            (self.clone / "a.txt").write_text(content, encoding="utf-8")
+            self.git(self.clone, "add", "a.txt")
+            return self.git(self.clone, "write-tree").stdout.strip()
+
+        def commit(content: str, *parents: str) -> str:
+            arguments = [argument for parent in parents for argument in ("-p", parent)]
+            return self.git(self.clone, "commit-tree", content, *arguments, "-m", "chore: fixture").stdout.strip()
+
+        one, two = tree("one\n"), tree("two\n")
+
+        def merge(base_tree: str) -> tuple[str, list[str]]:
+            base = commit(base_tree)
+            parents = [commit(one, base), commit(two, base)]
+            return commit(one, *parents), parents
+
+        first, second = merge(one), merge(two)
+        gate = load_gate()
+        keys = [self.in_clone(lambda pair=pair: gate.merge_key(*pair)) for pair in (first, second)]
+        self.assertNotEqual(keys[0], keys[1])
+
     def test_a_squash_of_an_approved_range_on_its_own_base_needs_no_new_review(self):
         self.commit(self.clone, "scripts/first.py", "first = 1\n", "feat: first")
         self.commit(self.clone, "scripts/second.py", "second = 1\n", "feat: second")
