@@ -56,7 +56,7 @@ repository, else in this script's checkout; without `--base`, `publish` refuses
 it unless `--no-handoff` states that the handoff is deliberately unchecked. A run
 of another repository, such as an application, is checked in that repository's
 checkout: `--target-root`, else the working directory's checkout when its
-remotes include the record's target repository; `--base` is then a commit of
+`origin` names the record's target repository; `--base` is then a commit of
 that checkout, and `--repository-root` stays the Agent Context checkout. The
 handoff check may take `--handoff-timeout` seconds, 600 by default. Plans
 and metrics corrections publish without either option. Every run record must also pass
@@ -820,14 +820,19 @@ def check_fields(files: list[Path], root: Path) -> list[dict[str, object]]:
     return results
 
 
+def run_gate_errors(record: dict, path: Path, root: Path = CHECKOUT) -> list[str]:
+    """The finalization gates of the valid run record at `path`, which `publish` and `delivery_plan.py close` share: its
+    missing pipeline gates, and what its listed files and its commits in `root` change beyond its compact receipt."""
+    return [*gate_errors(record), *receipt_record_errors(record, path.parent.parent / record["planPath"], root)]
+
+
 def check_gates(files: list[Path], results: list[dict[str, object]]) -> None:
-    """Add the missing pipeline gates of each valid run record among `files`, and what exceeds its compact receipt."""
+    """Add the finalization gate errors of each valid run record among `files`."""
     records = [path for path in files if path.parent.name == "runs"]
     for path, result in zip(records, results):
         if not result["valid"]:
             continue
-        record = json.loads(path.read_text(encoding="utf-8"))
-        errors = [*gate_errors(record), *receipt_record_errors(record, path.parent.parent / record["planPath"], CHECKOUT)]
+        errors = run_gate_errors(json.loads(path.read_text(encoding="utf-8")), path)
         if errors:
             result.update(valid=False, errors=errors)
 
@@ -857,21 +862,18 @@ def handoff_checkout(repository_root: str | None) -> Path:
     return CHECKOUT
 
 
-def checkout_repositories(directory: Path) -> list[str]:
-    """Each `owner/name` that a fetch or push URL of a remote of the checkout at `directory` names, `origin` first."""
-    lines = (_git_output(directory, "remote", "--verbose") or "").splitlines()
-    remotes = sorted((line.split() for line in lines), key=lambda remote: remote[0] != "origin")
-    names = (origin_repository(remote[1]) for remote in remotes if len(remote) > 1)
-    return list(dict.fromkeys(name for name in names if name))
+def checkout_origin(directory: Path) -> str | None:
+    """The `owner/name` that the `origin` remote of the checkout at `directory` names, or None."""
+    url = _git_output(directory, "remote", "get-url", "origin")
+    return origin_repository(url) if url else None
 
 
 def target_checkout(files: list[Path], target_root: str | None, command: str = "publish") -> Path | None:
     """The checkout of the run's target repository for the handoff check, or None when it is Agent Context.
 
     An explicit `--target-root` wins. Otherwise, for a run of another
-    repository, the working directory's Git top level when one of its remotes,
-    such as the `fork` it pushes to, names that repository;
-    `validate_local_handoff.py` verifies the target root again.
+    repository, the working directory's Git top level when its `origin` names
+    that repository; `validate_local_handoff.py` verifies the target root again.
     """
     if target_root:
         return Path(target_root)
@@ -887,8 +889,8 @@ def target_checkout(files: list[Path], target_root: str | None, command: str = "
     if not isinstance(repository, str) or same_repository(repository, AGENT_CONTEXT_REPOSITORY):
         return None
     top = _git_output(Path.cwd(), "rev-parse", "--path-format=absolute", "--show-toplevel")
-    named = checkout_repositories(Path(top)) if top else []
-    if not any(same_repository(name, repository) for name in named):
+    origin = checkout_origin(Path(top)) if top else None
+    if origin is None or not same_repository(origin, repository):
         raise ValueError(
             f"the run targets {repository}, and its handoff check inspects a checkout of that repository: run {command} from"
             " that checkout or pass --target-root <checkout>, with --base a commit of it"
@@ -1147,7 +1149,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--target-root",
         help=(
             "With --base: checkout of the run's target repository when it is not Agent Context, such as an application"
-            " worktree; defaults to the working directory's checkout when one of its remotes names that repository"
+            " worktree; defaults to the working directory's checkout when its origin names that repository"
         ),
     )
     return parser

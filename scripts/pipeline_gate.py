@@ -11,9 +11,12 @@ each gate needs its evidence:
   `regression-finder: exempt (<reason>)` for a change with no executable consumer;
 - review: `sourceSnapshot.reviewIdentity` or a review `validation` line that
   approves, not one that requests changes or withholds the approval;
-- tests: a `validation` line that reports a test or check run that ran and did
-  not fail (inside a regression or review line, a `;`-separated part that
-  reports a pass), or `tests: exempt (<reason>)`.
+- tests: a `validation` line that reports a test or check run with a passing
+  result (a pass word, `exit 0`, an all-passed count such as `9/9`, or no
+  error) and no explicit failure (`FAIL`, `<n> failed`, `exit code <n>`,
+  `status: failed` or `error`), inside a regression or review line a
+  `;`-separated part that does so, or `tests: exempt (<reason>)`, which earlier
+  records also write `tests: not applicable, <reason>`.
 
 A `limitations` line `pipeline gate <regression|review|tests> waived: <reason>`
 satisfies that gate and keeps the reason in the record.
@@ -68,11 +71,54 @@ NOT_RUN_RE = re.compile(
 )
 TEST_RE = re.compile(
     r"\b(tests?|unittest|pytest|vitest|jest|playwright|e2e|tsc|typecheck|dotnet|npm|build|validate|lint|ruff|tsqlt"
-    r"|implementation-tester|TP-\d+)\b|(?<!-)\bchecks?\b|_checks?\b",
+    r"|implementation-tester|TP-\d+)\b|(?-i:\btest_\w+)|(?<!-)\bchecks?\b|_checks?\b",
     re.IGNORECASE,
 )
 PASSED_RE = re.compile(r"\b(pass|passed|ok|green|success|valid)\b", re.IGNORECASE)
+# The result a test entry must state: a pass word that is not negated or counted as zero, a zero exit code, an
+# all-passed count such as "9/9", or no error, failure or violation.
+PASS_SIGNAL_RE = re.compile(
+    r"(?<!\bnot )(?<!n't )(?<!\bnever )(?<!\b0 )(?<!-)"
+    r"\b(?:pass(?:ed|es|ing)?|ok|green|success(?:ful(?:ly)?)?|succeed(?:ed|s)?|valid|clean)\b(?!\s*[:=]\s*0\b)"
+    r"|\bpassed\s*[:=]?\s*[1-9]"
+    r"|\bexit(?:s|ed)?(?:\s+with)?(?:[ _-]?(?:code|status))?\s*[:=]?\s*0(?!\w|\.\d)"
+    r"|\b(?P<count>[1-9]\d*)/(?P=count)\b"
+    r"|\b(?:0|zero|no)\s+(?:\w+\s+)?(?:errors?|failures?|violations?|problems?|mismatch(?:es)?)\b|\b0\s+failed\b"
+    r"|\b(?:errors?|failures?|failed)\s*[:=]?\s*(?:0(?!\w|\.\d)|\[\s*\])",
+    re.IGNORECASE,
+)
+# The explicit failure forms, besides the failure words and counts below. Prose around a failure is not interpreted: a
+# failure told in other words is missed, rather than a pass refused for the failure it describes.
+# A `status`, `result`, exit code or `fail` count of an object entry that is a failure.
+FAILURE_VALUE_RE = re.compile(
+    r"\bstatus:\s*(?:fail(?:s|ed|ure)?|errors?|errored)\s*(?:\(|\.(?!\w)|[;·]|$)|(?:^|·\s)(?:exit_?(?:code|status):\s-?|fail:\s)[1-9]",
+    re.IGNORECASE,
+)
+# A failure or an error as a whole value ("npm test: FAIL"), a runner's capital FAIL other than a zero count or a
+# "PASS/FAIL" header, and a non-zero exit code ("exit 1", "exited with code 1"). They are the entry's result unless its
+# status says it passed, as in "invalid values exit 1 · status: passed".
+FAILURE_TEXT_RE = re.compile(
+    r"[:=·]\s*(?:fail(?:s|ed|ure)?|errors?|errored)\s*(?:\(|\.(?!\w)|[;·]|$)"
+    r"|(?-i:(?<![\w/-])(?<!\b0 )(?<!\bno )FAIL\b(?![/-])(?!\s*[:=]\s*0\b))"
+    r"|\bexit(?:ed)?(?:\s+with)?(?:[ _-]?(?:code|status))?(?:\s*[:=]\s*|\s+)-?[1-9]\d*\b",
+    re.IGNORECASE,
+)
+# The entry up to its last passed status; only a value after it, such as a `result`, can still report a failure.
+PASSED_STATUS_RE = re.compile(r"^.*·\s*status:\s*(?:pass(?:ed)?|success|succeeded|ok)\b[^·]*", re.IGNORECASE | re.DOTALL)
+# A runner's "10 pass, 2 fail", "2 fail, 10 pass", "pass 10, fail 2" or "# fail 2", each capturing its fail count; the
+# last one of the entry is its result.
+RUNNER_COUNT_RE = re.compile(
+    r"\b\d+\s+pass(?:ed)?\s*[,;·]?\s*(\d+)\s+fail\b"
+    r"|\b(\d+)\s+fail\s*[,;·]?\s*\d+\s+pass(?:ed)?\b"
+    r"|\bpass(?:ed)?:?\s+\d+\s*[,;·]?\s*fail:?\s+(\d+)\b"
+    r"|#\s*fail\s+(\d+)\b",
+    re.IGNORECASE,
+)
 FAILED_RE = re.compile(r"\b(failed|skipped)\b", re.IGNORECASE)
+# A zero count of them is no failure and no skipped run: "0 failed", "skipped: 0".
+ZERO_COUNT_RE = re.compile(
+    r"(?<![\w./])0\s+(?:failed|skipped)\b|\b(?:failed|skipped)\s*[:=]?\s*0(?![\w/]|\.\d)", re.IGNORECASE
+)
 FAILURE_WORD_RE = re.compile(r"\b(?:failed|failures?|failing)\b", re.IGNORECASE)
 NO_FAILURE_RE = re.compile(
     r"\b(?:no|0|zero|without|not|never)\s+(?:\w+\s+)?(?:failed|failures?|failing)\b"
@@ -87,6 +133,8 @@ PAST_FAILURE_RE = re.compile(
     r"|\bfailing-case\b",
     re.IGNORECASE,
 )
+# The counts given in parentheses for such a failure: "failed before the fix (24 pass, 2 fail)".
+PAST_COUNT_RE = re.compile(rf"(?:{PAST_FAILURE_RE.pattern})\s*\([^)]*\)", re.IGNORECASE)
 FIXED_RE = re.compile(r"\bfixed\b", re.IGNORECASE)
 NEGATED_FIXED_RE = re.compile(
     r"\b(?:not|never|isn't|wasn't|aren't|weren't|hasn't|haven't|no\s+longer|yet\s+to\s+be|to\s+be)\s+(?:yet\s+|been\s+)?fixed\b",
@@ -96,7 +144,12 @@ FAILURE_COUNT_RE = re.compile(
     r"\b[1-9]\d*\s+(?:failed|failures?|errors?)\b|\b(?:failed|failures|errors)\s*[:=]\s*[1-9]", re.IGNORECASE
 )
 EXEMPT_RE = re.compile(r"\bexempt\b\s*\(\s*(?!reason\s*\))[^\s<)][^)]*\)", re.IGNORECASE)
-TESTS_EXEMPT_RE = re.compile(r"^\s*tests?\s*:\s*exempt\b\s*\(\s*(?!reason\s*\))[^\s<)][^)]*\)", re.IGNORECASE)
+TESTS_EXEMPT_RE = re.compile(
+    r"(?:^|·)\s*tests?\s*:\s*(?:exempt\b\s*\(\s*(?!reason\s*\))[^\s<)][^)]*\)"
+    r"|not\s+applicable\b\s*(?:\(\s*(?!reason\s*\))[^\s<)][^)]*\)|[,;:—-]\s*(?!reason\b)[^\s<]))",
+    re.IGNORECASE,
+)
+EXIT_KEY_RE = re.compile(r"exit_?(?:code|status)", re.IGNORECASE)
 WAIVER_RE = re.compile(r"pipeline gate (regression|review|tests) waived\s*:\s*[^\s<]", re.IGNORECASE)
 SEGMENT_RE = re.compile(r"\s*[;|]\s*")
 
@@ -111,14 +164,20 @@ FIXES = {
 
 
 def _text(item: object) -> str | None:
-    """One validation entry as text: a string, or the string values of an object such as `{command, status, details}`
-    joined by ` · `, its `status` and `result` last as `status: <value>`, since only an entry's final value can say the
-    check is pending."""
+    """One validation entry as text: a string, or the values of an object such as `{command, exitCode, status, details}`
+    joined by ` · `: its numbers and exit code first as `<key>: <value>`, then its strings, its `status` and `result` last as
+    `status: <value>`, since only an entry's final value can say the check is pending."""
     if isinstance(item, str):
         return item
     if isinstance(item, dict):
         values = [(key, value) for key, value in item.items() if isinstance(value, str) and value.strip()]
-        parts = [value for key, value in values if key not in ("status", "result")]
+        parts = [
+            f"{key}: {value}"
+            for key, value in item.items()
+            if (isinstance(value, (int, float)) and not isinstance(value, bool))
+            or (isinstance(value, str) and value.strip() and EXIT_KEY_RE.fullmatch(str(key)))
+        ]
+        parts += [value for key, value in values if key not in ("status", "result") and not EXIT_KEY_RE.fullmatch(str(key))]
         parts += [f"status: {value}" for key, value in values if key in ("status", "result")]
         return " · ".join(parts) or None
     return None
@@ -128,13 +187,23 @@ def _lines(value: object) -> list[str]:
     return [text for text in map(_text, value) if text] if isinstance(value, list) else []
 
 
+def _failed_count(line: str) -> bool:
+    """Whether the last runner summary of the entry, other than one from before the fix, counts a failure."""
+    counts = RUNNER_COUNT_RE.findall(PAST_COUNT_RE.sub(" ", line))
+    return bool(counts) and any(int(count or 0) for count in counts[-1])
+
+
 def _did_not_pass(line: str) -> bool:
     """Whether the entry reports a check that did not run or failed, not one whose output merely lists failures."""
+    undecided = PASSED_STATUS_RE.sub("", line)
     return bool(
         NOT_RUN_RE.search(line)
         or FAILURE_COUNT_RE.search(line)
         or FAILURE_WORD_RE.search(NO_FAILURE_RE.sub(" ", PAST_FAILURE_RE.sub(" ", line)))
-        or (FAILED_RE.search(line) and not PASSED_RE.search(line))
+        or (FAILED_RE.search(ZERO_COUNT_RE.sub(" ", line)) and not PASSED_RE.search(line))
+        or FAILURE_VALUE_RE.search(line)
+        or FAILURE_TEXT_RE.search(undecided)
+        or _failed_count(undecided)
     )
 
 
@@ -198,18 +267,19 @@ def review_passed(record: dict, lines: list[str]) -> bool:
 
 
 def tests_passed(lines: list[str]) -> bool:
-    """A test or check run that did not fail; inside a regression or review line, only a part that reports a pass."""
+    """A test or check run that states a passing result and no failure; inside a regression or review line, only a part
+    that does so. An entry that names a test without its result, such as `tests: pytest`, is no evidence."""
     for line in lines:
         if TESTS_EXEMPT_RE.search(line):
             return True
         if not (REGRESSION_RE.search(line) or (REVIEW_RE.search(line) and _approves(line))):
-            if TEST_RE.search(line) and not _did_not_pass(line):
+            if TEST_RE.search(line) and PASS_SIGNAL_RE.search(line) and not _did_not_pass(line):
                 return True
             continue
         for segment in _segments(line):
             if REGRESSION_RE.search(segment) or APPROVE_RE.search(segment) or REVIEW_RE.search(segment):
                 continue
-            if TEST_RE.search(segment) and PASSED_RE.search(segment) and not _did_not_pass(segment):
+            if TEST_RE.search(segment) and PASS_SIGNAL_RE.search(segment) and not _did_not_pass(segment):
                 return True
     return False
 
