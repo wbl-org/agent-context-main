@@ -410,6 +410,12 @@ class GateTests(unittest.TestCase):
             {"command": "npm test", "status": "passed", "result": "fail 2"},
             "npm test: 10 pass, 1 todo, 2 fail",
             "tSQLt: 21/22 passed",
+            "pytest: 0 failed 0 passed",
+            "pytest: 0 failures 0 passing",
+            "pytest: 0 tests passed, 0 errors",
+            "tSQLt: 21/22 tests passed",
+            "tSQLt: passed 21/22",
+            {"command": "npm test", "status": "passed", "result": "2 fail, 1 todo"},
         ):
             with self.subTest(entry=entry):
                 self.assertEqual(gates(record(validation=(REGRESSION, REVIEW, entry))), ["tests"])
@@ -420,6 +426,11 @@ class GateTests(unittest.TestCase):
             "npm test: 10 pass, 1 todo, 0 fail",
             "pytest: 3 passed, 0 errors",
             "pytest: failed before the fix (21/22 passed), now 22/22 passed",
+            "pytest: 21/22 passed before the fix, 22/22 passed after",
+            "tSQLt: 3/4 passed, 1 skipped",
+            "npm test shard 1/4 passed",
+            "lint passed: 0 errors",
+            "dotnet build passed 0 errors",
         ):
             with self.subTest(entry=entry):
                 self.assertEqual(gates(record(validation=(REGRESSION, REVIEW, entry))), [])

@@ -78,7 +78,7 @@ PASSED_RE = re.compile(r"\b(pass|passed|ok|green|success|valid)\b", re.IGNORECAS
 # The result a test entry must state: a pass word that is not negated or counted as zero, a zero exit code, an
 # all-passed count such as "9/9", or no error, failure or violation.
 PASS_COUNT_OR_WORD = (
-    r"(?<!\bnot )(?<!n't )(?<!\bnever )(?<!\b0 )(?<!-)"
+    r"(?<!\bnot )(?<!n't )(?<!\bnever )(?<!\b0 )(?<!\b0 tests )(?<!-)"
     r"\b(?:pass(?:ed|es|ing)?|ok|green|success(?:ful(?:ly)?)?|succeed(?:ed|s)?|valid"
     r"|(?<!:)clean(?=\s*(?:$|[.;,·()])))\b(?!\s*[:=]?\s*0(?!\w|\.\d))"
     r"|\bpassed\s*[:=]?\s*[1-9]|(?<![\w./])[1-9]\d*\s+pass(?:ed|ing)?\b"
@@ -100,7 +100,7 @@ PASS_SIGNAL_RE = re.compile(
 # failure told in other words is missed, rather than a pass refused for the failure it describes.
 # A `status`, `result`, exit code or `fail` count of an object entry that is a failure.
 FAILURE_VALUE_RE = re.compile(
-    r"\bstatus:\s*(?:fail(?:s|ed|ure)?|errors?|errored|skipped|[1-9]\d*\s+fails?|fail\s+[1-9]\d*)\s*(?:\(|\.(?!\w)|[;·]|$)|(?:^|·\s)(?:exit_?(?:code|status):\s-?|fail:\s)[1-9]",
+    r"\bstatus:\s*(?:fail(?:s|ed|ure)?|errors?|errored|skipped)\s*(?:\(|\.(?!\w)|[;·]|$)|\bstatus:\s*(?:[1-9]\d*\s+fails?|fail\s+[1-9]\d*)\s*(?:\(|\.(?!\w)|[,;·]|$)|(?:^|·\s)(?:exit_?(?:code|status):\s-?|fail:\s)[1-9]",
     re.IGNORECASE,
 )
 # A failure or an error as a whole value ("npm test: FAIL"), a runner's capital FAIL other than a zero count or a
@@ -126,8 +126,14 @@ RUNNER_COUNT_RE = re.compile(
     r"|#\s*fail\s+(\d+)\b",
     re.IGNORECASE,
 )
-# "21/22 passed": some did not pass.
-PARTIAL_PASS_RE = re.compile(r"(?<![\w./-])(\d+)/(\d+)\s+pass(?:ed|ing)?\b", re.IGNORECASE)
+# "21/22 passed" or "passed 21/22": some did not pass, unless the rest were skipped. A shard or attempt number is no
+# count, and a count from before the fix is history.
+PARTIAL_PASS_RE = re.compile(
+    r"(?<![\w./-])(?<!shard )(?<!attempt )(\d+)/(\d+)\s+(?:tests?\s+)?pass(?:ed|ing)?\b"
+    r"(?!\s+before\s+the\s+(?:fix|change|correction))(?:[\s,;(]+(\d+)\s+skip(?:ped)?\b)?"
+    r"|\bpass(?:ed)?\s*[:=]?\s+(\d+)/(\d+)\b",
+    re.IGNORECASE,
+)
 FAILED_RE = re.compile(r"\b(failed|skipped)\b", re.IGNORECASE)
 # A zero count of them is no failure and no skipped run: "0 failed", "skipped: 0".
 ZERO_COUNT_RE = re.compile(
@@ -165,7 +171,11 @@ TESTS_EXEMPT_RE = re.compile(
 )
 # "0 passed, 0 failed" ran nothing: with a zero pass count, a zero count of failures is no pass.
 ZERO_PASS_RE = re.compile(
-    r"(?<![\w./])(?<!errors )(?<!failures )(?<!failed )0\s+pass(?:ed|ing)?\b|\bpass(?:ed|ing)?\s*[:=]?\s*0(?:\.0+)?(?![\w/]|\.\d)", re.IGNORECASE
+    # "errors 0 passing" counts errors; "0 failed 0 passed" counts passes.
+    r"(?<![\w./])(?<!(?<!\d )errors )(?<!(?<!\d )failures )(?<!(?<!\d )failed )0\s+(?:tests?\s+)?pass(?:ed|ing)?\b"
+    # "passed: 0 errors" counts errors.
+    r"|\bpass(?:ed|ing)?\s*[:=]?\s*0(?:\.0+)?(?![\w/]|\.\d)(?!\s+(?:errors?|violations?|problems?|warnings?)\b)",
+    re.IGNORECASE,
 )
 EXIT_KEY_RE = re.compile(r"exit_?(?:code|status)", re.IGNORECASE)
 WAIVER_RE = re.compile(r"pipeline gate (regression|review|tests) waived\s*:\s*[^\s<]", re.IGNORECASE)
@@ -215,6 +225,13 @@ def _failed_count(line: str) -> bool:
     return bool(counts) and any(int(count or 0) for count in counts[-1])
 
 
+def _partial_pass(line: str) -> bool:
+    return any(
+        int(passed or other or 0) + int(skipped or 0) < int(total or other_total or 0)
+        for passed, total, skipped, other, other_total in PARTIAL_PASS_RE.findall(PAST_COUNT_RE.sub(" ", line))
+    )
+
+
 def _states_a_pass(line: str) -> bool:
     """Whether the entry states a passing result."""
     if ZERO_PASS_RE.search(ZERO_EXIT_RE.sub(" ", line)):
@@ -228,7 +245,7 @@ def _did_not_pass(line: str) -> bool:
     return bool(
         NOT_RUN_RE.search(line)
         or FAILURE_COUNT_RE.search(line)
-        or any(int(passed) < int(total) for passed, total in PARTIAL_PASS_RE.findall(PAST_COUNT_RE.sub(" ", line)))
+        or _partial_pass(line)
         or FAILURE_WORD_RE.search(NO_FAILURE_RE.sub(" ", PAST_FAILURE_RE.sub(" ", line)))
         or (FAILED_RE.search(ZERO_COUNT_RE.sub(" ", line)) and not PASSED_RE.search(line))
         or FAILURE_VALUE_RE.search(line)
