@@ -26,8 +26,9 @@ it, nothing to push, an operation in progress or conflicts, a pre-push gate
 that ``core.hooksPath`` does not activate, missing approvals, the refusals the
 gate's checks of the ref update would give a push of HEAD to ``--push-to``, else
 to the current branch (or a new branch from a detached HEAD): an update that is
-not a fast-forward of that branch's tip (``check_ref_updates``; the tip each
-push URL advertises after a successful fetch, else the remote-tracking ref),
+not a fast-forward of that branch's tip (``check_ref_updates``; the tip the
+remote's fetch URL advertises after a successful fetch, else the remote-tracking
+ref; a push URL that differs is not read, and the hook checks it at the push),
 a live lease of that branch that the session in ``AGENT_CONTEXT_SESSION_ID`` does
 not own (``check_push_leases``; ``leaseSession`` gives the session checked, null
 when the variable is unset, so run the preflight with the push's session) and a
@@ -431,15 +432,15 @@ def main_push_refusals(root: Path, report: dict[str, object], remote: str, push_
     return refusals
 
 
-def advertised_tip(root: Path, url: str, branch: str) -> str | None:
-    """The commit `url` advertises for `branch`, as the pre-push hook receives it; "" when it has no such branch.
+def advertised_tip(root: Path, remote: str, branch: str) -> str | None:
+    """The commit `remote` advertises for `branch`, as the pre-push hook receives it; "" when it has no such branch.
 
     None when it cannot be read. A fetch without pruning keeps the remote-tracking ref of a branch deleted on the
     remote, so that ref alone would make a push that creates the branch again look like a non-fast-forward update.
     """
     ref = f"refs/heads/{branch}"
     try:
-        code, output, _ = run_network_git(root, "ls-remote", "--heads", "--", url, ref, capture_stdout=True)
+        code, output, _ = run_network_git(root, "ls-remote", "--heads", "--", remote, ref, capture_stdout=True)
     except subprocess.TimeoutExpired:
         return None
     if code != 0:
@@ -450,12 +451,12 @@ def advertised_tip(root: Path, url: str, branch: str) -> str | None:
 def push_update_refusals(root: Path, report: dict[str, object], remote: str, push_to: str | None) -> list[str]:
     """Return what the gate's checks of the ref update refuse for HEAD pushed to its destination of `remote`, as blockers.
 
-    They are the checks its pre-push hook runs on the push to each push URL of `remote`, in its order:
-    ``check_ref_updates`` (an update that is not a fast-forward of the destination's tip: the one the URL advertises
-    after a successful fetch, else its remote-tracking ref), ``check_push_leases`` (a live lease of the destination
-    branch that the session in ``AGENT_CONTEXT_SESSION_ID``, with its holder process, does not own; the blocker names
-    the session checked) and ``check_commit_messages``. Each distinct refusal is one blocker; a check the gate lacks is
-    skipped.
+    They are the checks its pre-push hook runs on every push, in its order: ``check_ref_updates`` (an update that is
+    not a fast-forward of the destination's tip: the one `remote` advertises at its fetch URL after a successful
+    fetch, else its remote-tracking ref; the hook itself reads the push URL), then for each push URL of `remote`
+    ``check_push_leases`` (a live lease of the destination branch that the session in ``AGENT_CONTEXT_SESSION_ID``,
+    with its holder process, does not own; the blocker names the session checked) and ``check_commit_messages``. Each
+    refusal is one blocker; a check the gate lacks is skipped.
 
     The destination is `push_to`, else the current branch. A detached HEAD without `push_to` is checked as a push to a
     new branch: the commit-message check judges the commits that no remote-tracking ref holds, whatever their
@@ -466,32 +467,28 @@ def push_update_refusals(root: Path, report: dict[str, object], remote: str, pus
         return []
     destination = push_to.removeprefix("refs/heads/") if push_to is not None else report["branch"]
     head = str(report["head"])
-    tracked = ""
-    if destination:
-        tracked = git(root, "rev-parse", "--verify", "--quiet", f"refs/remotes/{remote}/{destination}^{{commit}}", check=False).stdout.strip()
+    current = advertised_tip(root, remote, destination) if destination and report["fetch"]["ok"] else None
+    if destination and current is None:
+        current = git(root, "rev-parse", "--verify", "--quiet", f"refs/remotes/{remote}/{destination}^{{commit}}", check=False).stdout.strip()
+    update = f"HEAD {head} refs/heads/{destination or 'HEAD'} {current or '0' * len(head)}"
+    urls = git(root, "remote", "get-url", "--push", "--all", "--", remote, check=False).stdout.splitlines()
     session = os.environ.get(LEASE_SESSION_VARIABLE) or "unset"
     checks = (
-        ("ref-update check", getattr(gate, "check_ref_updates", None), lambda check, url, update: check([update])),
-        (f"push-lease check (session {session})", getattr(gate, "check_push_leases", None), lambda check, url, update: check(url, [update])),
-        ("commit-messages check", getattr(gate, "check_commit_messages", None), lambda check, url, update: check(url, [update])),
+        ("ref-update check", getattr(gate, "check_ref_updates", None), lambda check: check([update])),
+        (f"push-lease check (session {session})", getattr(gate, "check_push_leases", None), lambda check: [check(url, [update]) for url in urls]),
+        ("commit-messages check", getattr(gate, "check_commit_messages", None), lambda check: [check(url, [update]) for url in urls]),
     )
-    refusals: list[str] = []
-    for url in git(root, "remote", "get-url", "--push", "--all", "--", remote, check=False).stdout.splitlines():
-        current = advertised_tip(root, url, destination) if destination and report["fetch"]["ok"] else None
-        current = tracked if current is None else current
-        update = f"HEAD {head} refs/heads/{destination or 'HEAD'} {current or '0' * len(head)}"
-        for name, check, run in checks:
-            if check is None:
-                continue
-            try:
-                with inside(root, gate):
-                    run(check, url, update)
-            except GateFailure:
-                raise
-            except StateError as exc:
-                refusal = f"the push would be refused by the {name}: {exc}"
-                if refusal not in refusals:
-                    refusals.append(refusal)
+    refusals = []
+    for name, check, run in checks:
+        if check is None:
+            continue
+        try:
+            with inside(root, gate):
+                run(check)
+        except GateFailure:
+            raise
+        except StateError as exc:
+            refusals.append(f"the push would be refused by the {name}: {exc}")
     return refusals
 
 
