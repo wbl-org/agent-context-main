@@ -136,6 +136,12 @@ PARTIAL_PASS_RE = re.compile(
     + r"|\bpass(?:ed)?\s*[:=]?\s+(\d+)/(\d+)\b(?!/\d)(?!\s+before\s+the\s+(?:fix|change|correction))" + SKIP_COUNTS,
     re.IGNORECASE,
 )
+# "0/4 ok" or "0 of 4 passed": nothing ran, whatever the skips account for.
+ZERO_RATIO_RE = re.compile(
+    r"(?<![\w./-])(?<!shard )(?<!attempt )(?<!step )(?<!node )0(?:/|\s+of\s+)[1-9]\d*\s+(?:tests?\s+)?"
+    r"(?:pass(?:ed|es|ing)?|ok|green|succeeded|successful)\b(?!\s+before\s+the\s+(?:fix|change|correction))",
+    re.IGNORECASE,
+)
 # The `skipped: 1` or `todo: 1` of an object entry.
 SKIP_FIELD_RE = re.compile(r"(?:^|·\s)(?:skipped|todo):\s*\d+(?=\s*(?:·|$))", re.IGNORECASE)
 SKIP_MENTION_RE = re.compile(r"(?:(\d+)\s+)?\b(skip(?:ped)?|todo)\b(?(1)|\s*[:=]?\s*(\d+))", re.IGNORECASE)
@@ -241,7 +247,10 @@ def _excused(mentions: str) -> int:
 
 
 def _partial_pass(line: str) -> bool:
-    counts = PARTIAL_PASS_RE.findall(PAST_COUNT_RE.sub(" ", line))
+    current = PAST_COUNT_RE.sub(" ", line)
+    if ZERO_RATIO_RE.search(current):
+        return True
+    counts = PARTIAL_PASS_RE.findall(current)
     # The skip field of an object entry belongs to its count only when the entry has one count.
     field = " ".join(match[0] for match in SKIP_FIELD_RE.finditer(line)) if len(counts) == 1 else ""
     # Skips excuse the rest only of a run where something passed: with none, nothing ran.
