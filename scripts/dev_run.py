@@ -1147,7 +1147,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--target-root",
         help=(
             "With --base: checkout of the run's target repository when it is not Agent Context, such as an application"
-            " worktree; defaults to the working directory's checkout when its origin names that repository"
+            " worktree; defaults to the working directory's checkout when one of its remotes names that repository"
         ),
     )
     return parser

@@ -27,8 +27,8 @@ Applies sections 4, 10, and 12 of
   `--repository-root`, else the working directory's checkout when it is a
   worktree of this repository, else this script's checkout, as
   `dev_run.py publish` does; for a run of another repository it inspects
-  `--target-root`, else the working directory's checkout when its `origin`
-  names that repository, and fails without one, with `--base` a commit of it;
+  `--target-root`, else the working directory's checkout when one of
+  its remotes names that repository, and fails without one, with `--base` a commit of it;
   the evidence store is always read from `--repository-root`, else this
   script's checkout.
 
@@ -696,7 +696,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     close_command.add_argument(
         "--target-root", metavar="DIR",
-        help="Checkout of the run's target repository when it is not Agent Context; defaults to the working directory's when its origin names it",
+        help="Checkout of the run's target repository when it is not Agent Context; defaults to the working directory's when one of its remotes names it",
     )
     close_command.add_argument(
         "--projection-dir", metavar="DIR", help="Directory outside the checkout that keeps the derived state projection; else a removed temporary one"
