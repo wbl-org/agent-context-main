@@ -8,8 +8,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import Mock
 
-from scripts.tests.test_review_approval_reuse import load_gate
-from scripts.tests.test_review_approval_trivial_merge import NUMBERED, TrivialMergeTestCase
+from scripts.tests.test_review_approval_trivial_merge import NUMBERED, TrivialMergeTestCase, load_gate
 
 sys.dont_write_bytecode = True
 

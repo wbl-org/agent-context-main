@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import importlib.util
 import json
 import os
 import shutil
@@ -16,6 +17,13 @@ ROOT = Path(__file__).resolve().parents[2]
 
 GATE_SCRIPTS = ("review_approval.py", "classify_changed_paths.py", "script_helpers.py")
 NUMBERED = "".join(f"line {number}\n" for number in range(1, 21))
+
+
+def load_gate():
+    spec = importlib.util.spec_from_file_location("review_approval_under_test", ROOT / "scripts" / "review_approval.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
 
 
 class TrivialMergeTestCase(unittest.TestCase):
