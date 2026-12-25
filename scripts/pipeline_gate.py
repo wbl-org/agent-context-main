@@ -171,7 +171,9 @@ EXIT_KEY_RE = re.compile(r"exit_?(?:code|status)", re.IGNORECASE)
 WAIVER_RE = re.compile(r"pipeline gate (regression|review|tests) waived\s*:\s*[^\s<]", re.IGNORECASE)
 SEGMENT_RE = re.compile(r"\s*[;|]\s*")
 # The `passed: 0` or `approved: 0` of an object entry is a count of none, not a pass or an approval.
-ZERO_ENTRY_RE = re.compile(r"(?:^|·\s)(?:pass(?:ed)?|ok|green|success|valid|approved?):\s0(?![\w/]|\.\d)", re.IGNORECASE)
+ZERO_ENTRY_RE = re.compile(
+    r"(?:^|·\s)(?:pass(?:ed)?|ok|green|success|valid|approv(?:ed?|al)):\s0(?:\.0+)?(?![\w/]|\.\d)", re.IGNORECASE
+)
 
 FIXES = {
     "regression": "add a validation line `regression-finder <range>: REGRESSION: NONE` (or INCOMPLETE), "

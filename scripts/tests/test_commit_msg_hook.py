@@ -155,6 +155,31 @@ class CommitMessageHookTests(unittest.TestCase):
         self.git("commit", "-q", "--amend", OLD, "--no-edit")
         self.assert_accepted(self.commit("--amend", "-m", "wip"))
 
+    def test_a_merge_amended_with_a_new_author_and_a_staged_change_is_not_checked(self):
+        self.git("checkout", "-q", "-b", "work")
+        self.stage("docs/work.md", "work\n")
+        self.assert_accepted(self.commit("-m", "docs: work"))
+        self.git("checkout", "-q", "main")
+        self.git("merge", "-q", "--no-ff", "--no-edit", "work")
+        self.stage("docs/guide.md", "guide\n")
+        self.assert_accepted(self.commit("--amend", "--reset-author", "--no-edit"))
+
+    def test_under_an_automatic_comment_character_template_lines_do_not_refuse(self):
+        self.git("checkout", "-q", "-b", "feat/AB-1")
+        self.git("config", "core.commentChar", "auto")
+        self.stage("docs/guide.md", "guide\n")
+        message = self.clone.parent / "message.txt"
+        message.write_text("docs: guide\n\n# a heading\n", encoding="utf-8")
+        completed = self.commit("-e", "-F", str(message), editor="true")
+        self.assertEqual(completed.returncode, 0, completed.stderr)
+
+    def test_a_quick_amend_that_drops_the_only_code_change_is_warned(self):
+        self.stage("logs/note.md", "note\n")
+        self.stage("docs/guide.md", "guide\n")
+        self.assert_accepted(self.commit("-m", "docs: guide"))
+        self.git("rm", "-q", "--cached", "docs/guide.md")
+        self.assert_warned(self.commit("--amend", "-m", "wip"))
+
     def test_a_check_that_cannot_run_lets_the_commit_through(self):
         for relative, content in ((".agents/repository-aliases.json", "{}"), ("scripts/review_approval.py", "def (\n")):
             (self.clone / relative).write_text(content, encoding="utf-8")

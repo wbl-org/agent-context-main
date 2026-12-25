@@ -24,6 +24,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 # Git sets this editor for a hook when the commit opens none; the message then keeps its `#` lines.
 NO_EDITOR = ":"
 SCISSORS = " ------------------------ >8 ------------------------"
+# What `core.commentChar=auto` may pick.
+AUTOMATIC_COMMENTS = tuple("#;@!$%^&|:")
 # A new commit made this soon after HEAD can carry HEAD's author date, like an amend.
 AMBIGUOUS_SECONDS = 5
 REFUSED = 3
@@ -51,6 +53,16 @@ def pushes_to_agent_context(root: Path) -> bool:
     return False
 
 
+def without_comments(message: str, comments: tuple[str, ...]) -> str:
+    kept = []
+    for line in message.splitlines():
+        if line in [comment + SCISSORS for comment in comments]:
+            break
+        if not line.startswith(comments):
+            kept.append(line)
+    return "\n".join(kept)
+
+
 def recorded_messages(root: Path, path: Path) -> list[str]:
     """The messages Git may record; the first one is judged when the commit opens an editor.
 
@@ -58,28 +70,25 @@ def recorded_messages(root: Path, path: Path) -> list[str]:
     `--cleanup` on the command line, so the message is read both as written and stripped.
     """
     message = path.read_text(encoding="utf-8", errors="replace")
-    comment = "#"
+    comments, automatic = ("#",), False
     for key in ("core.commentString", "core.commentChar"):
         value = git(root, "config", "--get", key, check=False).stdout.rstrip("\n")
-        if value and value != "auto":
-            comment = value
+        if value:
+            automatic = value == "auto"
+            comments = comments if automatic else (value,)
             break
-    kept = []
-    for line in message.splitlines():
-        if line == comment + SCISSORS:
-            break
-        if not line.startswith(comment):
-            kept.append(line)
-    stripped = "\n".join(kept)
+    stripped = without_comments(message, comments)
+    # Under `auto` the hook cannot tell which lines are Git's, so it also reads the message without any of them.
+    others = [without_comments(message, AUTOMATIC_COMMENTS)] if automatic else []
     if os.environ.get("GIT_EDITOR") != NO_EDITOR:
-        return [stripped]
+        return [stripped, *others]
     if git(root, "config", "--get", "commit.cleanup", check=False).stdout.strip() == "strip":
-        return [stripped]
-    return [message, stripped]
+        return [stripped, *others]
+    return [message, stripped, *others]
 
 
-def amended_parents(root: Path) -> list[str] | None:
-    """The parents of HEAD when it is being amended, else None.
+def amended_parents(root: Path) -> tuple[list[str], bool] | None:
+    """The parents of HEAD when it may be being amended, and whether that is certain; else None.
 
     Git gives the hook the author of the commit being made: an amend keeps HEAD's.
     """
@@ -91,9 +100,8 @@ def amended_parents(root: Path) -> list[str] | None:
     if author != (name, email) or os.environ.get("GIT_AUTHOR_DATE", "").removeprefix("@") != date:
         return None
     # A merge stays an amended merge, which is skipped.
-    if time.time() - int(date.split()[0]) <= AMBIGUOUS_SECONDS and len(parents.split()) < 2:
-        return None
-    return parents.split()
+    recent = time.time() - int(date.split()[0]) <= AMBIGUOUS_SECONDS and len(parents.split()) < 2
+    return parents.split(), not recent
 
 
 def changed_paths(root: Path, amended: list[str] | None) -> list[str]:
@@ -120,18 +128,23 @@ def check(root: Path, message_file: Path) -> int:
     if not messages or validate_commit_message.split_message(messages[0])[0].startswith(("fixup! ", "squash! ", "amend! ")):
         return 0
     amended = amended_parents(root)
+    parents, certain = amended or (None, True)
     merging = git(root, "rev-parse", "--verify", "--quiet", "MERGE_HEAD", check=False).returncode == 0
-    if merging or (amended is not None and len(amended) > 1):
+    if merging or (parents is not None and len(parents) > 1):
         return 0
-    paths = changed_paths(root, amended)
-    # A merge amended too soon to be told apart from a new commit stages nothing.
-    if not paths and git(root, "rev-parse", "--verify", "--quiet", "HEAD^2", check=False).returncode == 0:
-        return 0
+    # A case that may be a new commit or an amend is refused only when both readings are.
+    readings = [changed_paths(root, parents)] if certain else [changed_paths(root, None), changed_paths(root, parents)]
+    # A merge amended with a new author or date, or too soon, is not told apart from a new commit.
+    if git(root, "rev-parse", "--verify", "--quiet", "HEAD^2", check=False).returncode == 0:
+        subject = git(root, "log", "-1", "--no-show-signature", "--format=%s").stdout.rstrip("\n")
+        if not readings[0] or validate_commit_message.split_message(messages[0])[0] == subject:
+            return 0
     findings = [
         validate_commit_message.message_findings(
             [{"sha": "", "message": message, "parents": [], "paths": paths}], classify_changed_paths.requires_review
         )
         for message in messages
+        for paths in readings
     ]
     refused = all(errors for errors, _ in findings)
     entries = next((errors + warnings for errors, warnings in findings if errors or warnings), [])

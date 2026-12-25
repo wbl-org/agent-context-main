@@ -395,6 +395,13 @@ class GateTests(unittest.TestCase):
         regression = pipeline_gate._lines([{"command": "regression-finder", "passed": 0}])
         self.assertFalse(pipeline_gate.regression_passed(regression))
 
+    def test_a_zero_count_written_any_way_is_no_result(self):
+        for entry in ({"command": "review", "approval": 0}, {"command": "review", "approved": 0.0}):
+            with self.subTest(entry=entry):
+                self.assertFalse(pipeline_gate.review_passed({}, pipeline_gate._lines([entry])))
+        regression = pipeline_gate._lines([{"command": "regression-finder", "passed": 0.0}])
+        self.assertFalse(pipeline_gate.regression_passed(regression))
+
     def test_no_passing_test_partial_counts_and_bare_fail_counts_fail_the_tests(self):
         for entry in (
             "pytest: 0 passed, 0 errors",
