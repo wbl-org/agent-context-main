@@ -775,7 +775,10 @@ def _file_text(root: Path, path: str, head: str | None) -> str | None:
 
 
 def bootstrap_findings(root: Path, base: str, head: str | None) -> list[dict]:
-    """A generated shared bootstrap block that the change leaves unlike its source, a deletion-only edit included."""
+    """A generated shared bootstrap block that the change leaves unlike its source, a deletion-only edit included.
+
+    An absent file is skipped; a file that exists and cannot be read fails the check.
+    """
     if not (root / "setup/shared/bootstrap-common.md").is_file():
         return []
     revisions = [base, head] if head else [base]
@@ -794,7 +797,6 @@ def bootstrap_findings(root: Path, base: str, head: str | None) -> list[dict]:
     if paths.isdisjoint([bootstrap.COMMON, *(client[0] for client in bootstrap.CLIENTS)]):
         return []
     def present(path: str) -> str | None:
-        """The file's text, or None when it does not exist; a file that exists and cannot be read fails the check."""
         if head is None:
             if not (root / path).is_file():
                 return None

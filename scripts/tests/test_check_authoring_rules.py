@@ -675,6 +675,11 @@ class BootstrapBlockTests(unittest.TestCase):
         with mock.patch.object(checker, "_file_text", side_effect=failure), self.assertRaises(checker.AuthoringError):
             checker.bootstrap_findings(self.root, self.base, "HEAD")
 
+    def test_a_fragment_that_is_not_text_fails_the_check(self):
+        (self.root / self.fragment).write_bytes(b"\x00\x01binary")
+        with self.assertRaises(checker.AuthoringError):
+            checker.bootstrap_findings(self.root, self.base, None)
+
     def test_a_change_outside_the_block_is_accepted(self):
         self.rewrite(self.fragment, bootstrap.BEGIN, "A local line.\n\n" + bootstrap.BEGIN)
         self.assertEqual([], self.findings())
