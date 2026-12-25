@@ -601,6 +601,7 @@ class LinkWorktreeDependenciesTests(unittest.TestCase):
             "pnpmfile: hooks.cjs\n",
             'overrides: {"shared":"file:../shared"}\n',
             "overrides:\n  shared: &local file:../shared\n",
+            "storeDir: //server/share/store\n",
         ):
             with self.subTest(settings):
                 self.pnpm_package(settings)

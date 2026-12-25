@@ -18,7 +18,7 @@ name and bytes of each manifest the worktree tracks in that package:
 `package.json`, `package-lock.json`, `npm-shrinkwrap.json`, `yarn.lock`,
 `pnpm-lock.yaml`. An untracked (ignored) lock file never counts. A pnpm install
 also counts and copies the nearest tracked `pnpm-workspace.yaml` at or above the
-package, and is blocked when that file names local files or patches. An entry holds
+package, and is blocked when that file names, or may name, local files or patches. An entry holds
 copies of those manifests, its `node_modules`, and `.agent-deps.json` once its
 install completed; `.agent-deps.lock` exists while one process installs it.
 Each directory holding a tracked `.sln` whose listed projects have a tracked
@@ -73,7 +73,7 @@ Decisions, one per dependency folder:
   tracked `pnpm-workspace.yaml` declares `packages` (an install there writes
   outside the package), the package takes a dependency from a
   local path such as `file:` or `link:` (npm links it to the installing
-  worktree's folder), the pnpm settings it reads name local files or patches,
+  worktree's folder), the pnpm settings it reads name, or may name, local files or patches,
   or another process installs the entry
   (its lock is younger than three hours); nothing is changed.
 
@@ -265,7 +265,7 @@ def pnpm_names_local_files(settings: str) -> bool:
     """Whether the pnpm settings may make an install read local files: they name a patch or a pnpmfile, or hold a word
     that reads as a local path (`LOCAL_SPEC` or a tarball name).
 
-    Every word of every line is tested, whatever its key, comments, URLs and `//host` keys aside, so a setting such as
+    Every word of every line is tested, whatever its key, comments, URLs and `//host/:` registry keys aside, so a setting such as
     an absolute `storeDir` blocks too. Limit: a path the YAML spells indirectly, with escapes or across lines, is
     not seen.
     """
@@ -275,7 +275,7 @@ def pnpm_names_local_files(settings: str) -> bool:
             return True
         for word in PNPM_SEPARATOR_RE.split(line):
             local = LOCAL_SPEC.match(word) or word.lower().endswith((".tgz", ".tar.gz", ".tar"))
-            remote = word.startswith("//") or ("://" in word and not word.startswith("file:"))
+            remote = (word.startswith("//") and "/:" in word) or ("://" in word and not word.startswith("file:"))
             if local and not remote:
                 return True
     return False
