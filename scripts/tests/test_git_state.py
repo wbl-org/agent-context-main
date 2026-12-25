@@ -699,7 +699,7 @@ class GitStateTests(unittest.TestCase):
                 blockers = self.state("--push-preflight", "--base", "origin/main", code=1)["pushPreflight"]["blockers"]
                 self.assertEqual(len(blockers), 1, blockers)
                 self.assertIn(head[:12], blockers[0])
-        gate =self.clone / "scripts" / "review_approval.py"
+        gate = self.clone / "scripts" / "review_approval.py"
         gate.write_text(gate.read_text(encoding="utf-8") + "\n\ndel check_commit_messages\n", encoding="utf-8")
         self.assertTrue(self.state("--push-preflight", "--base", "origin/main")["pushPreflight"]["ready"])
 
