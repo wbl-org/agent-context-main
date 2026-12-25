@@ -794,10 +794,23 @@ def bootstrap_findings(root: Path, base: str, head: str | None) -> list[dict]:
     if paths.isdisjoint([bootstrap.COMMON, *(client[0] for client in bootstrap.CLIENTS)]):
         return []
     def present(path: str) -> str | None:
+        """The file's text, or None when it does not exist; a file that exists and cannot be read fails the check."""
+        if head is None:
+            if not (root / path).is_file():
+                return None
+        else:
+            try:
+                listed = run_bounded(["git", "-C", str(root), "ls-tree", "--name-only", head, "--", path], binary=True)
+            except (OSError, subprocess.TimeoutExpired) as exc:
+                raise AuthoringError(f"git ls-tree {head} failed: {exc}") from exc
+            if listed.returncode != 0:
+                raise AuthoringError(f"git ls-tree {head} failed: {listed.stderr.decode('utf-8', 'replace').strip()}")
+            if not listed.stdout.strip():
+                return None
         try:
             return _file_text(root, path, head)
-        except (AuthoringError, ScanError):
-            return None
+        except ScanError as exc:
+            raise AuthoringError(f"{path} cannot be read: {exc}") from exc
 
     common = present(bootstrap.COMMON)
     findings = []

@@ -73,7 +73,7 @@ daylight saving time, and run Monday through Friday, except the three weekly tas
 | CI red fixer | Every hour at :15, 08:15–17:15 | `agent-context-ci-red-fixer` |
 | Daily issue fixer | 12:00 | `daily-agent-context-issue-fixer` |
 | New issue fixer | No schedule: each issue opened or reopened | `agent-context-new-issue-fixer` |
-| Dependabot merge | 10:00 | `agent-context-dependabot-merge` |
+| [Dependabot merge](../../.github/workflows/dependabot-merge.yml) | 10:00 | `agent-context-dependabot-merge` |
 | Weekly agent release watch | Monday 11:00 | `agent-context-agent-release-watch` |
 | Weekly Anthropic docs watch | Tuesday 11:00 | `agent-context-anthropic-docs-watch` |
 | Weekly instruction drift | Wednesday 11:00 | `agent-context-instruction-drift`, only when `scripts/instruction_drift.py repo` reports a finding |

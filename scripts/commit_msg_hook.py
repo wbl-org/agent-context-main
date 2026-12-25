@@ -134,7 +134,8 @@ def check(root: Path, message_file: Path) -> int:
         return 0
     # A case that may be a new commit or an amend is refused only when both readings are.
     readings = [changed_paths(root, parents)] if certain else [changed_paths(root, None), changed_paths(root, parents)]
-    # A merge amended with a new author or date, or too soon, is not told apart from a new commit.
+    # A merge amended with a new author or date, or too soon, is not told apart from a new commit, so a new commit that
+    # reuses the merge's subject right after it is left to the pre-push gate, as is the warning-only ambiguous case.
     if git(root, "rev-parse", "--verify", "--quiet", "HEAD^2", check=False).returncode == 0:
         subject = git(root, "log", "-1", "--no-show-signature", "--format=%s").stdout.rstrip("\n")
         if not readings[0] or validate_commit_message.split_message(messages[0])[0] == subject:
