@@ -317,64 +317,8 @@ class MergeRenameSettingsTests(RepositoryCase):
                     self.assertEqual((True, []), (clean, review_approval.merge_written_paths(merge)))
 
 
-class UserMergeSettingsTests(RepositoryCase):
-    def merge_with(self, setting: str) -> str:
-        directory = tempfile.TemporaryDirectory()
-        self.addCleanup(directory.cleanup)
-        self.root = directory.name
-        self.run_git("init", "-q", "-b", "main")
-        for key, value in (("user.name", "t"), ("user.email", "test@example.invalid"), ("core.autocrlf", "false"), ("commit.gpgsign", "false")):
-            self.run_git("config", key, value)
-        attributes = Path(self.root, ".git", "user-attributes")
-        attributes.write_text("*.txt merge=union\n", encoding="utf-8")
-        sides = {
-            "merge.directoryRenames": ({"dir/a.txt": "a\n", "dir/b.txt": "b\n"}, None, {"dir/added.txt": "x\n"}),
-            "merge.renormalize": ({"f.txt": "one\r\ntwo\r\nthree\r\n"}, {".gitattributes": "*.txt text\n", "f.txt": "one\ntwo\nthree\n"}, {"f.txt": "one\r\nTWO\r\nthree\r\n"}),
-            "core.attributesFile": ({"f.txt": "base\n"}, {"f.txt": "work\n"}, {"f.txt": "main\n"}),
-            "merge.default": ({"f.txt": "base\n"}, {"f.txt": "work\n"}, {"f.txt": "main\n"}),
-            "merge..driver": ({"f.txt": "base\n"}, {"f.txt": "work\n"}, {"f.txt": "main\n"}),
-        }
-        key, _, value = setting.partition("=")
-        base, work, main = sides[key]
-        self.write(base)
-        self.run_git("checkout", "-q", "-b", "work")
-        if work is None:
-            self.run_git("mv", "dir", "new")
-            self.run_git("commit", "-q", "-m", "move")
-        else:
-            self.write(work)
-        self.run_git("checkout", "-q", "main")
-        self.write(main)
-        self.run_git("config", key, value or str(attributes))
-        self.run_git(*(("-c", "merge.default=") if key == "merge..driver" else ()), "merge", "-q", "--no-ff", "--no-edit", "work")
-        return self.run_git("rev-parse", "HEAD")
-
-    def write(self, files: dict[str, str]) -> None:
-        for name, text in files.items():
-            Path(self.root, name).parent.mkdir(parents=True, exist_ok=True)
-            Path(self.root, name).write_bytes(text.encode("utf-8"))
-        self.run_git("add", "-A")
-        self.run_git("commit", "-q", "-m", ", ".join(files))
-
-    def test_a_user_merge_setting_does_not_make_a_conflicting_merge_clean(self):
-        written = {
-            "merge.directoryRenames=true": [],
-            "merge.directoryRenames=false": ["dir/added.txt", "new/added.txt"],
-            "merge.renormalize=true": ["f.txt"],
-            "core.attributesFile": ["f.txt"],
-            "merge.default=union": ["f.txt"],
-            "merge..driver=true": ["f.txt"],
-        }
-        for setting, paths in written.items():
-            with self.subTest(setting=setting):
-                merge = self.merge_with(setting)
-                with contextlib.chdir(self.root):
-                    self.assertFalse(review_approval.clean_merge(merge, review_approval.commit_parents(merge)))
-                    self.assertEqual(paths, review_approval.merge_written_paths(merge))
-
-
 class UserMergeAttributeTests(RepositoryCase):
-    def test_a_user_merge_attribute_does_not_make_a_clean_merge_code(self):
+    def test_a_user_merge_attribute_keeps_the_merge_it_rejects_as_code(self):
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
         self.root = directory.name
@@ -393,9 +337,8 @@ class UserMergeAttributeTests(RepositoryCase):
         attributes.write_text("*.py -merge\n", encoding="utf-8")
         self.run_git("config", "core.attributesFile", str(attributes))
         with contextlib.chdir(self.root):
-            self.assertTrue(review_approval.clean_merge(merge, review_approval.commit_parents(merge)))
-            self.assertEqual([], review_approval.merge_written_paths(merge))
-            self.assertFalse(review_approval.adds_code(merge))
+            self.assertEqual(["tool.py"], review_approval.merge_written_paths(merge))
+            self.assertTrue(review_approval.adds_code(merge))
 
 
 class WorkflowTitleTests(unittest.TestCase):

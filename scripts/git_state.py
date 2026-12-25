@@ -23,18 +23,10 @@ document's path, the only place a session learns the rule.
 the ``blockers`` that would stop or spoil a push of HEAD to the comparison
 reference, namely a failed fetch or no comparison reference, a branch behind
 it, nothing to push, an operation in progress or conflicts, a pre-push gate
-that ``core.hooksPath`` does not activate, missing approvals, the refusals the
-gate's checks of the ref update would give a push of HEAD to ``--push-to``, else
-to the current branch (or a new branch from a detached HEAD): an update that is
-not a fast-forward of that branch's tip (``check_ref_updates``; the tip the
-remote's fetch URL advertises after a successful fetch, else the remote-tracking
-ref; a push URL that differs is not read, and the hook checks it at the push),
-a live lease or delegated reservation of that branch that the session in
-``AGENT_CONTEXT_SESSION_ID`` (with ``AGENT_CONTEXT_RUN_ID`` in a delegated run)
-does not own (``check_push_leases``; ``leaseSession`` gives the session checked,
-null when the variable is unset, so run the preflight with the push's session
-and run) and a
-refused commit message (``check_commit_messages``), the refusal the
+that ``core.hooksPath`` does not activate, missing approvals, the refusal the
+gate's commit-message check (``check_commit_messages``) would give a push of HEAD
+to ``--push-to``, else to the current branch (or a new branch from a detached
+HEAD), the refusal the
 gate's main-push checks (``main_push_checks()``: the signed-main and Linux-run
 checks) would give a push of HEAD to ``main`` of ``--remote`` (``--push-to
 main``, or HEAD on ``main`` without ``--push-to``), credential or
@@ -68,7 +60,7 @@ Exit status: 0 when the report was produced, the push is ready with
 when the push is not ready or an identity differs; 2 when the path is not a Git
 checkout, Git fails, or the repository's gate cannot be loaded, fails while
 reading approvals (its ``GateError`` included), or fails while scanning,
-running a check of the ref update or a check of a main push with
+running the commit-messages check or running a check of a main push with
 anything but its own ``GateError``, which is
 a push blocker instead; argparse exits 2 too on a ``--push-to`` that is not a
 branch name, or one given without ``--push-preflight``. A failed
@@ -99,8 +91,6 @@ from review_approval import push_github_repository  # noqa: E402
 from script_helpers import NETWORK_GIT_TIMEOUT_SECONDS, is_untracked_worktree_path, run_bounded, run_git, run_network_git  # noqa: E402
 
 HOOKS_PATH = "setup/git-hooks"
-# The session the gate's lease check attributes a push to (`session_lease.PUSH_SESSION_VARIABLE`).
-LEASE_SESSION_VARIABLE = "AGENT_CONTEXT_SESSION_ID"
 AUTHORING_CHECKER = "check_authoring_rules.py"
 FETCH_TIMEOUT_SECONDS = NETWORK_GIT_TIMEOUT_SECONDS
 STALE_LOCK_SECONDS = 600
@@ -434,64 +424,33 @@ def main_push_refusals(root: Path, report: dict[str, object], remote: str, push_
     return refusals
 
 
-def advertised_tip(root: Path, remote: str, branch: str) -> str | None:
-    """The commit `remote` advertises for `branch`, as the pre-push hook receives it; "" when it has no such branch.
-
-    None when it cannot be read. A fetch without pruning keeps the remote-tracking ref of a branch deleted on the
-    remote, so that ref alone would make a push that creates the branch again look like a non-fast-forward update.
-    """
-    ref = f"refs/heads/{branch}"
-    try:
-        code, output, _ = run_network_git(root, "ls-remote", "--heads", "--", remote, ref, capture_stdout=True)
-    except subprocess.TimeoutExpired:
-        return None
-    if code != 0:
-        return None
-    return next((sha for sha, _, name in (line.partition("\t") for line in output.splitlines()) if name == ref), "")
-
-
-def push_update_refusals(root: Path, report: dict[str, object], remote: str, push_to: str | None) -> list[str]:
-    """Return what the gate's checks of the ref update refuse for HEAD pushed to its destination of `remote`, as blockers.
-
-    They are the checks its pre-push hook runs on every push, in its order: ``check_ref_updates`` (an update that is
-    not a fast-forward of the destination's tip: the one `remote` advertises at its fetch URL after a successful
-    fetch, else its remote-tracking ref; the hook itself reads the push URL), then for each push URL of `remote`
-    ``check_push_leases`` (a live lease of the destination branch that the session in ``AGENT_CONTEXT_SESSION_ID``,
-    with its holder process, does not own; the blocker names the session checked) and ``check_commit_messages``. Each
-    refusal is one blocker; a check the gate lacks is skipped.
+def commit_message_refusals(root: Path, report: dict[str, object], remote: str, push_to: str | None) -> list[str]:
+    """Return what the gate's commit-message check refuses for HEAD pushed to its destination of `remote`, as blockers.
 
     The destination is `push_to`, else the current branch. A detached HEAD without `push_to` is checked as a push to a
-    new branch: the commit-message check judges the commits that no remote-tracking ref holds, whatever their
-    destination.
+    new branch: the check judges the commits that no remote-tracking ref holds, whatever their destination. It runs
+    once per push URL of `remote`, as the pre-push hook runs it for every destination.
     """
     gate = load_gate(root)
-    if gate is None:
+    check = getattr(gate, "check_commit_messages", None)
+    if check is None:
         return []
     destination = push_to.removeprefix("refs/heads/") if push_to is not None else report["branch"]
     head = str(report["head"])
-    current = advertised_tip(root, remote, destination) if destination and report["fetch"]["ok"] else None
-    if destination and current is None:
+    current = ""
+    if destination:
         current = git(root, "rev-parse", "--verify", "--quiet", f"refs/remotes/{remote}/{destination}^{{commit}}", check=False).stdout.strip()
     update = f"HEAD {head} refs/heads/{destination or 'HEAD'} {current or '0' * len(head)}"
     urls = git(root, "remote", "get-url", "--push", "--all", "--", remote, check=False).stdout.splitlines()
-    session = os.environ.get(LEASE_SESSION_VARIABLE) or "unset"
-    checks = (
-        ("ref-update check", getattr(gate, "check_ref_updates", None), lambda check: check([update])),
-        (f"push-lease check (session {session})", getattr(gate, "check_push_leases", None), lambda check: [check(url, [update]) for url in urls]),
-        ("commit-messages check", getattr(gate, "check_commit_messages", None), lambda check: [check(url, [update]) for url in urls]),
-    )
-    refusals = []
-    for name, check, run in checks:
-        if check is None:
-            continue
-        try:
-            with inside(root, gate):
-                run(check)
-        except GateFailure:
-            raise
-        except StateError as exc:
-            refusals.append(f"the push would be refused by the {name}: {exc}")
-    return refusals
+    try:
+        with inside(root, gate):
+            for url in urls:
+                check(url, [update])
+    except GateFailure:
+        raise
+    except StateError as exc:
+        return [f"the push would be refused by the commit-messages check: {exc}"]
+    return []
 
 
 def push_preflight(root: Path, report: dict[str, object], remote: str = "origin", push_to: str | None = None) -> dict[str, object]:
@@ -529,7 +488,7 @@ def push_preflight(root: Path, report: dict[str, object], remote: str = "origin"
     if missing:
         blockers.append(f"{len(missing)} commit(s) lack an independent review approval: {', '.join(sha[:12] for sha in missing)}")
     if shas:
-        blockers.extend(push_update_refusals(root, report, remote, push_to))
+        blockers.extend(commit_message_refusals(root, report, remote, push_to))
         blockers.extend(main_push_refusals(root, report, remote, push_to))
     findings = None
     try:
@@ -547,14 +506,7 @@ def push_preflight(root: Path, report: dict[str, object], remote: str = "origin"
     identity = report.get("identity")
     if identity and not identity["matches"]:
         blockers.append(f"the Git identity is not {identity['expected']}: {identity_problem(identity)}")
-    return {
-        "ready": not blockers,
-        "blockers": blockers,
-        "hooksPath": hooks,
-        "leaseSession": os.environ.get(LEASE_SESSION_VARIABLE) or None,
-        "sensitiveFindings": findings,
-        "authoringFindings": authoring,
-    }
+    return {"ready": not blockers, "blockers": blockers, "hooksPath": hooks, "sensitiveFindings": findings, "authoringFindings": authoring}
 
 
 def effective_identity_name(root: Path, variable: str) -> str | None:

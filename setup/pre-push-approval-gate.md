@@ -15,7 +15,7 @@ python scripts/review_approval.py approve <commit> --verdict-file <verdict.txt> 
 python scripts/review_approval.py status <commit>
 ```
 
-4. Before pushing, check the push with [`../scripts/git_state.py --fetch --push-preflight`](../scripts/git_state.py) (repository checks). When the branch lease is acquired or renewed, carry its `AGENT_CONTEXT_SESSION_ID` (and `AGENT_CONTEXT_RUN_ID` in a delegated run) in the preflight and the push, as the lease check below requires: the preflight replays that check with the session it is given (`leaseSession`).
+4. Before pushing, check the push with [`../scripts/git_state.py --fetch --push-preflight`](../scripts/git_state.py) (repository checks). When the branch lease is acquired or renewed, carry its `AGENT_CONTEXT_SESSION_ID` in the push, as the lease check below requires.
 
 For each commit the push adds, the gate prints its tier and how it is approved (by SHA, range verdict, reused key, or trivial merge). A refusal names each unapproved commit, its tier, the review it needs, and the `approve --range` command for the pushed range.
 
@@ -57,7 +57,7 @@ Every approval also writes content keys under `agent-context-approvals/keys/`: t
 
 ### Trivial merges
 
-A session that lost the race to another push merges the remote branch; that merge needs no new review when it is provably trivial. The gate accepts a two-parent merge without its own record when all of these hold: its first parent is approved (an earlier trivial merge included) or needs no approval; its second parent is already on the remote; the parents have a single merge base; `git merge-tree --write-tree` merges them without conflict into exactly the merge's tree, with Git's default merge settings (the gate pins the rename, directory-rename, renormalize and default merge driver settings and ignores the user's own attributes file, here, in the Linux-run check and in its `--remerge-diff`; the repository's attributes still apply); and the stable patch-id (`git patch-id --stable`) of the first parent's change from the merge base equals that of the merge's change from the second parent. The patch-id includes diff context, so a remote edit within three lines of the session's own lines, a resolved conflict, or a change added inside the merge still needs a review. The gate then writes an approval record of kind `trivial-merge` holding that evidence; `status` and `git_state.py` report such a merge as approved.
+A session that lost the race to another push merges the remote branch; that merge needs no new review when it is provably trivial. The gate accepts a two-parent merge without its own record when all of these hold: its first parent is approved (an earlier trivial merge included) or needs no approval; its second parent is already on the remote; the parents have a single merge base; `git merge-tree --write-tree` merges them without conflict into exactly the merge's tree; and the stable patch-id (`git patch-id --stable`) of the first parent's change from the merge base equals that of the merge's change from the second parent. The patch-id includes diff context, so a remote edit within three lines of the session's own lines, a resolved conflict, or a change added inside the merge still needs a review. The gate then writes an approval record of kind `trivial-merge` holding that evidence; `status` and `git_state.py` report such a merge as approved.
 
 ### Records
 
