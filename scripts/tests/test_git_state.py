@@ -725,6 +725,19 @@ class GitStateTests(unittest.TestCase):
                 self.assertTrue(blockers[0].startswith("the push would be refused by the ref-update check: Non-fast-forward"), blockers)
         self.assertTrue(self.state("--push-preflight", "--base", "origin/main", "--push-to", "fresh")["pushPreflight"]["ready"])
 
+    def test_push_preflight_reads_the_destination_the_remote_deleted_as_new_after_a_fetch(self):
+        self.agent_context_main_push()
+        other = self.other_clone()
+        run_git(other, "checkout", "-q", "-b", "task")
+        self.commit(other, "docs/other.md", "other\n", "docs: other")
+        run_git(other, "push", "-q", "origin", "task")
+        run_git(self.clone, "fetch", "-q", "origin")
+        run_git(other, "push", "-q", "origin", "--delete", "task")
+        run_git(self.clone, "checkout", "-q", "-b", "task", "origin/main")
+        self.approve(self.commit(self.clone, "docs/guide.md", "guide\n", "docs: guide"))
+        self.assertTrue(self.state("--fetch", "--push-preflight", "--base", "origin/main")["pushPreflight"]["ready"])
+        run_git(self.clone, "rev-parse", "--verify", "refs/remotes/origin/task")
+
     def test_push_preflight_blocks_a_lease_another_session_holds_and_names_the_session_checked(self):
         self.agent_context_main_push()
         run_git(self.clone, "checkout", "-q", "-b", "task")

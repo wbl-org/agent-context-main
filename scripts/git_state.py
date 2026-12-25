@@ -430,11 +430,28 @@ def main_push_refusals(root: Path, report: dict[str, object], remote: str, push_
     return refusals
 
 
+def advertised_tip(root: Path, remote: str, branch: str) -> str | None:
+    """The commit `remote` advertises for `branch`, as the pre-push hook receives it; "" when it has no such branch.
+
+    None when it cannot be read. A fetch without pruning keeps the remote-tracking ref of a branch deleted on the
+    remote, so that ref alone would make a push that creates the branch again look like a non-fast-forward update.
+    """
+    ref = f"refs/heads/{branch}"
+    try:
+        code, output, _ = run_network_git(root, "ls-remote", "--heads", "--", remote, ref, capture_stdout=True)
+    except subprocess.TimeoutExpired:
+        return None
+    if code != 0:
+        return None
+    return next((sha for sha, _, name in (line.partition("\t") for line in output.splitlines()) if name == ref), "")
+
+
 def push_update_refusals(root: Path, report: dict[str, object], remote: str, push_to: str | None) -> list[str]:
     """Return what the gate's checks of the ref update refuse for HEAD pushed to its destination of `remote`, as blockers.
 
     They are the checks its pre-push hook runs on every push, in its order: ``check_ref_updates`` (an update that is
-    not a fast-forward of the destination's remote-tracking ref), then for each push URL of `remote`
+    not a fast-forward of the destination's tip: the one `remote` advertises after a successful fetch, else its
+    remote-tracking ref), then for each push URL of `remote`
     ``check_push_leases`` (a live lease of the destination branch that the session in ``AGENT_CONTEXT_SESSION_ID``,
     with its holder process, does not own; the blocker names the session checked) and ``check_commit_messages``. Each
     refusal is one blocker; a check the gate lacks is skipped.
@@ -448,8 +465,8 @@ def push_update_refusals(root: Path, report: dict[str, object], remote: str, pus
         return []
     destination = push_to.removeprefix("refs/heads/") if push_to is not None else report["branch"]
     head = str(report["head"])
-    current = ""
-    if destination:
+    current = advertised_tip(root, remote, destination) if destination and report["fetch"]["ok"] else None
+    if destination and current is None:
         current = git(root, "rev-parse", "--verify", "--quiet", f"refs/remotes/{remote}/{destination}^{{commit}}", check=False).stdout.strip()
     update = f"HEAD {head} refs/heads/{destination or 'HEAD'} {current or '0' * len(head)}"
     urls = git(root, "remote", "get-url", "--push", "--all", "--", remote, check=False).stdout.splitlines()
