@@ -677,6 +677,11 @@ class GitStateTests(unittest.TestCase):
                 self.assertEqual(len(blockers), 1, blockers)
                 self.assertTrue(blockers[0].startswith("the push would be refused by the commit-messages check: "), blockers)
                 self.assertIn(head[:12], blockers[0])
+        run_git(self.clone, "checkout", "-q", "--detach")
+        detached = self.state("--push-preflight", "--base", "origin/main", code=1)["pushPreflight"]["blockers"]
+        self.assertEqual(len(detached), 1, detached)
+        self.assertIn(head[:12], detached[0])
+        run_git(self.clone, "checkout", "-q", "task")
         run_git(self.clone, "commit", "-q", "--amend", "-m", "feat: add x")
         self.approve(run_git(self.clone, "rev-parse", "HEAD"))
         self.assertTrue(self.state("--push-preflight", "--base", "origin/main", "--push-to", "task")["pushPreflight"]["ready"])

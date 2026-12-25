@@ -25,7 +25,8 @@ reference, namely a failed fetch or no comparison reference, a branch behind
 it, nothing to push, an operation in progress or conflicts, a pre-push gate
 that ``core.hooksPath`` does not activate, missing approvals, the refusal the
 gate's commit-message check (``check_commit_messages``) would give a push of HEAD
-to ``--push-to``, else to the current branch, the refusal the
+to ``--push-to``, else to the current branch (or a new branch from a detached
+HEAD), the refusal the
 gate's main-push checks (``main_push_checks()``: the signed-main and Linux-run
 checks) would give a push of HEAD to ``main`` of ``--remote`` (``--push-to
 main``, or HEAD on ``main`` without ``--push-to``), credential or
@@ -425,17 +426,20 @@ def main_push_refusals(root: Path, report: dict[str, object], remote: str, push_
 def commit_message_refusals(root: Path, report: dict[str, object], remote: str, push_to: str | None) -> list[str]:
     """Return what the gate's commit-message check refuses for HEAD pushed to its destination of `remote`, as blockers.
 
-    The destination is `push_to`, else the current branch; a detached HEAD without `push_to` has none to check. The
-    check runs once per push URL of `remote`, as the pre-push hook runs it for every destination.
+    The destination is `push_to`, else the current branch. A detached HEAD without `push_to` is checked as a push to a
+    new branch: the check judges the commits that no remote-tracking ref holds, whatever their destination. It runs
+    once per push URL of `remote`, as the pre-push hook runs it for every destination.
     """
-    destination = push_to.removeprefix("refs/heads/") if push_to is not None else report["branch"]
-    gate = load_gate(root) if destination else None
+    gate = load_gate(root)
     check = getattr(gate, "check_commit_messages", None)
     if check is None:
         return []
+    destination = push_to.removeprefix("refs/heads/") if push_to is not None else report["branch"]
     head = str(report["head"])
-    current = git(root, "rev-parse", "--verify", "--quiet", f"refs/remotes/{remote}/{destination}^{{commit}}", check=False).stdout.strip()
-    update = f"HEAD {head} refs/heads/{destination} {current or '0' * len(head)}"
+    current = ""
+    if destination:
+        current = git(root, "rev-parse", "--verify", "--quiet", f"refs/remotes/{remote}/{destination}^{{commit}}", check=False).stdout.strip()
+    update = f"HEAD {head} refs/heads/{destination or 'HEAD'} {current or '0' * len(head)}"
     urls = git(root, "remote", "get-url", "--push", "--all", "--", remote, check=False).stdout.splitlines()
     try:
         with inside(root, gate):
