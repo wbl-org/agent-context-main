@@ -309,10 +309,9 @@ class MainRevertTests(TrivialMergeTestCase):
         self.git(self.clone, "pull", "-q", "--no-rebase", "origin", "main")
         revert = self.commit(self.clone, "scripts/shared.py", "old = 1\n", "feat: shared again")
         gate = load_gate()
-        read = lambda: self.in_clone(lambda: gate.losses(revert, "origin"))  # noqa: E731
-        self.assertEqual(read(), [f"undoes scripts/shared.py of {fix[:12]}"])
+        self.assertEqual(self.in_clone(lambda: gate.losses(revert, "origin")), [f"undoes scripts/shared.py of {fix[:12]}"])
         gate._LOSS_SECONDS_SPENT = gate.LOSS_SECONDS
-        self.assertEqual(read(), ["1 more path(s) were not checked"])
+        self.assertEqual(self.in_clone(lambda: gate.losses(revert, "origin")), ["1 more path(s) were not checked"])
 
     def test_a_rename_conflict_that_keeps_the_remote_name_drops_nothing(self):
         self.approve_with(self.commit(self.clone, "docs/a.md", NUMBERED, "docs: a"), "--review", "light")
