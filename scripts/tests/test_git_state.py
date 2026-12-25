@@ -725,7 +725,7 @@ class GitStateTests(unittest.TestCase):
                 self.assertTrue(blockers[0].startswith("the push would be refused by the ref-update check: Non-fast-forward"), blockers)
         self.assertTrue(self.state("--push-preflight", "--base", "origin/main", "--push-to", "fresh")["pushPreflight"]["ready"])
 
-    def test_push_preflight_reads_the_destination_the_remote_deleted_as_new_after_a_fetch(self):
+    def push_to_a_destination_the_remote_deleted(self) -> None:
         self.agent_context_main_push()
         other = self.other_clone()
         run_git(other, "checkout", "-q", "-b", "task")
@@ -735,8 +735,14 @@ class GitStateTests(unittest.TestCase):
         run_git(other, "push", "-q", "origin", "--delete", "task")
         run_git(self.clone, "checkout", "-q", "-b", "task", "origin/main")
         self.approve(self.commit(self.clone, "docs/guide.md", "guide\n", "docs: guide"))
+
+    def test_push_preflight_reads_the_destination_the_remote_deleted_as_new_after_a_fetch(self):
+        self.push_to_a_destination_the_remote_deleted()
         self.assertTrue(self.state("--fetch", "--push-preflight", "--base", "origin/main")["pushPreflight"]["ready"])
         run_git(self.clone, "rev-parse", "--verify", "refs/remotes/origin/task")
+
+    def test_push_preflight_falls_back_to_the_remote_tracking_ref_when_the_remote_cannot_be_listed(self):
+        self.push_to_a_destination_the_remote_deleted()
         sys.path.insert(0, str(ROOT / "scripts"))
         self.addCleanup(sys.path.remove, str(ROOT / "scripts"))
         import git_state
@@ -787,7 +793,7 @@ class GitStateTests(unittest.TestCase):
             preflight = self.state("--push-preflight", "--base", "origin/main")["pushPreflight"]
         self.assertEqual((preflight["ready"], preflight["blockers"], preflight["leaseSession"]), (True, [], "mine"))
 
-    LINUX_RUN ="the push to main would be refused by the Linux-run check: "
+    LINUX_RUN = "the push to main would be refused by the Linux-run check: "
 
     def code_main_push(self, tampering: str) -> str:
         self.agent_context_main_push()
