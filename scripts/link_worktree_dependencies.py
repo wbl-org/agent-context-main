@@ -258,7 +258,7 @@ PNPM_PACKAGES_RE = re.compile(r"""(?m)^(?:\{.*?)?["']?packages["']?[ \t]*:""")
 # Settings that name files the store fingerprint does not cover, whatever their value.
 PNPM_FILE_KEYS_RE = re.compile(r"patchedDependencies|pnpmfile", re.IGNORECASE)
 # What separates the words of a YAML line: spaces, quotes and flow punctuation.
-PNPM_SEPARATOR_RE = re.compile(r"""[\s"'{}\[\],]+""")
+PNPM_SEPARATOR_RE = re.compile(r"""[\s"'{}\[\],=]+""")
 
 
 def pnpm_names_local_files(settings: str) -> bool:

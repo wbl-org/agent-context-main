@@ -602,6 +602,7 @@ class LinkWorktreeDependenciesTests(unittest.TestCase):
             'overrides: {"shared":"file:../shared"}\n',
             "overrides:\n  shared: &local file:../shared\n",
             "storeDir: //server/share/store\n",
+            "nodeOptions: --require=D:/hooks/x.js\n",
         ):
             with self.subTest(settings):
                 self.pnpm_package(settings)
