@@ -63,7 +63,9 @@ files when `--head` is omitted:
   not followed. A mock answers `fileno()` and `isatty()` with mocks, and on
   Linux Python 3.14 `argparse` passes `sys.stdout.fileno()` to `os.isatty`;
   use an `io.StringIO`, or an `io.TextIOWrapper` over an `io.BytesIO` for a
-  `buffer`.
+  `buffer`;
+- `stale-bootstrap-block`: a generated shared bootstrap block of a client
+  fragment under `setup/` that the change leaves unlike its source.
 
 Comments are found by a per-language scanner that skips string literals, and
 quoted scalars in YAML: JavaScript, TypeScript, and C#; Python; SQL;
@@ -778,7 +780,10 @@ def bootstrap_findings(root: Path, base: str, head: str | None) -> list[dict]:
         return []
     revisions = [base, head] if head else [base]
     command = ["git", "-C", str(root), "diff", "--name-only", "--no-renames", "--no-relative", *revisions, "--", ":/setup"]
-    changed = run_bounded(command, binary=True)
+    try:
+        changed = run_bounded(command, binary=True)
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        raise AuthoringError(f"git diff failed: {exc}") from exc
     if changed.returncode != 0:
         raise AuthoringError(f"git diff failed: {changed.stderr.decode('utf-8', 'replace').strip()}")
     if not changed.stdout.strip():
@@ -788,10 +793,16 @@ def bootstrap_findings(root: Path, base: str, head: str | None) -> list[dict]:
     paths = set(changed.stdout.decode("utf-8", "replace").splitlines())
     if paths.isdisjoint([bootstrap.COMMON, *(client[0] for client in bootstrap.CLIENTS)]):
         return []
-    common = _file_text(root, bootstrap.COMMON, head)
+    def present(path: str) -> str | None:
+        try:
+            return _file_text(root, path, head)
+        except (AuthoringError, ScanError):
+            return None
+
+    common = present(bootstrap.COMMON)
     findings = []
     for relative, profile, python in bootstrap.CLIENTS:
-        fragment = _file_text(root, relative, head)
+        fragment = present(relative)
         if common is None or fragment is None:
             continue
         fragment = fragment.replace("\r\n", "\n")
