@@ -59,8 +59,9 @@ Exit status: 0 when the report was produced, the push is ready with
 ``--push-preflight``, and no identity differs with ``--expected-identity``; 1
 when the push is not ready or an identity differs; 2 when the path is not a Git
 checkout, Git fails, or the repository's gate cannot be loaded, fails while
-reading approvals (its ``GateError`` included), or fails while scanning or
-running a check of a main push with anything but its own ``GateError``, which is
+reading approvals (its ``GateError`` included), or fails while scanning,
+running the commit-messages check or running a check of a main push with
+anything but its own ``GateError``, which is
 a push blocker instead; argparse exits 2 too on a ``--push-to`` that is not a
 branch name, or one given without ``--push-preflight``. A failed
 fetch is reported in the JSON, not as an error. A fetch never prompts for
