@@ -402,6 +402,24 @@ class GateTests(unittest.TestCase):
         regression = pipeline_gate._lines([{"command": "regression-finder", "passed": 0.0}])
         self.assertFalse(pipeline_gate.regression_passed(regression))
 
+    def test_skipped_counts_and_full_dates_do_not_make_a_partial_pass(self):
+        for entry in (
+            {"command": "npm test", "result": "3/4 passed", "skipped": 1},
+            "npm test: 3/4 passed, skipped 1",
+            "npm test: 3/4 passed, 1 todo",
+            "npm test: 2/4 passed, 1 skipped, 1 todo",
+            "tests passed 12/25/2026",
+        ):
+            with self.subTest(entry=entry):
+                self.assertTrue(pipeline_gate.tests_passed(pipeline_gate._lines([entry])))
+        for entry in (
+            {"command": "npm test", "result": "2/4 passed", "skipped": 1},
+            "npm test: 2/4 passed, skipped 1",
+            {"command": "npm test", "passed": 0.0},
+        ):
+            with self.subTest(entry=entry):
+                self.assertFalse(pipeline_gate.tests_passed(pipeline_gate._lines([entry])))
+
     def test_no_passing_test_partial_counts_and_bare_fail_counts_fail_the_tests(self):
         for entry in (
             "pytest: 0 passed, 0 errors",

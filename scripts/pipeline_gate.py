@@ -80,7 +80,7 @@ PASSED_RE = re.compile(r"\b(pass|passed|ok|green|success|valid)\b", re.IGNORECAS
 PASS_COUNT_OR_WORD = (
     r"(?<!\bnot )(?<!n't )(?<!\bnever )(?<!\b0 )(?<!\b0 tests )(?<!-)"
     r"\b(?:pass(?:ed|es|ing)?|ok|green|success(?:ful(?:ly)?)?|succeed(?:ed|s)?|valid"
-    r"|(?<!:)clean(?=\s*(?:$|[.;,·()])))\b(?!\s*[:=]?\s*0(?!\w|\.\d))"
+    r"|(?<!:)clean(?=\s*(?:$|[.;,·()])))\b(?!\s*[:=]?\s*0(?:\.0+)?(?!\w|\.\d))"
     r"|\bpassed\s*[:=]?\s*[1-9]|(?<![\w./])[1-9]\d*\s+pass(?:ed|ing)?\b"
     r"|\b(?P<count>[1-9]\d*)/(?P=count)\b"
 )
@@ -127,13 +127,17 @@ RUNNER_COUNT_RE = re.compile(
     re.IGNORECASE,
 )
 # "21/22 passed" or "passed 21/22": some did not pass, unless the rest were skipped. A shard, attempt, step or Node version number is
-# no count, and a count from before the fix is history.
+# no count, so a real count written right after one of those words is missed, and a count from before the fix is history.
+# A date without its year after "passed" ("passed 12/25") reads as a count and refuses the entry: write the full date.
+SKIP_COUNTS = r"((?:[\s,;(]+(?:\d+\s+(?:skip(?:ped)?|todo)\b|skip(?:ped)?\s*[:=]?\s*\d+\b))*)"
 PARTIAL_PASS_RE = re.compile(
     r"(?<![\w./-])(?<!shard )(?<!attempt )(?<!step )(?<!node )(\d+)/(\d+)\s+(?:tests?\s+)?pass(?:ed|ing)?\b"
-    r"(?!\s+before\s+the\s+(?:fix|change|correction))(?:[\s,;(]+(\d+)\s+skip(?:ped)?\b)?"
-    r"|\bpass(?:ed)?\s*[:=]?\s+(\d+)/(\d+)\b(?!\s+before\s+the\s+(?:fix|change|correction))(?:[\s,;(]+(\d+)\s+skip(?:ped)?\b)?",
+    r"(?!\s+before\s+the\s+(?:fix|change|correction))" + SKIP_COUNTS
+    + r"|\bpass(?:ed)?\s*[:=]?\s+(\d+)/(\d+)\b(?!/\d)(?!\s+before\s+the\s+(?:fix|change|correction))" + SKIP_COUNTS,
     re.IGNORECASE,
 )
+# The `skipped: 1` or `todo: 1` of an object entry.
+SKIP_FIELD_RE = re.compile(r"(?:^|·\s)(?:skipped|todo):\s*(\d+)(?=\s*(?:·|$))", re.IGNORECASE)
 FAILED_RE = re.compile(r"\b(failed|skipped)\b", re.IGNORECASE)
 # A zero count of them is no failure and no skipped run: "0 failed", "skipped: 0".
 ZERO_COUNT_RE = re.compile(
@@ -226,8 +230,9 @@ def _failed_count(line: str) -> bool:
 
 
 def _partial_pass(line: str) -> bool:
+    field = sum(map(int, SKIP_FIELD_RE.findall(line)))
     return any(
-        int(passed or other or 0) + int(skipped or other_skipped or 0) < int(total or other_total or 0)
+        int(passed or other) + field + sum(map(int, re.findall(r"\d+", skipped or other_skipped))) < int(total or other_total)
         for passed, total, skipped, other, other_total, other_skipped in PARTIAL_PASS_RE.findall(PAST_COUNT_RE.sub(" ", line))
     )
 
