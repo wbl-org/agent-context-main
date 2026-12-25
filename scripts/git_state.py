@@ -29,9 +29,11 @@ to the current branch (or a new branch from a detached HEAD): an update that is
 not a fast-forward of that branch's tip (``check_ref_updates``; the tip the
 remote's fetch URL advertises after a successful fetch, else the remote-tracking
 ref; a push URL that differs is not read, and the hook checks it at the push),
-a live lease of that branch that the session in ``AGENT_CONTEXT_SESSION_ID`` does
-not own (``check_push_leases``; ``leaseSession`` gives the session checked, null
-when the variable is unset, so run the preflight with the push's session) and a
+a live lease or delegated reservation of that branch that the session in
+``AGENT_CONTEXT_SESSION_ID`` (with ``AGENT_CONTEXT_RUN_ID`` in a delegated run)
+does not own (``check_push_leases``; ``leaseSession`` gives the session checked,
+null when the variable is unset, so run the preflight with the push's session
+and run) and a
 refused commit message (``check_commit_messages``), the refusal the
 gate's main-push checks (``main_push_checks()``: the signed-main and Linux-run
 checks) would give a push of HEAD to ``main`` of ``--remote`` (``--push-to

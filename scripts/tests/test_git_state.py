@@ -737,6 +737,24 @@ class GitStateTests(unittest.TestCase):
         self.approve(self.commit(self.clone, "docs/guide.md", "guide\n", "docs: guide"))
         self.assertTrue(self.state("--fetch", "--push-preflight", "--base", "origin/main")["pushPreflight"]["ready"])
         run_git(self.clone, "rev-parse", "--verify", "refs/remotes/origin/task")
+        sys.path.insert(0, str(ROOT / "scripts"))
+        self.addCleanup(sys.path.remove, str(ROOT / "scripts"))
+        import git_state
+
+        real_network_git = git_state.run_network_git
+
+        def failing_listing(root, *arguments, **options):
+            if arguments[0] == "ls-remote":
+                return 128, "", "fatal: unreadable"
+            return real_network_git(root, *arguments, **options)
+
+        output = io.StringIO()
+        with mock.patch.object(git_state, "run_network_git", side_effect=failing_listing), contextlib.redirect_stdout(output):
+            code = git_state.main(["--repository", str(self.clone), "--fetch", "--push-preflight", "--base", "origin/main"])
+        blockers = json.loads(output.getvalue())["pushPreflight"]["blockers"]
+        self.assertEqual(code, 1)
+        self.assertEqual(len(blockers), 1, blockers)
+        self.assertTrue(blockers[0].startswith("the push would be refused by the ref-update check: "), blockers)
 
     def test_push_preflight_blocks_a_lease_another_session_holds_and_names_the_session_checked(self):
         self.agent_context_main_push()
@@ -757,7 +775,19 @@ class GitStateTests(unittest.TestCase):
             preflight = self.state("--push-preflight", "--base", "origin/main")["pushPreflight"]
         self.assertEqual((preflight["ready"], preflight["leaseSession"]), (True, "mine"))
 
-    LINUX_RUN = "the push to main would be refused by the Linux-run check: "
+    def test_push_preflight_accepts_a_lease_its_own_session_holds(self):
+        self.agent_context_main_push()
+        run_git(self.clone, "checkout", "-q", "-b", "task")
+        self.approve(self.commit(self.clone, "docs/guide.md", "guide\n", "docs: guide"))
+        lease = [sys.executable, str(ROOT / "scripts" / "session_lease.py")]
+        name = ("--kind", "branch", "--name", "wbl-org/agent-context:task", "--session", "mine")
+        subprocess.run([*lease, "acquire", *name], check=True, capture_output=True)
+        self.addCleanup(subprocess.run, [*lease, "release", *name], check=True, capture_output=True)
+        with mock.patch.dict(os.environ, {"AGENT_CONTEXT_SESSION_ID": "mine"}):
+            preflight = self.state("--push-preflight", "--base", "origin/main")["pushPreflight"]
+        self.assertEqual((preflight["ready"], preflight["blockers"], preflight["leaseSession"]), (True, [], "mine"))
+
+    LINUX_RUN ="the push to main would be refused by the Linux-run check: "
 
     def code_main_push(self, tampering: str) -> str:
         self.agent_context_main_push()
