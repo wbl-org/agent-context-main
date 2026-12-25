@@ -6,6 +6,7 @@ import subprocess
 import sys
 import unittest
 from pathlib import Path
+from unittest.mock import Mock
 
 from scripts.tests.test_review_approval_reuse import load_gate
 from scripts.tests.test_review_approval_trivial_merge import NUMBERED, TrivialMergeTestCase
@@ -297,11 +298,38 @@ class MainRevertTests(TrivialMergeTestCase):
     def test_losses_that_cannot_be_read_are_said_and_fail_nothing(self):
         gate = load_gate()
 
-        def unreadable(commit: str, remote: str) -> list[str]:
-            raise gate.GateError("no object")
+        for error in (gate.GateError("no object"), OSError("no object")):
+            gate._losses = Mock(side_effect=error)
+            self.assertEqual(gate.losses("HEAD", ""), ["what it takes away from the remote could not be read (no object)"])
 
-        gate._losses = unreadable
-        self.assertEqual(gate.losses("HEAD", ""), ["what it takes away from the remote could not be read (no object)"])
+    def test_a_run_that_spent_its_time_on_losses_says_what_it_left_out(self):
+        self.approve(self.commit(self.clone, "scripts/shared.py", "old = 1\n", "feat: shared"))
+        self.assert_pushed()
+        fix = self.publish_from_other("scripts/shared.py", "new = 1\n", "fix: shared")
+        self.git(self.clone, "pull", "-q", "--no-rebase", "origin", "main")
+        revert = self.commit(self.clone, "scripts/shared.py", "old = 1\n", "feat: shared again")
+        gate = load_gate()
+        read = lambda: self.in_clone(lambda: gate.losses(revert, "origin"))  # noqa: E731
+        self.assertEqual(read(), [f"undoes scripts/shared.py of {fix[:12]}"])
+        gate._LOSS_SECONDS_SPENT = gate.LOSS_SECONDS
+        self.assertEqual(read(), ["1 more path(s) were not checked"])
+
+    def test_a_rename_conflict_that_keeps_the_remote_name_drops_nothing(self):
+        self.approve_with(self.commit(self.clone, "docs/a.md", NUMBERED, "docs: a"), "--review", "light")
+        self.assert_pushed()
+        self.git(self.other, "pull", "-q", "--no-rebase", "origin", "main")
+        for repository, name in ((self.clone, "docs/own.md"), (self.other, "docs/remote.md")):
+            self.git(repository, "mv", "docs/a.md", name)
+            self.git(repository, "commit", "-q", "-m", f"docs: rename to {name}")
+        self.git(self.other, "push", "-q", "origin", "main")
+        self.assertNotEqual(self.merge_remote().returncode, 0)
+        self.git(self.clone, "rm", "-q", "--cached", "docs/a.md", "docs/own.md")
+        (self.clone / "docs/own.md").unlink()
+        self.git(self.clone, "add", "-A")
+        self.git(self.clone, "commit", "-q", "--no-edit")
+        merge = self.head(self.clone)
+        self.assertEqual(self.status(merge)["tier"], "light")
+        self.assertNotIn("may drop", self.scope(merge))
 
     def test_a_squash_of_an_approved_range_on_its_own_base_needs_no_new_review(self):
         self.commit(self.clone, "scripts/first.py", "first = 1\n", "feat: first")

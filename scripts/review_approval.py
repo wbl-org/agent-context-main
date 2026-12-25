@@ -308,7 +308,9 @@ def merge_drops(commit: str, parents: list[str], paths: list[str]) -> list[str] 
     automatic merge leaves in conflict (``merge_conflicts``), but that its
     first-parent diff (`paths`) does not list, keeps the first parent's version
     although the other side changed it, as ``git merge -s ours`` or a conflict
-    resolved with ``--ours`` does: the other side's change is lost. An octopus
+    resolved with ``--ours`` does: the other side's change is lost. A path that
+    the merge holds as the other parent does, such as the old name of a file
+    both sides renamed, loses nothing and is not listed. An octopus
     merge, or a Git without ``--remerge-diff`` and ``merge-tree --write-tree``,
     cannot be remerged.
     """
@@ -317,7 +319,12 @@ def merge_drops(commit: str, parents: list[str], paths: list[str]) -> list[str] 
     if conflicts is None:
         return None
     listed = set(paths)
-    return [path for path in dict.fromkeys([*written, *conflicts]) if path not in listed]
+    kept = [path for path in dict.fromkeys([*written, *conflicts]) if path not in listed]
+    if not kept:
+        return []
+    differing = git("diff", "--no-ext-diff", "--name-only", "--no-renames", "-z", parents[1], commit)
+    lost = set(_nul_paths(differing.stdout))
+    return [path for path in kept if path in lost]
 
 
 def requires_approval(commit: str) -> bool:
@@ -350,12 +357,13 @@ def commit_tier(commit: str) -> str:
     """
     paths = changed_paths(commit)
     parents = commit_parents(commit)
-    if len(parents) < 2:
-        return review_tier(paths)
+    tier = review_tier(paths)
+    if len(parents) < 2 or tier == REVIEW_FULL:
+        return tier
     dropped = merge_drops(commit, parents, paths)
     if dropped is None or any(PATH_RULES.requires_review(path) for path in dropped):
         return REVIEW_FULL
-    return review_tier(paths)
+    return tier
 
 
 def covers(approval: dict[str, object], tier: str) -> bool:
@@ -1241,6 +1249,10 @@ def evaluate_push(remote: str, lines: list[str]) -> list[dict[str, object]]:
 
 LOSS_PATH_LIMIT = 50
 LOSS_HISTORY_LIMIT = 20
+# The loss lines are information, so one run spends at most this long on them: a batch of many commits would otherwise
+# hold the brief or the refusal for minutes. The paths left out are counted in a line of their own.
+LOSS_SECONDS = 20.0
+_LOSS_SECONDS_SPENT = 0.0
 
 
 def object_ids(specs: list[str]) -> list[str | None]:
@@ -1267,6 +1279,12 @@ def blob_bytes(blob: str) -> bytes:
     if completed.returncode != 0:
         raise GateError(f"git cat-file blob {blob[:12]} failed.")
     return completed.stdout
+
+
+def blob_id(content: bytes, like: str) -> str:
+    """The object ID Git gives `content`, in the hash of the object ID `like`."""
+    digest = hashlib.sha256 if len(like) == 64 else hashlib.sha1
+    return digest(b"blob %d\0" % len(content) + content).hexdigest()
 
 
 def merged_file(current: str, before: str, after: str) -> bytes | None:
@@ -1303,12 +1321,11 @@ def change_kept(current: str | None, before: str | None, after: str | None) -> b
     if any(side is None or ":" in side for side in sides):
         return None
     merged = merged_file(current, before, after)
-    return None if merged is None else merged == blob_bytes(current)
+    return None if merged is None else blob_id(merged, current) == current
 
 
-def unchecked(paths: list[str]) -> list[str]:
-    extra = len(paths) - LOSS_PATH_LIMIT
-    return [f"{extra} more path(s) were not checked"] if extra > 0 else []
+def unchecked(count: int) -> list[str]:
+    return [f"{count} more path(s) were not checked"] if count > 0 else []
 
 
 def default_branch_tips(remote: str) -> list[str]:
@@ -1323,14 +1340,18 @@ def losses(commit: str, remote: str) -> list[str]:
     Information only: what cannot be read is said, and never fails the brief or
     hides the refusal.
     """
+    global _LOSS_SECONDS_SPENT
+    started = time.monotonic()
     try:
-        return _losses(commit, remote)
-    except GateError as exc:
+        return _losses(commit, remote, started + LOSS_SECONDS - _LOSS_SECONDS_SPENT)
+    except (GateError, OSError) as exc:
         return [f"what it takes away from the remote could not be read ({exc})"]
+    finally:
+        _LOSS_SECONDS_SPENT += time.monotonic() - started
 
 
-def _losses(commit: str, remote: str) -> list[str]:
-    """See ``losses``.
+def _losses(commit: str, remote: str, deadline: float) -> list[str]:
+    """See ``losses``; no path is read once ``time.monotonic()`` passes `deadline`.
 
     A merge names each path it may drop another parent's change from and the
     newest commit of that side that changed it. Any other commit is compared
@@ -1343,7 +1364,8 @@ def _losses(commit: str, remote: str) -> list[str]:
     or a squash made by a soft reset onto a newer remote. Work only on another
     branch, or that the parent already lost, is not counted, and a commit the
     default branch already holds takes nothing away. Only the first
-    ``LOSS_PATH_LIMIT`` paths are read; the message says how many more there are.
+    ``LOSS_PATH_LIMIT`` paths are read, and none past the time a run spends on
+    these lines (``LOSS_SECONDS``); a line says how many more there are.
     """
     parents = commit_parents(commit)
     paths = changed_paths(commit)
@@ -1352,24 +1374,24 @@ def _losses(commit: str, remote: str) -> list[str]:
         if dropped is None:
             return ["Git cannot remerge this merge, so what it drops from its other parents is unknown"]
         found = []
-        for path in dropped[:LOSS_PATH_LIMIT]:
+        for index, path in enumerate(dropped):
+            if index == LOSS_PATH_LIMIT or time.monotonic() > deadline:
+                return found + unchecked(len(dropped) - index)
             source = git("--literal-pathspecs", "rev-list", "-n", "1", *parents[1:], "--not", parents[0], "--", path).stdout.strip()
             found.append(f"may drop {path}, changed by {(source or parents[1])[:12]}")
-        return found + unchecked(dropped)
+        return found
     tips = default_branch_tips(remote)
     # A commit the default branch already holds takes nothing more away from it: its own branch's work is there too.
     if not parents or not tips or not git("rev-list", "-n", "1", commit, "--not", *tips).stdout.strip():
         return []
     found = []
     limit = str(LOSS_HISTORY_LIMIT)
-    for path in paths[:LOSS_PATH_LIMIT]:
+    elsewhere = set(git("rev-list", parents[0], "--not", *tips).stdout.split())
+    for position, path in enumerate(paths):
+        if position == LOSS_PATH_LIMIT or time.monotonic() > deadline:
+            return found + unchecked(len(paths) - position)
         # Default history simplification lists a merge only when it differs from every parent: when it wrote the path.
         history = git("--literal-pathspecs", "rev-list", "-n", limit, parents[0], "--", path).stdout.split()
-        if not history:
-            continue
-        elsewhere = set(
-            git("--literal-pathspecs", "rev-list", "-n", limit, parents[0], "--not", *tips, "--", path).stdout.split()
-        )
         changes = [change for change in history if change not in elsewhere]
         if not changes:
             continue
@@ -1387,7 +1409,7 @@ def _losses(commit: str, remote: str) -> list[str]:
                 break
             if kept is False and change_kept(previous, before, after):
                 found.append(f"undoes {path} of {change[:12]}")
-    return found + unchecked(paths)
+    return found
 
 
 def missing_of(decisions: list[dict[str, object]]) -> list[dict[str, object]]:
@@ -1957,8 +1979,9 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def main(argv: list[str] | None = None) -> int:
-    global _MERGE_PATHS
+    global _MERGE_PATHS, _LOSS_SECONDS_SPENT
     _MERGE_PATHS = {}
+    _LOSS_SECONDS_SPENT = 0.0
     try:
         return run_command(argv)
     finally:

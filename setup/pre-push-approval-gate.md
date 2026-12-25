@@ -25,7 +25,7 @@ The changed paths set each commit's review tier, which `brief --output` reports 
 
 ### Merges that drop work
 
-A merge that drops another parent's change needs the full review, even when the dropped paths are documentation; dropped `logs/**` paths alone need none. It drops a path that `git show --remerge-diff` shows it writing itself, or that `git merge-tree --write-tree` leaves in conflict, but that its first-parent diff does not list, as after `git merge -s ours` or a conflict resolved with `--ours`. A merge that Git cannot remerge, such as an octopus merge, needs the full review too. The brief lists each path a merge may drop and each other path it resolves itself, to check with `git show --remerge-diff`. An intended drop passes once that review approves it.
+A merge that drops another parent's change needs the full review, even when the dropped paths are documentation; dropped `logs/**` paths alone need none. It drops a path that `git show --remerge-diff` shows it writing itself, or that `git merge-tree --write-tree` leaves in conflict, but that its first-parent diff does not list, as after `git merge -s ours` or a conflict resolved with `--ours`; a path that the merge holds as its other parent does loses nothing. A merge that Git cannot remerge, such as an octopus merge, needs the full review too. The brief lists each path a merge may drop and each other path it resolves itself, to check with `git show --remerge-diff`. An intended drop passes once that review approves it.
 
 ## What the gate refuses
 
@@ -66,7 +66,7 @@ A refusal and the brief name what a commit would take away from the remote. Thes
 - **A merge:** each path it may drop, and in the refusal the commit that changed it.
 - **Any other commit:** each path it deletes, and each change of the remote's default branch to a path it keeps that its parent holds and it no longer does. The file no longer holds a change when it is the version from before that change, or when Git, merging that change into it as a cherry-pick would, would alter it.
 
-Only the last 20 changes of each path and the first 50 paths are read; past 50 the line says how many were not checked. Work only on another branch does not count, and a commit the default branch already holds takes nothing away.
+Only the last 20 changes of each path and the first 50 paths of a commit are read, and one run of the script spends at most about 20 seconds on these lines; a line says how many paths were not checked. Work only on another branch does not count, and a commit the default branch already holds takes nothing away.
 
 ### Trivial merges
 
