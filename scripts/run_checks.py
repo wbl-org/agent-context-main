@@ -998,7 +998,7 @@ def check_skills(root: Path) -> dict:
     validator = load_validator(root)
     errors, warnings = [], []
     for entry in entries:
-        valid, message = validator.validate_skill(root / entry.path)
+        valid, message = validator.validate_skill(root / entry.path, repository=root)
         items = validator_items(message) or [message]
         if not valid:
             errors.append({"skill": entry.name, "errors": items})

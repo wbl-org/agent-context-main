@@ -108,10 +108,13 @@ def _is_temp(path: Path) -> bool:
     )
 
 
-def _ignored_bytecode(root: Path, files: list[Path]) -> set[Path]:
-    """The bytecode caches Git ignores; without Git or a repository, none."""
+def _ignored_bytecode(root: Path, files: list[Path], repository: Path | None) -> set[Path]:
+    """The bytecode caches under `root` that `repository`, a checkout the caller trusts, ignores. Git never runs
+    inside the skill folder, whose own files could configure it."""
+    if repository is None or not root.is_relative_to(repository.resolve()):
+        return set()
     caches = {
-        path.relative_to(root).as_posix(): path
+        path.relative_to(repository.resolve()).as_posix(): path
         for path in files
         if "__pycache__" in path.parts and path.suffix.lower() in {".pyc", ".pyo"}
     }
@@ -119,7 +122,7 @@ def _ignored_bytecode(root: Path, files: list[Path]) -> set[Path]:
         return set()
     try:
         done = subprocess.run(
-            ["git", "check-ignore", "-z", "--stdin"], cwd=root, input="\0".join(caches).encode("utf-8"),
+            ["git", "check-ignore", "-z", "--stdin"], cwd=repository, input="\0".join(caches).encode("utf-8"),
             capture_output=True, check=False,
         )
     except OSError:
@@ -360,12 +363,12 @@ def _message(errors: list[str], warnings: list[str]) -> str:
     return message
 
 
-def validate_skill(skill_path: str | Path) -> tuple[bool, str]:
-    errors, warnings = check_skill(skill_path)
+def validate_skill(skill_path: str | Path, repository: Path | None = None) -> tuple[bool, str]:
+    errors, warnings = check_skill(skill_path, repository)
     return not errors, _message(errors, warnings)
 
 
-def check_skill(skill_path: str | Path) -> tuple[list[str], list[str]]:
+def check_skill(skill_path: str | Path, repository: Path | None = None) -> tuple[list[str], list[str]]:
     """Return the errors and warnings of one skill folder."""
     root = Path(skill_path).resolve()
     errors: list[str] = []
@@ -381,7 +384,7 @@ def check_skill(skill_path: str | Path) -> tuple[list[str], list[str]]:
     if skill_entries != [root / "SKILL.md"]:
         errors.append("The folder must contain exactly one root SKILL.md entrypoint.")
 
-    ignored = _ignored_bytecode(root, files)
+    ignored = _ignored_bytecode(root, files, repository)
     for path in files:
         if is_link(path):
             errors.append(f"Symlinks and junctions are not allowed in packaged skills: {path.relative_to(root)}")
