@@ -1269,5 +1269,14 @@ class GitStateGitHubTests(unittest.TestCase):
         self.assertNotIn(("pr", "view"), self.calls)
 
 
+class PushSessionVariableTests(unittest.TestCase):
+    def test_the_preflight_and_the_lease_check_read_the_same_variable(self):
+        sys.path.insert(0, str(ROOT / "scripts"))
+        self.addCleanup(sys.path.remove, str(ROOT / "scripts"))
+        import git_state
+        import session_lease
+
+        self.assertEqual(git_state.LEASE_SESSION_VARIABLE, session_lease.PUSH_SESSION_VARIABLE)
+
 if __name__ == "__main__":
     unittest.main()
