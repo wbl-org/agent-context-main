@@ -389,6 +389,12 @@ class GateTests(unittest.TestCase):
                 with self.subTest(entry=entry):
                     self.assertEqual(gates(record(validation=(REGRESSION, REVIEW, entry))), ["tests"])
 
+    def test_a_zero_count_is_no_approval_and_no_regression_result(self):
+        review = pipeline_gate._lines([{"command": "review subagent", "approved": 0}])
+        self.assertFalse(pipeline_gate.review_passed({}, review))
+        regression = pipeline_gate._lines([{"command": "regression-finder", "passed": 0}])
+        self.assertFalse(pipeline_gate.regression_passed(regression))
+
     def test_object_entries_are_read(self):
         lines = (
             {"command": "regression-finder (subagent)", "status": "passed", "details": "REGRESSION: NONE"},

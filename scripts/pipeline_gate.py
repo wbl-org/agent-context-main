@@ -160,6 +160,8 @@ ZERO_PASS_RE = re.compile(
 EXIT_KEY_RE = re.compile(r"exit_?(?:code|status)", re.IGNORECASE)
 WAIVER_RE = re.compile(r"pipeline gate (regression|review|tests) waived\s*:\s*[^\s<]", re.IGNORECASE)
 SEGMENT_RE = re.compile(r"\s*[;|]\s*")
+# The `passed: 0` or `approved: 0` of an object entry is a count of none, not a pass or an approval.
+ZERO_ENTRY_RE = re.compile(r"(?:^|·\s)(?:pass(?:ed)?|ok|green|success|valid|approved?):\s0(?![\w/]|\.\d)", re.IGNORECASE)
 
 FIXES = {
     "regression": "add a validation line `regression-finder <range>: REGRESSION: NONE` (or INCOMPLETE), "
@@ -234,7 +236,7 @@ def _approves(line: str) -> bool:
     request, such as "reviews 1-12 REQUEST_CHANGES, each fixed", is history. A sequenced request withdraws the
     approval even when the entry says it was fixed: reading "fixed" safely would need its negations too, so such an
     entry restates the approval after the fix instead ("then REQUEST_CHANGES, fixed, then APPROVE")."""
-    text = NEGATED_APPROVAL_RE.sub(lambda match: " " * len(match.group(0)), line)
+    text = NEGATED_APPROVAL_RE.sub(lambda match: " " * len(match.group(0)), ZERO_ENTRY_RE.sub(" ", line))
     approvals = [match.end() for match in APPROVE_RE.finditer(text)]
     if not approvals:
         return False
@@ -266,7 +268,7 @@ def regression_passed(lines: list[str]) -> bool:
         verdicts = _verdicts(line)
         if verdicts:
             return verdicts[-1] != "FOUND" or bool(FIXED_RE.search(NEGATED_FIXED_RE.sub(" ", line)))
-        if PASSED_RE.search(line) and not _did_not_pass(line):
+        if PASSED_RE.search(ZERO_ENTRY_RE.sub(" ", line)) and not _did_not_pass(line):
             return True
     return False
 
