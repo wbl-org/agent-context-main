@@ -330,6 +330,47 @@ class MainRevertTests(TrivialMergeTestCase):
         self.assertIn("may drop scripts/new/security_fix.py", self.refused())
         self.assertEqual(self.remote_main(), fix)
 
+    def move_docs_into_logs(self) -> None:
+        for name in ("a", "b"):
+            self.commit(self.clone, f"docs/old/{name}.md", f"{name}\n" * 9, f"docs: {name}")
+        self.assertEqual(self.approve_with("--range", "origin/main..HEAD").returncode, 0)
+        self.assert_pushed()
+        self.git(self.other, "pull", "-q", "--no-rebase", "origin", "main")
+        (self.clone / "logs").mkdir(exist_ok=True)
+        self.git(self.clone, "mv", "docs/old", "logs/old")
+        self.git(self.clone, "commit", "-q", "-m", "docs: move the folder into the logs")
+        self.approve(self.head(self.clone))
+
+    def test_an_ours_merge_that_drops_a_change_to_a_folder_moved_into_logs_needs_the_full_review(self):
+        self.move_docs_into_logs()
+        fix = self.publish_from_other("docs/old/fix.md", "fixed\n", "docs: fix")
+        merge = self.ours_merge()
+        self.assertEqual(self.status(merge)["tier"], "full")
+        self.refused()
+        self.assertEqual(self.remote_main(), fix)
+
+    def test_a_merge_that_drops_only_a_log_and_takes_the_documentation_keeps_its_tier(self):
+        self.commit(self.clone, "logs/run.json", "own\n", "chore: own run")
+        self.publish_from_other("logs/run.json", "remote\n", "chore: remote run")
+        self.publish_from_other("remote.md", "remote\n", "docs: remote")
+        self.git(self.clone, "fetch", "-q", "origin")
+        self.git(self.clone, "merge", "-q", "-X", "ours", "--no-edit", "origin/main")
+        self.assertNotEqual(self.status(self.head(self.clone))["tier"], "full")
+
+    def test_a_reused_record_from_a_diverged_range_does_not_count(self):
+        start = self.head(self.clone)
+        self.git(self.clone, "checkout", "-q", "-b", "side")
+        side = self.commit(self.clone, "side.py", "side = 1\n", "feat: side")
+        self.git(self.clone, "checkout", "-q", "main")
+        sha = self.commit(self.clone, "own.py", "own = 1\n", "feat: own")
+        gate = load_gate()
+        record = {"schemaVersion": 1, "commit": sha, "verdict": "APPROVE", "reviewer": "r", "kind": gate.CONTENT_REUSE}
+        record["tree"] = self.git(self.clone, "rev-parse", f"{sha}^{{tree}}").stdout.strip()
+        self.in_clone(lambda: gate.write_record({**record, "evidence": {"range": f"{side}..{sha}"}}))
+        self.assertIsNone(self.in_clone(lambda: gate.approval_of(sha)))
+        self.in_clone(lambda: gate.write_record({**record, "evidence": {"range": f"{start}..{sha}"}}))
+        self.assertIsNotNone(self.in_clone(lambda: gate.approval_of(sha)))
+
     def test_a_squash_of_an_approved_range_on_its_own_base_needs_no_new_review(self):
         self.commit(self.clone, "scripts/first.py", "first = 1\n", "feat: first")
         self.commit(self.clone, "scripts/second.py", "second = 1\n", "feat: second")

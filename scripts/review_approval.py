@@ -33,8 +33,9 @@ counts as full. A merge is judged by its first-parent diff, except that a
 merge which drops another parent's change outside ``logs/**`` (``merge_drops``:
 a path it writes itself or that Git's automatic merge leaves in conflict, as
 ``git merge -s ours`` or a conflict resolved with ``--ours`` does, that its
-first-parent diff does not list) or that Git cannot remerge needs the full
-review. The gate prints each commit's tier and how it was approved, and a
+first-parent diff does not list; a merge with such a path also drops what the
+second parent changed since the merge base and the merge left out) or that Git
+cannot remerge needs the full review. The gate prints each commit's tier and how it was approved, and a
 refusal names the exact review that is missing and what the commit would take
 away from the remote (``losses``). The brief lists the paths a merge may drop,
 the other paths it resolves itself, and what each other commit takes away.
@@ -301,6 +302,22 @@ def changed_paths(commit: str) -> list[str]:
     return _nul_paths(output)
 
 
+def left_out(parents: list[str], paths: list[str]) -> list[str]:
+    """The paths a two-parent merge leaves as its first parent has them although the second parent changed them.
+
+    Read from the merge base, so a change Git would move elsewhere (a file added to a folder the first
+    parent renamed) is still named where the second parent made it. Without a merge base, every path
+    the parents differ on counts.
+    """
+    first, other = parents
+    differing = set(_nul_paths(git("diff", "-z", "--name-only", "--no-renames", first, other).stdout))
+    bases = git("merge-base", "--all", first, other, check=False).stdout.split()
+    changed: set[str] = set()
+    for base in bases:
+        changed.update(_nul_paths(git("diff", "-z", "--name-only", "--no-renames", base, other).stdout))
+    return sorted((differing & changed if bases else differing) - set(paths))
+
+
 def merge_drops(commit: str, parents: list[str], paths: list[str]) -> list[str] | None:
     """The paths a merge drops another parent's change from, None when Git cannot remerge it.
 
@@ -319,7 +336,10 @@ def merge_drops(commit: str, parents: list[str], paths: list[str]) -> list[str] 
     if conflicts is None:
         return None
     listed = set(paths)
-    return [path for path in dict.fromkeys([*written, *conflicts]) if path not in listed]
+    dropped = [path for path in dict.fromkeys([*written, *conflicts]) if path not in listed]
+    if dropped:
+        dropped += [path for path in left_out(parents, paths) if path not in dropped and PATH_RULES.requires_review(path)]
+    return dropped
 
 
 def requires_approval(commit: str) -> bool:
@@ -829,7 +849,8 @@ def approval_of(commit: str, remote: str = "", seen: frozenset[str] = frozenset(
     later checks and a merge of this merge find it directly.
     """
     approval = load_approval(commit)
-    if approval is not None and (approval.get("review", REVIEW_FULL) == REVIEW_FULL or covers(approval, commit_tier(commit))):
+    stale = approval is not None and approval.get("kind") == CONTENT_REUSE and not range_key_valid((approval.get("evidence") or {}).get("range"))
+    if approval is not None and not stale and (approval.get("review", REVIEW_FULL) == REVIEW_FULL or covers(approval, commit_tier(commit))):
         return approval
     reused = approval_by_content(commit)
     if reused is not None:
