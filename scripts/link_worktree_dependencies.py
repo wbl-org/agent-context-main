@@ -18,7 +18,7 @@ name and bytes of each manifest the worktree tracks in that package:
 `package.json`, `package-lock.json`, `npm-shrinkwrap.json`, `yarn.lock`,
 `pnpm-lock.yaml`. An untracked (ignored) lock file never counts. A pnpm install
 also counts and copies the nearest tracked `pnpm-workspace.yaml` at or above the
-package, and is blocked when that file names, or may name, local files or patches. An entry holds
+package, and is blocked when that file names local files or patches. An entry holds
 copies of those manifests, its `node_modules`, and `.agent-deps.json` once its
 install completed; `.agent-deps.lock` exists while one process installs it.
 Each directory holding a tracked `.sln` whose listed projects have a tracked
@@ -73,7 +73,7 @@ Decisions, one per dependency folder:
   tracked `pnpm-workspace.yaml` declares `packages` (an install there writes
   outside the package), the package takes a dependency from a
   local path such as `file:` or `link:` (npm links it to the installing
-  worktree's folder), the pnpm settings it reads name, or may name, local files or patches,
+  worktree's folder), the pnpm settings it reads name local files or patches,
   or another process installs the entry
   (its lock is younger than three hours); nothing is changed.
 
@@ -257,28 +257,21 @@ PNPM_WORKSPACE = "pnpm-workspace.yaml"
 PNPM_PACKAGES_RE = re.compile(r"""(?m)^(?:\{.*?)?["']?packages["']?[ \t]*:""")
 # Settings that name files the store fingerprint does not cover, whatever their value.
 PNPM_FILE_KEYS_RE = re.compile(r"patchedDependencies|pnpmfile", re.IGNORECASE)
-# What separates the words of a YAML line: spaces, quotes, `=` and flow punctuation.
-PNPM_SEPARATOR_RE = re.compile(r"""[\s"'{}\[\],=]+""")
-PNPM_VALUE_RE = re.compile(r":(?:\s|$)|\s+")
+# What separates the keys and values of a YAML line, block or flow style.
+PNPM_SEPARATOR_RE = re.compile(r"[{}\[\],]|:(?=\s|$)|^\s*-\s")
 
 
 def pnpm_names_local_files(settings: str) -> bool:
-    """Whether the pnpm settings may make an install read local files: they name a patch or a pnpmfile, or hold a word
-    that reads as a local path (`LOCAL_SPEC` or a tarball name).
-
-    Every word of every line is tested, whatever its key, comments, URLs and `//host/:` registry keys aside, so a setting such as
-    an absolute `storeDir` blocks too. Limit: a path the YAML spells indirectly, with escapes or across lines, is
-    not seen.
-    """
+    """Whether the pnpm settings make an install read local files: a patch, a pnpmfile or a local path as in
+    `LOCAL_SPEC`, comments and URLs aside."""
     for line in settings.splitlines():
         line = re.sub(r"(?:^|\s)#.*", "", line)
         if PNPM_FILE_KEYS_RE.search(line):
             return True
-        # Cutting at every separator splits a path holding a quote or `=`, so whole values are tested too.
-        for word in [*PNPM_SEPARATOR_RE.split(line), *(value.strip("\"'") for value in PNPM_VALUE_RE.split(line))]:
-            local = LOCAL_SPEC.match(word) or word.lower().endswith((".tgz", ".tar.gz", ".tar"))
-            remote = (word.startswith("//") and "/:" in word) or ("://" in word and not word.lower().startswith("file:"))
-            if local and not remote:
+        for token in PNPM_SEPARATOR_RE.split(line):
+            value = token.strip().strip("\"'")
+            local = LOCAL_SPEC.match(value) or value.lower().endswith((".tgz", ".tar.gz", ".tar"))
+            if local and ("://" not in value or value.startswith("file:")):
                 return True
     return False
 
