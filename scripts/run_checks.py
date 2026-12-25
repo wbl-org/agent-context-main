@@ -152,6 +152,7 @@ import ast
 import collections
 import contextlib
 import importlib.util
+import inspect
 import json
 import os
 import re
@@ -997,8 +998,10 @@ def check_skills(root: Path) -> dict:
         raise CheckError(str(error)) from error
     validator = load_validator(root)
     errors, warnings = [], []
+    accepts_repository = "repository" in inspect.signature(validator.validate_skill).parameters
+    options = {"repository": root} if accepts_repository else {}
     for entry in entries:
-        valid, message = validator.validate_skill(root / entry.path, repository=root)
+        valid, message = validator.validate_skill(root / entry.path, **options)
         items = validator_items(message) or [message]
         if not valid:
             errors.append({"skill": entry.name, "errors": items})
