@@ -320,7 +320,7 @@ def check_disk(system: System, options: argparse.Namespace) -> dict:
         "disk",
         "blocked",
         f"{free:.1f} GB free, under {options.min_disk_gb} GB",
-        "run the `cleanup` skill now, without asking, then rerun this check",
+        "free space now as the `cleanup` skill's Low disk space section says, then rerun this check",
     )
 
 

@@ -19,7 +19,7 @@ Default managed resources:
 %CODEX_HOME%\AGENTS.md
 ```
 
-When `CODEX_HOME` is unset, `%USERPROFILE%\.codex` is used. Setup changes only the Agent Context managed block in `AGENTS.md`; it does not replace or relocate `.codex`, and it leaves `config.toml` alone unless you opt in to the portable keys described below. Sessions, caches, extensions, `AGENTS.override.md`, and unrelated instructions are never touched. An existing `AGENTS.override.md` is reported because Codex gives it precedence, but setup never edits it.
+When `CODEX_HOME` is unset, `%USERPROFILE%\.codex` is used. Setup changes only the Agent Context managed block in `AGENTS.md`; it does not replace or relocate `.codex`, and in `config.toml` it merges only the portable keys described below, unless you pass `-CodexConfigSync Disable` or `Unchanged`. Sessions, caches, extensions, `AGENTS.override.md`, and unrelated instructions are never touched. An existing `AGENTS.override.md` is reported because Codex gives it precedence, but setup never edits it.
 
 [`AGENTS.fragment.md`](AGENTS.fragment.md) is the checked-in install source for the native Codex bootstrap's client-specific text. Its marked shared block is generated from [`../shared/bootstrap-common.md`](../shared/bootstrap-common.md) with [`../../scripts/render_bootstrap_fragments.py`](../../scripts/render_bootstrap_fragments.py), as the adapter procedure describes. The fragment points Codex to `%USERPROFILE%\.agents\skills` plus the canonical scoped-instruction resolver, and carries the code-index rule (see the [benchmarks](https://github.com/wbl-org/agent-context-logs/blob/main/logs/Benchmarks/code-index/README.md)). [`preferences/README.md`](preferences/README.md) remains the sole client-specific publication override.
 
@@ -85,7 +85,7 @@ Only the keys in the fragment are managed, and the repository value wins. Each m
 
 The portable subagent default uses `medium` reasoning effort; select a higher effort explicitly when the task needs it. This default reaches native configuration only when portable synchronization is enabled.
 
-- `Unchanged` is the default. It keeps an enabled fragment current on every run that selects Codex.
+- `Enable` is the setup scripts' default when they select Codex. `Unchanged` keeps an already enabled fragment current.
 - `Enable` merges the fragment.
 - `Disable` removes the managed key lines and markers, under the Codex config rules of the shared contract.
 
@@ -95,7 +95,7 @@ The same switch installs the `Stop` hook of [`hooks.fragment.json`](hooks.fragme
 
 The handler whose `statusMessage` is `Agent Context finisher check` is the managed entry. Setup and `Disable` change only that handler and keep every other hook. A `hooks.json` that holds more than that handler is backed up before it is rewritten. A file that is not valid JSON stops setup before any change, and validation fails when the managed handler drifted.
 
-Codex skips a new or changed hook until it is trusted. Setup records that trust itself through the `hooks/list` and `config/batchWrite` methods of [`codex app-server`](https://learn.chatgpt.com/docs/app-server.md), for the managed hook of this file only: it must come from `<CodexHome>\hooks.json` and run a fragment command. Only when `codex` is not on `PATH` or refuses does setup warn you to trust it through `/hooks`. The recorded hash covers the hook definition, not the script it runs from the checkout.
+Codex skips a new or changed hook until it is trusted. Setup records that trust itself through the `hooks/list` and `config/batchWrite` methods of [`codex app-server`](https://learn.chatgpt.com/docs/app-server.md), for the managed hook of this file only: it must come from `<CodexHome>\hooks.json`, carry the Agent Context status message and match a fragment event and command. Only when `codex` is not on `PATH` or refuses does setup warn you to trust it through `/hooks`. The recorded hash covers the hook definition, not the script it runs from the checkout.
 
 Add only portable, declarative settings to the fragment: no secrets, tokens, absolute user paths, `notify`, or `[projects.*]` entries. `{{repositoryPath}}`, `{{agentsPath}}`, and `{{codexHome}}` are resolved from the installer parameters. The Claude session sync does not write `config.toml`; until a Codex setup run applies a changed fragment, it warns to rerun setup for Codex, as the shared contract in `../README.md` describes. Validation reports `codexConfigSyncEnabled` and fails when a managed key drifted or no longer matches the fragment, unless it names its clients without Codex, which only warns.
 

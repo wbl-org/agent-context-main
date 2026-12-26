@@ -495,7 +495,7 @@ class PreflightTests(unittest.TestCase):
         status, report = self.call(self.system(free_gb=2.0, memory_gb=1.0), "--needs", "disk,memory")
         self.assertEqual(status, 1)
         self.assertEqual(self.statuses(report), {"disk": "blocked", "memory": "blocked"})
-        self.assertEqual(report["needs"][0]["repair"], "run the `cleanup` skill now, without asking, then rerun this check")
+        self.assertEqual(report["needs"][0]["repair"], "free space now as the `cleanup` skill's Low disk space section says, then rerun this check")
         status, _ = self.call(self.system(free_gb=2.0, memory_gb=1.0), "--needs", "disk,memory", "--min-disk-gb", "1", "--min-memory-gb", "0.5")
         self.assertEqual(status, 0)
         status, report = self.call(self.system(memory_gb=None), "--needs", "memory")
