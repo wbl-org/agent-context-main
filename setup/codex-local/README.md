@@ -17,7 +17,7 @@ Default managed resources:
 %USERPROFILE%\agent-context
 %USERPROFILE%\.agents\skills\<manifest skill>
 %CODEX_HOME%\AGENTS.md
-%CODEX_HOME%\config.toml   (portable keys only)
+%CODEX_HOME%\config.toml   (portable keys and the hook trust entry)
 %CODEX_HOME%\hooks.json    (managed Stop hook only)
 ```
 
