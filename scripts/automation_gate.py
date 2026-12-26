@@ -14,9 +14,6 @@ each caller. It only reads the GitHub API. The agent starts when:
 - `daily-agent-context-issue-fixer`: an issue passes the common metadata
   eligibility, and no earlier run had exactly the same eligible issues;
 - `agent-context-new-issue-fixer`: the given issue passes that eligibility;
-- `agent-context-dependabot-merge`: an open Dependabot pull request of the
-  `actions-minor-patch` group changes only workflows, has both checks green on
-  its head, and no earlier run attempted that head;
 - `agent-context-pr-review-merge`: an open pull request matches the metadata of
   the standing review and merge authorization.
 
@@ -55,13 +52,10 @@ from repository_identity import same_repository
 OWNER = "WBLD4A"
 AGENT_LOGINS = {OWNER, "claude[bot]"}
 AGENT_BRANCHES = ("claude/", "worktree-")
-DEPENDABOT = "dependabot[bot]"
-DEPENDABOT_BRANCH = "dependabot/github_actions/actions-minor-patch-"
 PERSON_LABELS = ("user-input", "local-agent-required")
 BACKLOG_LABEL = "documentation"
 IMPROVEMENT_MARKER = "<!-- daily-improvement-task -->"
 CHECK_WORKFLOW = "check-agent-context.yml"
-TEST_WORKFLOW = "test-agent-context.yml"
 NEW_ISSUE_WORKFLOW = "new-issue-fixer.yml"
 FAILURES = {"failure", "timed_out", "startup_failure"}
 ATTEMPT_WINDOW = timedelta(days=60)
@@ -269,31 +263,6 @@ def decide_catch_up(api: GitHubApi, manual: bool, current_run: str, now: datetim
     return Decision(True, f"eligible issues: {numbers}", candidate)
 
 
-def head_passed(api: GitHubApi, workflow: str, sha: str) -> bool:
-    runs = api.get(f"actions/workflows/{workflow}/runs?head_sha={sha}&per_page=100")["workflow_runs"]
-    return any(run["conclusion"] == "success" for run in runs)
-
-
-def decide_dependabot(api: GitHubApi, manual: bool, current_run: str, now: datetime) -> Decision:
-    candidates = []
-    for pull in open_pulls(api):
-        head = pull["head"]
-        if (
-            pull["user"]["login"] == DEPENDABOT
-            and same_repository_head(pull, api)
-            and head["ref"].startswith(DEPENDABOT_BRANCH)
-            and all(file["filename"].startswith(".github/workflows/") for file in api.list(f"pulls/{pull['number']}/files"))
-            and head_passed(api, CHECK_WORKFLOW, head["sha"])
-            and head_passed(api, TEST_WORKFLOW, head["sha"])
-        ):
-            candidates.append(f"pr-{pull['number']}-{head['sha'][:12]}")
-    done = set() if manual else attempted(api, "dependabot-merge.yml", candidates, now - ATTEMPT_WINDOW, current_run)
-    for candidate in candidates:
-        if candidate not in done:
-            return Decision(True, "a Dependabot update is ready to land", candidate)
-    return Decision(False, f"no Dependabot update is ready without an earlier attempt ({len(candidates)} attempted)")
-
-
 def decide_review(api: GitHubApi) -> Decision:
     numbers = [
         pull["number"] for pull in open_pulls(api)
@@ -313,7 +282,6 @@ TASKS = {
     "agent-context-ci-red-fixer": lambda api, args, now: decide_ci_repair(api, args.manual, args.run_id),
     "daily-agent-context-issue-fixer": lambda api, args, now: decide_catch_up(api, args.manual, args.run_id, now),
     "agent-context-new-issue-fixer": lambda api, args, now: decide_new_issue(api, args.run_id, args.issue),
-    "agent-context-dependabot-merge": lambda api, args, now: decide_dependabot(api, args.manual, args.run_id, now),
     "agent-context-pr-review-merge": lambda api, args, now: decide_review(api),
 }
 
