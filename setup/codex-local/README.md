@@ -17,6 +17,8 @@ Default managed resources:
 %USERPROFILE%\agent-context
 %USERPROFILE%\.agents\skills\<manifest skill>
 %CODEX_HOME%\AGENTS.md
+%CODEX_HOME%\config.toml   (portable keys only)
+%CODEX_HOME%\hooks.json    (managed Stop hook only)
 ```
 
 When `CODEX_HOME` is unset, `%USERPROFILE%\.codex` is used. Setup changes only the Agent Context managed block in `AGENTS.md`; it does not replace or relocate `.codex`, and in `config.toml` it merges only the portable keys described below, unless you pass `-CodexConfigSync Disable` or `Unchanged`. Sessions, caches, extensions, `AGENTS.override.md`, and unrelated instructions are never touched. An existing `AGENTS.override.md` is reported because Codex gives it precedence, but setup never edits it.
