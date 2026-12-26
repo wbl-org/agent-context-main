@@ -9,7 +9,7 @@
   ],
   "protectedRepositories": [],
   "actionClasses": {
-    "commit-publication": "Create a commit, push a task branch, or open or update a draft pull request.",
+    "commit-publication": "Create a commit, push a task branch, open or update a draft pull request, or close or reopen a pull request without a comment, keeping its branch.",
     "jira-write": "Create, edit, comment on, attach to, or transition a Jira issue.",
     "github-issue-create": "Create a GitHub issue, with its labels, in a repository the task concerns, after checking that no open issue covers it, whether through gh issue create or gh api; never comment on, edit, close, or delete one.",
     "history-rewrite-delete": "Rewrite published or local history, or delete branches, tags, files, or data, excluding neverAuthorized operations. Codex ask fallback prefixes do not grant authorization.",

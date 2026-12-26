@@ -3,6 +3,7 @@ param()
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
+$env:AGENT_CONTEXT_CODEX = 'none'
 $env:AGENT_CONTEXT_UI_PATH = $null
 $env:AGENT_CONTEXT_UI_MCP_WRITE = $null
 

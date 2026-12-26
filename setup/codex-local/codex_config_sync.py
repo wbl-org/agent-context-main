@@ -24,10 +24,13 @@ import copy
 import importlib.util
 import json
 import os
+import queue
 import re
 import shutil
+import subprocess
 import sys
 import tempfile
+import threading
 import tomllib
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -933,9 +936,108 @@ class HooksFile:
         return "removed", self._write(data)
 
 
-def _hooks_notices(status: str, backup: str | None, path: Path) -> list[str]:
+class _AppServer:
+    """A `codex app-server` over stdio, for the two requests that read and record hook trust."""
+
+    def __init__(self, codex: str, home: Path, timeout: float) -> None:
+        self.timeout = timeout
+        self.sent = 0
+        self.lines: queue.Queue = queue.Queue()
+        self.process = subprocess.Popen(
+            [codex, "app-server"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+            encoding="utf-8", env={**os.environ, "CODEX_HOME": os.fspath(home)},
+        )
+        threading.Thread(target=self._read, daemon=True).start()
+
+    def _read(self) -> None:
+        for line in self.process.stdout:
+            self.lines.put(line)
+        self.lines.put(None)
+
+    def send(self, message: dict) -> None:
+        self.process.stdin.write(json.dumps(message) + "\n")
+        self.process.stdin.flush()
+
+    def request(self, method: str, params: dict) -> dict:
+        self.sent += 1
+        self.send({"id": self.sent, "method": method, "params": params})
+        while True:
+            line = self.lines.get(timeout=self.timeout)
+            if line is None:
+                raise SyncError(f"codex app-server closed during {method}")
+            message = json.loads(line)
+            if message.get("id") == self.sent:
+                if "error" in message:
+                    raise SyncError(f"codex app-server refused {method}: {message['error']}")
+                return message.get("result") or {}
+
+    def close(self) -> None:
+        self.process.kill()
+        self.process.wait()
+
+
+def _untrusted_managed_hooks(server: _AppServer, home: Path, source: Path, commands: set[str]) -> list[dict]:
+    """Our own hooks Codex would skip: from the managed hooks file and running a fragment command."""
+    listed = server.request("hooks/list", {"cwds": [os.fspath(home)]})
+    expected = os.path.normcase(os.path.realpath(source))
+    found = [
+        hook
+        for entry in listed.get("data", [])
+        for hook in entry.get("hooks", [])
+        if hook.get("command") in commands
+        and os.path.normcase(os.path.realpath(hook.get("sourcePath") or "")) == expected
+    ]
+    if not found:
+        raise SyncError("codex app-server does not list the managed hook")
+    return [hook for hook in found if hook.get("trustStatus") not in ("trusted", "managed")]
+
+
+def trust_hooks(codex: str, config: Path, wanted: dict[str, list], timeout: float = 30) -> int:
+    """Record Codex's trust for the managed hooks, and only for them; return how many were newly trusted."""
+    home = config.parent
+    handlers = [h for groups in wanted.values() for g in groups for h in g.get("hooks", [])]
+    commands = {
+        h["commandWindows"] if os.name == "nt" and h.get("commandWindows") else h.get("command") for h in handlers
+    }
+    server = _AppServer(codex, home, timeout)
+    try:
+        server.request("initialize", {"clientInfo": {"name": "agent-context-setup", "version": "1"}})
+        server.send({"method": "initialized"})
+        source = hooks_path(config)
+        pending = _untrusted_managed_hooks(server, home, source, commands)
+        if not pending:
+            return 0
+        state = {hook["key"]: {"trusted_hash": hook["currentHash"]} for hook in pending}
+        server.request(
+            "config/batchWrite",
+            {"edits": [{"keyPath": "hooks.state", "value": state, "mergeStrategy": "upsert"}]},
+        )
+        if _untrusted_managed_hooks(server, home, source, commands):
+            raise SyncError("codex app-server still reports the managed hook as untrusted")
+        return len(pending)
+    finally:
+        server.close()
+
+
+def find_codex() -> str | None:
+    """The Codex program that records hook trust; `AGENT_CONTEXT_CODEX` overrides it, and `none` turns it off."""
+    codex = os.environ.get("AGENT_CONTEXT_CODEX") or shutil.which("codex")
+    return None if codex == "none" else codex
+
+
+def _trust_notices(codex: str | None, config: Path, wanted: dict[str, list] | None) -> list[str]:
+    if not codex or not wanted:
+        return []
+    try:
+        trusted = trust_hooks(codex, config, wanted)
+    except (SyncError, OSError, ValueError, KeyError, queue.Empty) as exc:
+        return [f"Codex hook trust could not be recorded ({exc!r}): trust the Stop hook through /hooks."]
+    return ["Codex Stop hook (Agent Context finisher check) trusted."] if trusted else []
+
+
+def _hooks_notices(status: str, backup: str | None, path: Path, trusts: bool = False) -> list[str]:
     notices = []
-    if status == "installed":
+    if status == "installed" and not trusts:
         notices.append(
             f"Codex Stop hook (Agent Context finisher check) installed or changed in '{path}': Codex skips it until "
             "you trust it through /hooks, and again after each change."
@@ -951,6 +1053,7 @@ def config_fragment(
     fragment: Path,
     placeholders: dict[str, str],
     permissions: Path | None = None,
+    codex: str | None = None,
 ) -> tuple[dict[str, object], int]:
     document = ConfigDocument(config)
     # Removal is driven by the markers alone, so it must not depend on the fragment file.
@@ -1010,7 +1113,8 @@ def config_fragment(
         raise
     # The Stop hook comes last: Codex skips a new or changed hook until the user trusts it.
     hooks_status, hooks_backup = hooks.install(wanted_hooks) if wanted_hooks is not None else (None, None)
-    notices = _hooks_notices(hooks_status or "", hooks_backup, hooks.path)
+    notices = _hooks_notices(hooks_status or "", hooks_backup, hooks.path, trusts=bool(codex))
+    notices += _trust_notices(codex, config, wanted_hooks)
     if (
         plan.text == document.text and rules_status not in ("installed", "removed")
         and hooks_status != "installed"
@@ -1059,7 +1163,8 @@ def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     try:
         result, code = config_fragment(
-            args.action, args.config, args.fragment, parse_placeholders(args.placeholder), args.permissions
+            args.action, args.config, args.fragment, parse_placeholders(args.placeholder), args.permissions,
+            find_codex() if args.action == "install" else None,
         )
     except (RuntimeError, OSError, ValueError) as exc:
         print(f"codex config sync failed: {exc}", file=sys.stderr)

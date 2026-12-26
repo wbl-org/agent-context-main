@@ -232,7 +232,7 @@ class SetupTestCase(unittest.TestCase):
         self.addCleanup(remove_all, self.base)
         config = self.base / "gitconfig"
         config.write_bytes(b"")
-        environment = mock.patch.dict(os.environ, git_environment(config))
+        environment = mock.patch.dict(os.environ, {**git_environment(config), "AGENT_CONTEXT_CODEX": "none"})
         environment.start()
         self.addCleanup(environment.stop)
         self.seed = self.base / "seed"

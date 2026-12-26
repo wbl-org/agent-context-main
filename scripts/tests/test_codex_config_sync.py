@@ -1,12 +1,14 @@
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 import sys
 import tempfile
 import tomllib
 import unittest
 from pathlib import Path
+from unittest import mock
 from scripts.tests.support import load_module
 
 sys.dont_write_bytecode = True
@@ -62,7 +64,8 @@ use_memories = true
 
 def run_helper(*arguments: str) -> subprocess.CompletedProcess:
     return subprocess.run(
-        [sys.executable, str(HELPER), *arguments], capture_output=True, text=True, check=False
+        [sys.executable, str(HELPER), *arguments], capture_output=True, text=True, check=False,
+        env={**os.environ, "AGENT_CONTEXT_CODEX": "none"},
     )
 
 
@@ -545,6 +548,58 @@ class CommandLineTests(CodexConfigTestCase):
             "config-fragment", "check", *args, r"--placeholder=codexHome=D:\Users\me\.codex"
         )
         self.assertEqual(placeholder.returncode, 1)
+
+
+class HookTrustTests(unittest.TestCase):
+    wanted = {"Stop": [{"hooks": [{"type": "command", "command": "check", "commandWindows": "check"}]}]}
+
+    def run_trust(self, hooks: list[dict], records: bool = True) -> tuple[list[str], list[dict]]:
+        writes: list[dict] = []
+        with tempfile.TemporaryDirectory() as folder:
+            config = Path(folder) / "config.toml"
+            source = str(codex_sync.hooks_path(config))
+            listed = [{"command": "check", "sourcePath": source, "currentHash": "sha256:a", **h} for h in hooks]
+
+            class Server:
+                def __init__(self, *args: object) -> None:
+                    pass
+
+                def send(self, message: dict) -> None:
+                    pass
+
+                def close(self) -> None:
+                    pass
+
+                def request(self, method: str, params: dict) -> dict:
+                    if method == "hooks/list":
+                        return {"data": [{"hooks": listed}]}
+                    if method == "config/batchWrite":
+                        writes.append(params["edits"][0]["value"])
+                        for hook in listed:
+                            if records and hook["key"] in writes[-1]:
+                                hook["trustStatus"] = "trusted"
+                    return {}
+
+            with mock.patch.object(codex_sync, "_AppServer", Server):
+                return codex_sync._trust_notices("codex", config, self.wanted), writes
+
+    def test_only_the_managed_hook_of_the_managed_file_is_trusted(self) -> None:
+        notices, writes = self.run_trust([
+            {"key": "ours", "trustStatus": "untrusted"},
+            {"key": "other-command", "command": "other", "trustStatus": "untrusted"},
+            {"key": "other-file", "sourcePath": "elsewhere/hooks.json", "trustStatus": "modified"},
+        ])
+        self.assertEqual(writes, [{"ours": {"trusted_hash": "sha256:a"}}])
+        self.assertIn("trusted", notices[0])
+
+    def test_a_trusted_hook_is_left_alone(self) -> None:
+        notices, writes = self.run_trust([{"key": "ours", "trustStatus": "trusted"}])
+        self.assertEqual((notices, writes), ([], []))
+
+    def test_a_refused_or_missing_trust_asks_for_the_manual_review(self) -> None:
+        for hooks, records in (([{"key": "ours", "trustStatus": "untrusted"}], False), ([], True)):
+            notices, _ = self.run_trust(hooks, records)
+            self.assertIn("/hooks", notices[0])
 
 
 if __name__ == "__main__":

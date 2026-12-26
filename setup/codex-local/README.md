@@ -95,7 +95,7 @@ The same switch installs the `Stop` hook of [`hooks.fragment.json`](hooks.fragme
 
 The handler whose `statusMessage` is `Agent Context finisher check` is the managed entry. Setup and `Disable` change only that handler and keep every other hook. A `hooks.json` that holds more than that handler is backed up before it is rewritten. A file that is not valid JSON stops setup before any change, and validation fails when the managed handler drifted.
 
-Codex skips a new or changed hook until you trust it. Open `/hooks` in Codex and trust the hook after the first install, and again after each setup run that warns that the hook changed.
+Codex skips a new or changed hook until it is trusted. Setup records that trust itself through the `hooks/list` and `config/batchWrite` methods of [`codex app-server`](https://learn.chatgpt.com/docs/app-server.md), for the managed hook of this file only: it must come from `<CodexHome>\hooks.json` and run a fragment command. Only when `codex` is not on `PATH` or refuses does setup warn you to trust it through `/hooks`. The recorded hash covers the hook definition, not the script it runs from the checkout.
 
 Add only portable, declarative settings to the fragment: no secrets, tokens, absolute user paths, `notify`, or `[projects.*]` entries. `{{repositoryPath}}`, `{{agentsPath}}`, and `{{codexHome}}` are resolved from the installer parameters. The Claude session sync does not write `config.toml`; until a Codex setup run applies a changed fragment, it warns to rerun setup for Codex, as the shared contract in `../README.md` describes. Validation reports `codexConfigSyncEnabled` and fails when a managed key drifted or no longer matches the fragment, unless it names its clients without Codex, which only warns.
 

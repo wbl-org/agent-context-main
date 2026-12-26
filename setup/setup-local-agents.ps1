@@ -28,7 +28,7 @@ param(
     [AllowEmptyString()]
     [string[]]$ClaudeRepositoryCheckouts,
     [ValidateSet('Unchanged', 'Enable', 'Disable')]
-    [string]$CodexConfigSync = 'Unchanged',
+    [string]$CodexConfigSync = 'Enable',
     [string]$AgentContextUiPath,
     [switch]$AgentContextUiMcpWrite,
     [switch]$ReplaceExistingSkills,
@@ -79,6 +79,9 @@ if ($PSBoundParameters.ContainsKey('ClaudeRepositoryCheckouts')) {
 # state instead of failing on an Enable it cannot apply.
 if ((-not $PSBoundParameters.ContainsKey('ClaudeSettingsSync')) -and (-not ($Clients -contains 'Claude'))) {
     $ClaudeSettingsSync = 'Unchanged'
+}
+if ((-not $PSBoundParameters.ContainsKey('CodexConfigSync')) -and (-not ($Clients -contains 'Codex'))) {
+    $CodexConfigSync = 'Unchanged'
 }
 
 $result = Invoke-AgentContextSetup `

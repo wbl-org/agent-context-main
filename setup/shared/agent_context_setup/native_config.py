@@ -153,6 +153,7 @@ def native_config_action(
                 Path(definition.fragment_path),
                 dict(definition.placeholders),
                 Path(definition.permissions_path),
+                helper.find_codex() if action == "install" else None,
             )
     except HELPER_ERRORS as exc:
         raise SetupError(

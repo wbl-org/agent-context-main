@@ -9,7 +9,7 @@ param(
     [ValidateSet('Auto', 'Junction', 'Mirror')]
     [string]$SkillInstallMode = 'Auto',
     [ValidateSet('Unchanged', 'Enable', 'Disable')]
-    [string]$CodexConfigSync = 'Unchanged',
+    [string]$CodexConfigSync = 'Enable',
     [string]$AgentContextUiPath,
     [switch]$AgentContextUiMcpWrite,
     [switch]$ReplaceExistingSkills,
