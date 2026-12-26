@@ -972,19 +972,24 @@ class _AppServer:
                 return message.get("result") or {}
 
     def close(self) -> None:
-        self.process.kill()
-        self.process.wait()
+        try:
+            self.process.stdin.close()
+            self.process.wait(timeout=5)
+        except (OSError, subprocess.TimeoutExpired):
+            self.process.kill()
+            self.process.wait()
 
 
-def _untrusted_managed_hooks(server: _AppServer, home: Path, source: Path, commands: set[str]) -> list[dict]:
-    """Our own hooks Codex would skip: from the managed hooks file and running a fragment command."""
+def _untrusted_managed_hooks(server: _AppServer, home: Path, source: Path, ours: set[tuple]) -> list[dict]:
+    """Our own hooks Codex would skip: marked, from the managed hooks file, with a fragment's event and command."""
     listed = server.request("hooks/list", {"cwds": [os.fspath(home)]})
     expected = os.path.normcase(os.path.realpath(source))
     found = [
         hook
         for entry in listed.get("data", [])
         for hook in entry.get("hooks", [])
-        if hook.get("command") in commands
+        if hook.get("statusMessage") == HOOK_MARKER
+        and (str(hook.get("eventName")).lower(), hook.get("command")) in ours
         and os.path.normcase(os.path.realpath(hook.get("sourcePath") or "")) == expected
     ]
     if not found:
@@ -995,16 +1000,18 @@ def _untrusted_managed_hooks(server: _AppServer, home: Path, source: Path, comma
 def trust_hooks(codex: str, config: Path, wanted: dict[str, list], timeout: float = 30) -> int:
     """Record Codex's trust for the managed hooks, and only for them; return how many were newly trusted."""
     home = config.parent
-    handlers = [h for groups in wanted.values() for g in groups for h in g.get("hooks", [])]
-    commands = {
-        h["commandWindows"] if os.name == "nt" and h.get("commandWindows") else h.get("command") for h in handlers
+    ours = {
+        (event.lower(), h["commandWindows"] if os.name == "nt" and h.get("commandWindows") else h.get("command"))
+        for event, groups in wanted.items()
+        for g in groups
+        for h in g.get("hooks", [])
     }
     server = _AppServer(codex, home, timeout)
     try:
         server.request("initialize", {"clientInfo": {"name": "agent-context-setup", "version": "1"}})
         server.send({"method": "initialized"})
         source = hooks_path(config)
-        pending = _untrusted_managed_hooks(server, home, source, commands)
+        pending = _untrusted_managed_hooks(server, home, source, ours)
         if not pending:
             return 0
         state = {hook["key"]: {"trusted_hash": hook["currentHash"]} for hook in pending}
@@ -1012,7 +1019,7 @@ def trust_hooks(codex: str, config: Path, wanted: dict[str, list], timeout: floa
             "config/batchWrite",
             {"edits": [{"keyPath": "hooks.state", "value": state, "mergeStrategy": "upsert"}]},
         )
-        if _untrusted_managed_hooks(server, home, source, commands):
+        if _untrusted_managed_hooks(server, home, source, ours):
             raise SyncError("codex app-server still reports the managed hook as untrusted")
         return len(pending)
     finally:
@@ -1030,7 +1037,7 @@ def _trust_notices(codex: str | None, config: Path, wanted: dict[str, list] | No
         return []
     try:
         trusted = trust_hooks(codex, config, wanted)
-    except (SyncError, OSError, ValueError, KeyError, queue.Empty) as exc:
+    except (SyncError, OSError, ValueError, KeyError, AttributeError, TypeError, queue.Empty) as exc:
         return [f"Codex hook trust could not be recorded ({exc!r}): trust the Stop hook through /hooks."]
     return ["Codex Stop hook (Agent Context finisher check) trusted."] if trusted else []
 

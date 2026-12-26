@@ -558,7 +558,9 @@ class HookTrustTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             config = Path(folder) / "config.toml"
             source = str(codex_sync.hooks_path(config))
-            listed = [{"command": "check", "sourcePath": source, "currentHash": "sha256:a", **h} for h in hooks]
+            ours = {"command": "check", "sourcePath": source, "currentHash": "sha256:a", "eventName": "stop",
+                    "statusMessage": codex_sync.HOOK_MARKER}
+            listed = [{**ours, **h} for h in hooks]
 
             class Server:
                 def __init__(self, *args: object) -> None:
@@ -588,6 +590,8 @@ class HookTrustTests(unittest.TestCase):
             {"key": "ours", "trustStatus": "untrusted"},
             {"key": "other-command", "command": "other", "trustStatus": "untrusted"},
             {"key": "other-file", "sourcePath": "elsewhere/hooks.json", "trustStatus": "modified"},
+            {"key": "unmarked", "statusMessage": "user hook", "trustStatus": "untrusted"},
+            {"key": "other-event", "eventName": "preToolUse", "trustStatus": "untrusted"},
         ])
         self.assertEqual(writes, [{"ours": {"trusted_hash": "sha256:a"}}])
         self.assertIn("trusted", notices[0])

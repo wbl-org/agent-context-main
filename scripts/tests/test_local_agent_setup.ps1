@@ -636,6 +636,7 @@ skills:
         AntigravityHome = (Join-Path $temporaryRoot 'fresh-copilot-user\.gemini\config')
         SkillInstallMode = 'Mirror'
         ClaudeSettingsSync = 'Unchanged'
+        CodexConfigSync = 'Unchanged'
         SkipRepositoryUpdate = $true
     }
     $recordedDefault = & (Join-Path $RepositoryRoot 'setup\setup-local-agents.ps1') @defaultHomes -NoPause -PassThru
