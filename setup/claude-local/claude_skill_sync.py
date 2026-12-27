@@ -556,7 +556,7 @@ def _sibling_profiles(
             if _same_document(updated, document.data):
                 continue
             backup = None if action == "check" else document.save(updated)
-        except SyncError as exc:
+        except (SyncError, OSError) as exc:
             # An unreadable extra profile must not block the default profile's setup.
             print(f"Claude attribution not applied to {target}: {exc}", file=sys.stderr)
             profiles.append({"settings": os.fspath(target), "error": str(exc)})
