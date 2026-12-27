@@ -1054,6 +1054,28 @@ def _hooks_notices(status: str, backup: str | None, path: Path, trusts: bool = F
     return notices
 
 
+def _skip_sync(action: str, document: ConfigDocument, reason: str) -> tuple[dict[str, object], int]:
+    """Keep the sync off, taking back managed settings an earlier run wrote: they rely on the rules."""
+    result: dict[str, object] = {"status": "skipped", "config": os.fspath(document.path), "backup": None}
+    managed = any(s.managed for s in parse_statements(document.text, "Codex config"))
+    if action == "check":
+        return {**result, "status": "different" if managed else "absent"}, 3
+    notices = [
+        f"Codex config sync skipped: {reason}. Move that file away, then rerun setup with the Codex config "
+        "sync enabled."
+    ]
+    if managed:
+        result["backup"] = document.save(build_plan(document, [], remove=True).text)
+        notices.append("The managed Codex settings written earlier were removed, since their rules are not in place.")
+        try:
+            HooksFile(document.path).remove()
+        except SyncError as exc:
+            notices.append(f"The managed Codex Stop hook was left in place: {exc}.")
+    if result["backup"]:
+        notices.append(f"Codex config was backed up to '{result['backup']}'.")
+    return {**result, "notices": notices}, 0
+
+
 def config_fragment(
     action: str,
     config: Path,
@@ -1077,10 +1099,7 @@ def config_fragment(
             rules = RulesFile(config)
             rules.assert_replaceable()
         except SyncError as exc:
-            if action == "check":
-                return {"status": "absent", "config": os.fspath(config)}, 3
-            notice = f"Codex config sync skipped, nothing was written: {exc}. Move that file away and rerun setup."
-            return {"status": "skipped", "config": os.fspath(config), "backup": None, "notices": [notice]}, 0
+            return _skip_sync(action, document, str(exc))
     # Read before any write, so a hooks file that cannot be rewritten stops the run first.
     wanted_hooks = None if action == "remove" else load_hooks_fragment(fragment, placeholders)
     hooks, skipped_hooks = None, []

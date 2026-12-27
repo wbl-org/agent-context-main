@@ -10,6 +10,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 from scripts.tests.support import load_module
+from scripts.tests.test_setup_core import native_config
 
 sys.dont_write_bytecode = True
 
@@ -607,6 +608,19 @@ class HookTrustTests(unittest.TestCase):
             notices, _ = self.run_trust(hooks, records)
             self.assertIn("/hooks", notices[0])
 
+
+
+class SkippedSyncStateTests(unittest.TestCase):
+    def test_a_skipped_sync_is_recorded_off_with_its_notice(self) -> None:
+        plan = native_config.NativeConfigPlan(
+            "Codex", "install", mock.Mock(label="Codex config", target_path="t"), None, None, None, "t"
+        )
+        warnings: list[str] = []
+        result = {"status": "skipped", "notices": ["skipped"]}
+        with mock.patch.object(native_config, "native_config_action", return_value=result):
+            state = native_config.apply_plan("repository", plan, warnings)
+        self.assertFalse(state["enabled"])
+        self.assertEqual(warnings, ["skipped"])
 
 if __name__ == "__main__":
     unittest.main()

@@ -19,7 +19,7 @@ SETUP_SHARED = ROOT / "setup" / "shared"
 if str(SETUP_SHARED) not in sys.path:
     sys.path.insert(0, str(SETUP_SHARED))
 
-from agent_context_setup import manifest
+from agent_context_setup import manifest, native_config
 from agent_context_setup.install import InstallOptions, run_install
 from agent_context_setup.manifest import SkillEntry, tree_digest
 from agent_context_setup.surfaces import surface_entry_error
