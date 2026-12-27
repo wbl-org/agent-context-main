@@ -549,13 +549,21 @@ def _sibling_profiles(
     for sibling in sorted(home.parent.glob(".claude_*")):
         if not sibling.is_dir():
             continue
-        document = SettingsDocument(sibling / "settings.json")
-        updated, _, _ = _apply_fragment(document.data, shared, {}, document.path)
-        if _same_document(updated, document.data):
+        target = sibling / "settings.json"
+        try:
+            document = SettingsDocument(target)
+            updated, _, _ = _apply_fragment(document.data, shared, {}, target)
+            if _same_document(updated, document.data):
+                continue
+            backup = None if action == "check" else document.save(updated)
+        except SyncError as exc:
+            # An unreadable extra profile must not block the default profile's setup.
+            print(f"Claude attribution not applied to {target}: {exc}", file=sys.stderr)
+            profiles.append({"settings": os.fspath(target), "error": str(exc)})
+            differs = differs or action == "check"
             continue
         differs = True
-        backup = None if action == "check" else document.save(updated)
-        profiles.append({"settings": os.fspath(document.path), "backup": backup})
+        profiles.append({"settings": os.fspath(target), "backup": backup})
     return profiles, differs
 
 

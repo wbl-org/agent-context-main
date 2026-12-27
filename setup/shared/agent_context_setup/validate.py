@@ -394,7 +394,7 @@ def validate_setup(
                 if os.path.isfile(settings.fragment_path):
                     warnings.append(
                         "Claude settings sync is off, so the repository's Claude settings fragment "
-                        "(setup/claude-local/settings.fragment.json) is not applied; rerun setup with -ClaudeSettingsSync Enable."
+                        "(setup/claude-local/settings.fragment.json, `attribution` of every ~/.claude_* profile included) is not applied; rerun setup with -ClaudeSettingsSync Enable."
                     )
             if client == "Claude" and native_enabled["Claude"]:
                 settings = native_config_definition("Claude", repository_path, agents_path, os.path.join(claude_home, "settings.json"))
