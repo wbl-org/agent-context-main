@@ -4053,7 +4053,7 @@ function Invoke-NativeConfigPlan {
     foreach ($notice in @(Get-ObjectProperty $result 'notices' @())) {
         $Warnings.Add([string]$notice) | Out-Null
     }
-    if ($Plan.Action -eq 'remove') {
+    if (($Plan.Action -eq 'remove') -or ((Get-ObjectProperty $result 'status' '') -eq 'skipped')) {
         return New-NativeConfigState -Enabled $false -TargetPath $Plan.Definition.TargetPath
     }
     return New-NativeConfigState `

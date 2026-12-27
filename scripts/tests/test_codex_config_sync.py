@@ -490,12 +490,14 @@ class StopHookTests(CodexConfigTestCase):
             with self.subTest(content=content):
                 self.hooks.parent.mkdir(parents=True, exist_ok=True)
                 self.hooks.write_bytes(content)
-                before = self.config.read_bytes() if self.config.exists() else None
-                for action in ("install", "check", "remove"):
-                    with self.assertRaises(codex_sync.SyncError):
-                        self.apply(action, placeholders=REPOSITORY)
+                installed = self.apply(placeholders=REPOSITORY)[0]
+                self.assertIn("not installed", installed["notices"][0])
+                self.assertEqual(self.apply("check", placeholders=REPOSITORY)[1], 0)
+                before = self.config.read_bytes()
+                with self.assertRaises(codex_sync.SyncError):
+                    self.apply("remove", placeholders=REPOSITORY)
                 self.assertEqual(self.hooks.read_bytes(), content)
-                self.assertEqual(self.config.read_bytes() if self.config.exists() else None, before)
+                self.assertEqual(self.config.read_bytes(), before)
 
     def test_a_group_without_a_handler_list_is_kept_as_is(self):
         odd = {"hooks": 5}
@@ -594,7 +596,7 @@ class HookTrustTests(unittest.TestCase):
             {"key": "other-event", "eventName": "preToolUse", "trustStatus": "untrusted"},
         ])
         self.assertEqual(writes, [{"ours": {"trusted_hash": "sha256:a"}}])
-        self.assertIn("trusted", notices[0])
+        self.assertEqual(notices, [], "success is not listed as a warning")
 
     def test_a_trusted_hook_is_left_alone(self) -> None:
         notices, writes = self.run_trust([{"key": "ours", "trustStatus": "trusted"}])

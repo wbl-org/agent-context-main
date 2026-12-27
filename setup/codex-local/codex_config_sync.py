@@ -1036,10 +1036,10 @@ def _trust_notices(codex: str | None, config: Path, wanted: dict[str, list] | No
     if not codex or not wanted:
         return []
     try:
-        trusted = trust_hooks(codex, config, wanted)
+        trust_hooks(codex, config, wanted)
     except (SyncError, OSError, ValueError, KeyError, AttributeError, TypeError, queue.Empty) as exc:
         return [f"Codex hook trust could not be recorded ({exc!r}): trust the Stop hook through /hooks."]
-    return ["Codex Stop hook (Agent Context finisher check) trusted."] if trusted else []
+    return []
 
 
 def _hooks_notices(status: str, backup: str | None, path: Path, trusts: bool = False) -> list[str]:
@@ -1067,10 +1067,30 @@ def config_fragment(
     overlay = None if action == "remove" or permissions is None else load_permission_overlay(permissions)
     items = [] if action == "remove" else load_fragment(fragment, placeholders, overlay)
     # Only a run that names the registry manages the rules file; every removal removes it.
-    rules = RulesFile(config) if action == "remove" or overlay is not None else None
+    rules = None
+    if action == "remove":
+        rules = RulesFile(config)
+    elif overlay is not None:
+        # The managed settings are only safe beside their rules, so a rules file that is
+        # not Agent Context's keeps the whole sync off without failing setup.
+        try:
+            rules = RulesFile(config)
+            rules.assert_replaceable()
+        except SyncError as exc:
+            if action == "check":
+                return {"status": "absent", "config": os.fspath(config)}, 3
+            notice = f"Codex config sync skipped, nothing was written: {exc}. Move that file away and rerun setup."
+            return {"status": "skipped", "config": os.fspath(config), "backup": None, "notices": [notice]}, 0
     # Read before any write, so a hooks file that cannot be rewritten stops the run first.
-    hooks = HooksFile(config)
     wanted_hooks = None if action == "remove" else load_hooks_fragment(fragment, placeholders)
+    hooks, skipped_hooks = None, []
+    try:
+        hooks = HooksFile(config)
+    except SyncError as exc:
+        if action == "remove":
+            raise
+        wanted_hooks = None
+        skipped_hooks = [f"Codex Stop hook not installed: {exc}. Fix that file and rerun setup."]
     base: dict[str, object] = {"config": os.fspath(config)}
     if overlay is not None:
         base["permissionProfile"] = overlay.profile
@@ -1094,17 +1114,14 @@ def config_fragment(
     if action == "check":
         rules_current = True
         if rules is not None:
-            rules.assert_replaceable()
             rules_current = rules.text == overlay.rules
         hooks_current = wanted_hooks is None or hooks.current(wanted_hooks)
         if plan.text == document.text and rules_current and hooks_current:
             return {"status": "present", **base}, 0
         managed = any(s.managed for s in parse_statements(document.text, "Codex config"))
-        managed = managed or (rules is not None and rules.managed) or bool(hooks.managed())
+        managed = managed or (rules is not None and rules.managed) or bool(hooks and hooks.managed())
         return {"status": "different" if managed else "absent", **base}, 3
 
-    if rules is not None:
-        rules.assert_replaceable()
     # Reconcile profile-specific rules first; restore them if saving config fails
     # so switching between interactive and non-interactive policies is atomic.
     rules_status = rules.install(overlay.rules) if rules is not None else None
@@ -1120,7 +1137,7 @@ def config_fragment(
         raise
     # The Stop hook comes last: Codex skips a new or changed hook until the user trusts it.
     hooks_status, hooks_backup = hooks.install(wanted_hooks) if wanted_hooks is not None else (None, None)
-    notices = _hooks_notices(hooks_status or "", hooks_backup, hooks.path, trusts=bool(codex))
+    notices = skipped_hooks + _hooks_notices(hooks_status or "", hooks_backup, hooks_path(config), trusts=bool(codex))
     notices += _trust_notices(codex, config, wanted_hooks)
     if (
         plan.text == document.text and rules_status not in ("installed", "removed")

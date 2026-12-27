@@ -271,6 +271,6 @@ def apply_plan(repository_path: str, plan: NativeConfigPlan, warnings: list[str]
         warnings.append(f"{label} left user-modified value(s) unchanged: {', '.join(preserved)}.")
     # The Codex helper's notices, such as trusting a new or changed Stop hook through /hooks.
     warnings.extend(str(notice) for notice in result.get("notices") or [])
-    if plan.action == "remove":
+    if plan.action == "remove" or result.get("status") == "skipped":
         return new_native_state(False, plan.definition.target_path)
     return new_native_state(True, plan.definition.target_path, plan.definition.fragment_path, result.get("owned"))
