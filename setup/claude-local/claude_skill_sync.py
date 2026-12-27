@@ -556,9 +556,9 @@ def _sibling_profiles(
     for sibling in sorted(home.parent.glob(".claude_*")):
         target = sibling / "settings.json"
         try:
-            linked = _is_link(sibling)
-            if not linked and not sibling.is_dir():
+            if not sibling.is_dir():
                 continue
+            linked = _is_link(sibling)
             document = SettingsDocument(target)
             updated, _, _ = _apply_fragment(document.data, shared, {}, target)
             if _same_document(updated, document.data):
