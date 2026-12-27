@@ -4596,11 +4596,19 @@ function Test-AgentContextSetup {
                 -Action 'check' `
                 -Owned (Get-ObjectProperty $nativeEntry 'owned' $null)
             if ([string](Get-ObjectProperty $nativeStatus 'status' '') -ne 'present') {
-                $namedTargets = @($nativeDefinition.TargetPath)
-                if (Get-ObjectProperty $nativeStatus 'extraProfilesOnly' $false) {
-                    $namedTargets = @($nativeStatus.profiles | ForEach-Object { $_.settings })
+                $extras = @(Get-ObjectProperty $nativeStatus 'profiles' @())
+                $namedTargets = @()
+                if (-not (Get-ObjectProperty $nativeStatus 'extraProfilesOnly' $false)) {
+                    $namedTargets += $nativeDefinition.TargetPath
                 }
+                $namedTargets += @($extras | ForEach-Object { $_.settings })
                 $nativeProblem = "$($nativeDefinition.Label) is $([string](Get-ObjectProperty $nativeStatus 'status' 'unknown')) in '$($namedTargets -join "', '")'."
+                foreach ($extra in $extras) {
+                    $extraError = [string](Get-ObjectProperty $extra 'error' '')
+                    if ($extraError) {
+                        $nativeProblem += " $extraError"
+                    }
+                }
             }
         }
         catch {

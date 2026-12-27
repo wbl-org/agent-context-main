@@ -556,14 +556,15 @@ def _sibling_profiles(
     for sibling in sorted(home.parent.glob(".claude_*")):
         target = sibling / "settings.json"
         try:
-            if not sibling.is_dir():
+            linked = _is_link(sibling)
+            if not linked and not sibling.is_dir():
                 continue
-            if _is_link(sibling):
-                raise SyncError(f"Claude profile is a symbolic link or junction and is not written through: {sibling}")
             document = SettingsDocument(target)
             updated, _, _ = _apply_fragment(document.data, shared, {}, target)
             if _same_document(updated, document.data):
                 continue
+            if linked:
+                raise SyncError(f"Claude profile is a symbolic link or junction and is not written through: {sibling}")
             backup = None if action == "check" else document.save(updated)
         except (SyncError, OSError) as exc:
             # An unreadable extra profile must not block writing the default profile.
