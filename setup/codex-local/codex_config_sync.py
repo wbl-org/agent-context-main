@@ -1071,7 +1071,10 @@ def _skip_sync(action: str, document: ConfigDocument, reason: str) -> tuple[dict
         notices.append(f"Codex config was backed up to '{result['backup']}'.")
     try:
         hooks = HooksFile(document.path)
-        notices += _hooks_notices(*hooks.remove(), hooks.path)
+        status, backup = hooks.remove()
+        if status == "removed":
+            notices.append(f"The managed Codex Stop hook was removed from '{hooks.path}'.")
+        notices += _hooks_notices(status, backup, hooks.path)
     except SyncError as exc:
         notices.append(f"A managed Codex Stop hook there is left in place: {exc}.")
     return {**result, "notices": notices}, 0
