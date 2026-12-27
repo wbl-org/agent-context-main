@@ -536,6 +536,29 @@ def _remove_fragment(
     return updated, removed, preserved
 
 
+def _sibling_profiles(
+    action: str, settings: Path, desired: dict[tuple[str, ...], object]
+) -> tuple[list[dict[str, object]], bool]:
+    """Apply the attribution leaves to the other Claude profiles (`~/.claude_*`) beside the default one."""
+    home = settings.parent
+    shared = {path: value for path, value in desired.items() if path[0] == "attribution"}
+    if home.name != ".claude" or not shared or action == "remove":
+        return [], False
+    profiles: list[dict[str, object]] = []
+    differs = False
+    for sibling in sorted(home.parent.glob(".claude_*")):
+        if not sibling.is_dir():
+            continue
+        document = SettingsDocument(sibling / "settings.json")
+        updated, _, _ = _apply_fragment(document.data, shared, {}, document.path)
+        if _same_document(updated, document.data):
+            continue
+        differs = True
+        backup = None if action == "check" else document.save(updated)
+        profiles.append({"settings": os.fspath(document.path), "backup": backup})
+    return profiles, differs
+
+
 def settings_fragment(
     action: str,
     settings: Path,
@@ -557,14 +580,17 @@ def settings_fragment(
         return {"status": "removed", **base, "backup": backup, "removed": removed, "preserved": preserved, "owned": {}}, 0
 
     updated, removed, preserved = _apply_fragment(document.data, desired, owned, settings)
+    profiles, profiles_differ = _sibling_profiles(action, settings, desired)
+    if profiles:
+        base["profiles"] = profiles
     if action == "check":
         if _same_document(updated, document.data):
-            return {"status": "present", **base}, 0
+            return ({"status": "different", **base}, 3) if profiles_differ else ({"status": "present", **base}, 0)
         applied = [path for path in desired if _get_value(document.data, path) is not MISSING]
         return {"status": "different" if applied else "absent", **base}, 3
 
     if _same_document(updated, document.data):
-        return {"status": "unchanged", **base, "backup": None, "removed": [], "preserved": preserved, "owned": desired_digests}, 0
+        return {"status": "installed" if profiles_differ else "unchanged", **base, "backup": None, "removed": [], "preserved": preserved, "owned": desired_digests}, 0
     backup = document.save(updated)
     return {"status": "installed", **base, "backup": backup, "removed": removed, "preserved": preserved, "owned": desired_digests}, 0
 
