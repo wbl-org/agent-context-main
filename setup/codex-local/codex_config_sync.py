@@ -1067,12 +1067,13 @@ def _skip_sync(action: str, document: ConfigDocument, reason: str) -> tuple[dict
     if managed:
         result["backup"] = document.save(build_plan(document, [], remove=True).text)
         notices.append("The managed Codex settings written earlier were removed, since their rules are not in place.")
-        try:
-            HooksFile(document.path).remove()
-        except SyncError as exc:
-            notices.append(f"The managed Codex Stop hook was left in place: {exc}.")
     if result["backup"]:
         notices.append(f"Codex config was backed up to '{result['backup']}'.")
+    try:
+        hooks = HooksFile(document.path)
+        notices += _hooks_notices(*hooks.remove(), hooks.path)
+    except SyncError as exc:
+        notices.append(f"A managed Codex Stop hook there is left in place: {exc}.")
     return {**result, "notices": notices}, 0
 
 
@@ -1100,7 +1101,7 @@ def config_fragment(
             rules.assert_replaceable()
         except SyncError as exc:
             return _skip_sync(action, document, str(exc))
-    # Read before any write, so a hooks file that cannot be rewritten stops the run first.
+    # Read before any write: an unusable hooks file skips the hook, and stops a removal first.
     wanted_hooks = None if action == "remove" else load_hooks_fragment(fragment, placeholders)
     hooks, skipped_hooks = None, []
     try:
