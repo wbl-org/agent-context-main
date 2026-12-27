@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import importlib
 import json
 import os
 import subprocess
@@ -10,7 +11,6 @@ import unittest
 from pathlib import Path
 from unittest import mock
 from scripts.tests.support import load_module
-from scripts.tests.test_setup_core import native_config
 
 sys.dont_write_bytecode = True
 
@@ -612,6 +612,8 @@ class HookTrustTests(unittest.TestCase):
 
 class SkippedSyncStateTests(unittest.TestCase):
     def test_a_skipped_sync_is_recorded_off_with_its_notice(self) -> None:
+        importlib.import_module("scripts.tests.test_setup_core")
+        native_config = importlib.import_module("agent_context_setup.native_config")
         plan = native_config.NativeConfigPlan(
             "Codex", "install", mock.Mock(label="Codex config", target_path="t"), None, None, None, "t"
         )
