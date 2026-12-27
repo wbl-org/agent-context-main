@@ -356,7 +356,8 @@ def validate_setup(
                 named = [definition.target_path]
                 if native_status.get("extraProfilesOnly"):
                     named = [profile["settings"] for profile in native_status["profiles"]]
-                problem = f"{definition.label} is {status_text} in {', '.join(f"'{path}'" for path in named)}."
+                joined = "', '".join(named)
+                problem = f"{definition.label} is {status_text} in '{joined}'."
         except (SetupError, OSError) as exc:
             problem = str(exc)
         if problem is None:
