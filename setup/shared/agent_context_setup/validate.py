@@ -353,7 +353,10 @@ def validate_setup(
             native_status = native_config_action(repository_path, definition, "check", native_entry.get("owned"))
             status_text = str(native_status.get("status") or "unknown")
             if status_text != "present":
-                problem = f"{definition.label} is {status_text} in '{definition.target_path}'."
+                named = [definition.target_path]
+                if native_status.get("extraProfilesOnly"):
+                    named = [profile["settings"] for profile in native_status["profiles"]]
+                problem = f"{definition.label} is {status_text} in {', '.join(f"'{path}'" for path in named)}."
         except (SetupError, OSError) as exc:
             problem = str(exc)
         if problem is None:

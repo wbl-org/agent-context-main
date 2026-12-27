@@ -266,6 +266,11 @@ def apply_plan(repository_path: str, plan: NativeConfigPlan, warnings: list[str]
     result = native_config_action(repository_path, plan.definition, plan.action, owned)
     if str(result.get("backup") or "").strip():
         warnings.append(f"{label} target was backed up to '{result['backup']}'.")
+    for profile in result.get("profiles") or []:
+        if profile.get("error"):
+            warnings.append(f"{label} did not update '{profile['settings']}': {profile['error']}")
+        elif profile.get("backup"):
+            warnings.append(f"{label} extra profile was backed up to '{profile['backup']}'.")
     preserved = [str(value) for value in result.get("preserved") or []]
     if preserved:
         warnings.append(f"{label} left user-modified value(s) unchanged: {', '.join(preserved)}.")

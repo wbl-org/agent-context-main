@@ -4045,6 +4045,16 @@ function Invoke-NativeConfigPlan {
     if (-not [string]::IsNullOrWhiteSpace($backup)) {
         $Warnings.Add("$($Plan.Definition.Label) target was backed up to '$backup'.") | Out-Null
     }
+    foreach ($extraProfile in @(Get-ObjectProperty $result 'profiles' @())) {
+        $profileError = [string](Get-ObjectProperty $extraProfile 'error' '')
+        $profileBackup = [string](Get-ObjectProperty $extraProfile 'backup' '')
+        if ($profileError) {
+            $Warnings.Add("$($Plan.Definition.Label) did not update '$($extraProfile.settings)': $profileError") | Out-Null
+        }
+        elseif ($profileBackup) {
+            $Warnings.Add("$($Plan.Definition.Label) extra profile was backed up to '$profileBackup'.") | Out-Null
+        }
+    }
     $preserved = @(Get-ObjectProperty $result 'preserved' @())
     if ($preserved.Count -gt 0) {
         $Warnings.Add("$($Plan.Definition.Label) left user-modified value(s) unchanged: $($preserved -join ', ').") | Out-Null
@@ -4586,7 +4596,11 @@ function Test-AgentContextSetup {
                 -Action 'check' `
                 -Owned (Get-ObjectProperty $nativeEntry 'owned' $null)
             if ([string](Get-ObjectProperty $nativeStatus 'status' '') -ne 'present') {
-                $nativeProblem = "$($nativeDefinition.Label) is $([string](Get-ObjectProperty $nativeStatus 'status' 'unknown')) in '$($nativeDefinition.TargetPath)'."
+                $namedTargets = @($nativeDefinition.TargetPath)
+                if (Get-ObjectProperty $nativeStatus 'extraProfilesOnly' $false) {
+                    $namedTargets = @($nativeStatus.profiles | ForEach-Object { $_.settings })
+                }
+                $nativeProblem = "$($nativeDefinition.Label) is $([string](Get-ObjectProperty $nativeStatus 'status' 'unknown')) in '$($namedTargets -join "', '")'."
             }
         }
         catch {

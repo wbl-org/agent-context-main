@@ -40,6 +40,7 @@ import os
 import re
 import shutil
 import subprocess
+import stat
 import sys
 import tempfile
 from datetime import datetime, timezone
@@ -536,6 +537,12 @@ def _remove_fragment(
     return updated, removed, preserved
 
 
+def _is_link(path: Path) -> bool:
+    info = os.lstat(path)
+    reparse = getattr(info, "st_file_attributes", 0) & getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0)
+    return stat.S_ISLNK(info.st_mode) or bool(reparse)
+
+
 def _sibling_profiles(
     action: str, settings: Path, desired: dict[tuple[str, ...], object]
 ) -> tuple[list[dict[str, object]], bool]:
@@ -547,10 +554,12 @@ def _sibling_profiles(
     profiles: list[dict[str, object]] = []
     differs = False
     for sibling in sorted(home.parent.glob(".claude_*")):
-        if not sibling.is_dir():
-            continue
         target = sibling / "settings.json"
         try:
+            if not sibling.is_dir():
+                continue
+            if _is_link(sibling):
+                raise SyncError(f"Claude profile is a symbolic link or junction and is not written through: {sibling}")
             document = SettingsDocument(target)
             updated, _, _ = _apply_fragment(document.data, shared, {}, target)
             if _same_document(updated, document.data):
@@ -593,7 +602,9 @@ def settings_fragment(
         base["profiles"] = profiles
     if action == "check":
         if _same_document(updated, document.data):
-            return ({"status": "different", **base}, 3) if profiles_differ else ({"status": "present", **base}, 0)
+            if profiles_differ:
+                return {"status": "different", "extraProfilesOnly": True, **base}, 3
+            return {"status": "present", **base}, 0
         applied = [path for path in desired if _get_value(document.data, path) is not MISSING]
         return {"status": "different" if applied else "absent", **base}, 3
 
