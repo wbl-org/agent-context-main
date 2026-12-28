@@ -423,6 +423,18 @@ class CheckTests(unittest.TestCase):
         self.assertEqual(report["cli"][-1]["output"].splitlines(), [lines[0], lines[1], lines[62], lines[-1]])
         self.assertEqual(report["problems"], [f"`claude plugin test {folder}` exited 1" + "".join(f"\n  failed: {name}" for name in failed)])
 
+    def test_a_test_run_that_crashes_keeps_its_last_passed_test(self) -> None:
+        folder = str(self.root / "claude-mods" / "steps-band")
+        output = "(pass) first [1.00ms]\n(pass) last [1.00ms]\npanic: crashed"
+        runner = FakeRunner({("plugin", "test", folder): (3, output)})
+
+        report, ok = cm.check(self.root, ["steps-band"], CLI, runner)
+
+        self.assertFalse(ok)
+        self.assertNotIn("failedTests", report["cli"][-1])
+        self.assertEqual(report["cli"][-1]["output"], output)
+        self.assertEqual(report["problems"], [f"`claude plugin test {folder}` exited 3"])
+
     def test_a_failing_cli_run_fails_the_check(self) -> None:
         runner = FakeRunner({("plugin", "validate", str(self.root)): (1, "plugins[0]: bad hooks module")})
 

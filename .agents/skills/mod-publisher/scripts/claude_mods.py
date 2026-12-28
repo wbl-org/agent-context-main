@@ -77,7 +77,8 @@ IGNORED_NAMES = frozenset(
     {"node_modules", "__pycache__", ".DS_Store", "Thumbs.db", ".git", ".hg", ".svn", ".env", ".envrc"}
 )
 OUTPUT_TAIL_LINES = 40
-# A failed test's details stand above its `(fail)` line, so a failed run keeps more lines, without the passed tests.
+# A failed test's details stand above its `(fail)` line, so a failed run keeps more lines,
+# without the passed tests when it names a failed one.
 FAILED_OUTPUT_TAIL_LINES = 200
 PASSED_TEST = "(pass) "
 FAILED_TEST = "(fail) "
@@ -416,11 +417,11 @@ def run_cli(runner: Runner, cli: str, args: Sequence[str]) -> dict:
     text = (result.stdout or "") + "\n" + (result.stderr or "")
     record = {"command": " ".join(["claude", *args]), "exitCode": result.returncode, "output": tail(text)}
     if result.returncode != 0:
-        kept = [line for line in text.splitlines() if not line.startswith(PASSED_TEST)]
-        record["output"] = tail("\n".join(kept), FAILED_OUTPUT_TAIL_LINES)
-        failed = [redact_credentials(line.removeprefix(FAILED_TEST)) for line in kept if line.startswith(FAILED_TEST)]
+        failed = [redact_credentials(line.removeprefix(FAILED_TEST)) for line in text.splitlines() if line.startswith(FAILED_TEST)]
         if failed:
             record["failedTests"] = list(dict.fromkeys(failed))
+            text = "\n".join(line for line in text.splitlines() if not line.startswith(PASSED_TEST))
+        record["output"] = tail(text, FAILED_OUTPUT_TAIL_LINES)
     return record
 
 

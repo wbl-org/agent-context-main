@@ -104,7 +104,7 @@ Validate the local checkout identity and dirty-state inventory, the run-scoped p
 - that the profile maps to `local-agent-handoff`, and that `lifecycle.maintainerMode`, when present, is exactly `local-agent-handoff`, with no appended description;
 - the plan;
 - that no `state.json` is tracked, and that the target projection renders deterministically; `--projection-dir` writes it outside the checkout;
-- the exact inventory, measured from the base and including committed, staged, unstaged, and untracked changes: the run record, the run's own plan, and for an Agent Context target, or with `--target-root <checkout>` for an application run (the check then inspects that checkout and not the Agent Context one), every `filesModified` path.
+- the exact inventory, measured from the base and including committed, staged, unstaged, and untracked changes: the run record, the run's own plan, and for an Agent Context target, or with `--target-root <checkout>` for an application run, plus `--target-without-remote` when it has no remote (the check then inspects that checkout and not the Agent Context one), every `filesModified` path.
 
 A changed path outside that inventory fails unless `--allow-unrelated` is given, and it is always listed so the handoff leaves it untouched. `--include <path>` adds a path of the inspected checkout (the `--target-root` one for an application run, so an Agent Context path of such a run is not inspected). The output reports `remotePersistence: pending/delegated`.
 
