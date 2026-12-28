@@ -91,22 +91,22 @@ const readCalls = (on: On, size: number, probe: string, exitCode = 0, timeout = 
   return { seen, runs }
 }
 
-test('a wide implicit Read gives a bounded retry and exact continuation, without running the tool', async ($, on) => {
+test('a wide implicit Read returns its first page and says where to continue', async ($, on) => {
   const { seen, runs } = readCalls(on, 100000, '{"limit":7,"more":true}')
   const result = await $.tool.call({ tool: 'Read', file_path: '/repo/big.ts', offset: 151 })
-  expect(result.deny).toContain('"offset":151,"limit":7')
-  expect(result.deny).toContain('offset 158 only if needed, with an explicit limit such as 7')
-  expect(result.deny).toContain('No partial content was returned')
-  expect(seen).toEqual([])
+  expect(result.deny).toBeUndefined()
+  expect(seen[0]).toMatchObject({ file_path: '/repo/big.ts', offset: 151, limit: 7 })
+  expect(result.context?.join()).toContain('PARTIAL Read')
+  expect(result.context?.join()).toContain('"offset":158,"limit":7')
   expect(runs[0]?.slice(3)).toEqual(['/repo/big.ts', '151', '8000', '150'])
   await $.tool.call({ tool: 'Read', file_path: '/repo/big.ts', offset: 151, limit: 7 })
-  expect(seen[0]).toMatchObject({ offset: 151, limit: 7 })
+  expect(seen[1]).toMatchObject({ offset: 151, limit: 7 })
   const continuation = await $.tool.call({ tool: 'Read', file_path: '/repo/big.ts', offset: 158 })
-  expect(continuation.deny).toContain('"offset":158,"limit":7')
+  expect(continuation.context?.join()).toContain('"offset":165,"limit":7')
   expect(runs[1]?.slice(3)).toEqual(['/repo/big.ts', '158', '8000', '150'])
 })
 
-test('whole-file print recovery requests an implicit Read before a bounded retry', async ($, on) => {
+test('whole-file print recovery leads to a bounded first page', async ($, on) => {
   const wide = Array.from({ length: 20 }, (_, k) => String(k).padEnd(1000, 'x'))
   const seen: unknown[] = []
   mock.env(on, WINDOWS)
@@ -130,12 +130,8 @@ test('whole-file print recovery requests an implicit Read before a bounded retry
   expect(refused.deny).toContain('`offset: 1` and an explicit `limit: 60`')
   expect(refused.deny).not.toContain('limit: 150')
   const implicit = await $.tool.call({ tool: 'Read', file_path: '/repo/wide.ts', offset: 1 })
-  expect(implicit.deny).toContain('"offset":1,"limit":7')
-  expect(implicit.deny).toContain('offset 8')
-  expect(implicit.deny).toContain('explicit limit from the first call, 60')
-  expect(seen).toEqual([])
-  await $.tool.call({ tool: 'Read', file_path: '/repo/wide.ts', offset: 1, limit: 7 })
   expect(seen[0]).toMatchObject({ offset: 1, limit: 7 })
+  expect(implicit.context?.join()).toContain('"offset":8,"limit":7')
 })
 
 test('a Read that follows the lesson gets content on the first call', async ($, on) => {
@@ -144,6 +140,7 @@ test('a Read that follows the lesson gets content on the first call', async ($, 
   expect(result.deny).toBeUndefined()
   expect(seen).toHaveLength(1)
   expect(seen[0]).toMatchObject({ file_path: '/repo/big.md', offset: 1, limit: 60 })
+  expect(result.context).toBeUndefined()
   expect(runs).toEqual([])
 })
 
@@ -160,6 +157,23 @@ test('a small Read remains unchanged without starting Python', async ($, on) => 
   await $.tool.call({ tool: 'Read', file_path: '/repo/small.ts' })
   expect(seen[0]).not.toHaveProperty('limit')
   expect(runs).toEqual([])
+})
+
+test('the partial note keeps the context a Read already carries', async ($, on) => {
+  on('tool.call', { tool: 'Read' }, () => ({ result: {}, context: ['earlier note'] }))
+  readCalls(on, 100000, '{"limit":7,"more":true}')
+  const result = await $.tool.call({ tool: 'Read', file_path: '/repo/big.ts' })
+  expect(result.context?.[0]).toBe('earlier note')
+  expect(result.context?.[1]).toContain('PARTIAL Read')
+})
+
+test('a failed native Read keeps its own error without a partial note', async ($, on) => {
+  on('tool.call', { tool: 'Read' }, () => ({ isError: true, result: undefined, text: 'file unreadable' }))
+  readCalls(on, 100000, '{"limit":7,"more":true}')
+  const result = await $.tool.call({ tool: 'Read', file_path: '/repo/big.ts' })
+  expect(result.isError).toBe(true)
+  expect(result.text).toBe('file unreadable')
+  expect(result.context).toBeUndefined()
 })
 
 test('the final page fits and passes unchanged', async ($, on) => {
@@ -259,9 +273,10 @@ test('an authorized page probe follows the exact Read permission check', async (
     calls.push('probe')
     return { value: { exitCode: 0, stdout: '{"limit":7,"more":true}', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
   })
+  on('tool.call', () => ({ result: {} }))
   const result = await $.tool.call({ tool: 'Read', file_path: '/repo/big.ts', offset: 8 })
-  expect(result.deny).toContain('"offset":8,"limit":7')
-  expect(calls).toEqual(['check', 'stat', 'probe'])
+  expect(result.context?.join()).toContain('"offset":15,"limit":7')
+  expect(calls.slice(0, 3)).toEqual(['check', 'stat', 'probe'])
 })
 
 test('a prefix scan beyond the work budget gives bounded recovery rather than an unbounded Read', async ($, on) => {
@@ -278,32 +293,22 @@ test('an explicit retry does not override a downstream permission denial', async
   expect(result.deny).toBe('permission denied')
 })
 
-test('live paging: implicit refusal, exact page, continuation, then an explicit retry the native check denies', async ($, on) => {
-  const pages = ['{"limit":7,"more":true}', '{"limit":5,"more":true}']
-  const probed: string[] = []
+test('a native denial of the limited page is kept without a partial note', async ($, on) => {
   const seen: unknown[] = []
   on('tool.check', () => ({ decision: 'allow' }))
   on('fs.stat', () => ({ value: { kind: 'file', size: 100000, mtimeMs: 0, isLink: false } }))
-  on('process.run', (_, e) => {
-    probed.push(e.argv[4] ?? '')
-    return { value: { exitCode: 0, stdout: pages[probed.length - 1] ?? '', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
-  })
+  on('process.run', () => ({
+    value: { exitCode: 0, stdout: '{"limit":7,"more":true}', stderr: '', isStdoutTruncated: false, isStderrTruncated: false },
+  }))
   on('tool.call', (_, e) => {
     seen.push(e)
     return { deny: 'permission denied' }
   })
-  const first = await $.tool.call({ tool: 'Read', file_path: '/repo/big.ts' })
-  expect(first.deny).toContain('"offset":1,"limit":7')
-  const second = await $.tool.call({ tool: 'Read', file_path: '/repo/big.ts', offset: 8 })
-  expect(second.deny).toContain('"offset":8,"limit":5')
-  expect(second.deny).toContain('offset 13')
-  expect(probed).toEqual(['1', '8'])
-  expect(seen).toEqual([])
-  const explicit = await $.tool.call({ tool: 'Read', file_path: '/repo/big.ts', offset: 8, limit: 5 })
-  expect(explicit.deny).toBe('permission denied')
+  const result = await $.tool.call({ tool: 'Read', file_path: '/repo/big.ts' })
+  expect(result.deny).toBe('permission denied')
+  expect(result.context).toBeUndefined()
   expect(seen).toHaveLength(1)
-  expect(seen[0]).toMatchObject({ file_path: '/repo/big.ts', offset: 8, limit: 5 })
-  expect(probed).toEqual(['1', '8'])
+  expect(seen[0]).toMatchObject({ file_path: '/repo/big.ts', limit: 7 })
 })
 
 const lessonFiles = (on: On) => {

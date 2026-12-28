@@ -1,7 +1,7 @@
 import type { EngineInterface, Register } from 'claude-code'
 
 import { BACKGROUND_REFUSAL, backgroundLimit, capped, uncapped } from './background'
-import { analyze, FIRST_READ_LINES, LARGE_FILE_BYTES, printedFiles, refusal, removedWorktrees, WIDE_PRINT_LINES, type Facts, type Report, type Shell } from './rules'
+import { analyze, LARGE_FILE_BYTES, printedFiles, refusal, removedWorktrees, WIDE_PRINT_LINES, type Facts, type Report, type Shell } from './rules'
 import { bump, lesson, rewritable } from './teach'
 
 /** The `$.store` key of the per-entry counts. */
@@ -339,7 +339,7 @@ export const register: Register = on => {
     return text === undefined ? next(e) : next({ ...e, prompt: `${e.prompt}\n\n${text}` })
   }).catch((_, e, next) => next(e))
 
-  // Never silently change a Read's scope; the explicit retry goes through the normal tool and permission checks.
+  // Never silently change a Read's scope: a limited page says it is partial, and it goes through the normal permission checks.
   on('tool.call', { tool: 'Read' }, async ($, e, next) => {
     const offset = e.offset ?? 1
     if (e.limit !== undefined || NON_TEXT_READ.test(e.file_path) || !Number.isSafeInteger(offset) || offset < 1) return next(e)
@@ -354,8 +354,11 @@ export const register: Register = on => {
     if (page.limit === 0) {
       return { deny: `shell-guard: the line at offset ${offset} exceeds the Read page budget. Use a targeted filter with bounded output or delegate the scan to a subagent; a one-line Read may still be too large.` }
     }
-    const retry = JSON.stringify({ file_path: e.file_path, offset, limit: page.limit })
-    return { deny: `shell-guard: implicit Read would exceed the page budget. No partial content was returned. Retry Read with ${retry}. Continue at offset ${offset + page.limit} only if needed, with an explicit limit such as ${page.limit}. Give Read an explicit limit from the first call, ${FIRST_READ_LINES} or fewer for wide lines, to get content without this refusal.` }
+    const ran = await next({ ...e, limit: page.limit })
+    if (ran.deny !== undefined || ran.isError === true) return ran
+    const rest = JSON.stringify({ file_path: e.file_path, offset: offset + page.limit, limit: page.limit })
+    const note = `shell-guard: PARTIAL Read. The call had no limit and would exceed the page budget, so it ran with limit ${page.limit} from offset ${offset}; more of the file remains. Only if needed, continue with Read ${rest}.`
+    return { ...ran, context: [...(ran.context ?? []), note] }
   }).catch((_, e, next) => next(e))
 
   // A guard that fails lets the command run: the mod never blocks a shell for its own error.

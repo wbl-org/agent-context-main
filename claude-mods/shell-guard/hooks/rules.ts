@@ -98,7 +98,7 @@ export const FINDINGS: Record<'python3' | 'stderr' | 'heredoc' | 'encoding' | 'f
   filePrint: {
     entry: 'large-file-printed-through-a-shell.md',
     why: `Printing a whole file of ${LARGE_FILE_BYTES} bytes or more (\`cat\`, \`Get-Content\`), or more than ${WIDE_PRINT_LINES} lines with \`sed -n\`, keeps it in the context for the rest of the session.`,
-    advice: `Use Read with the absolute \`file_path\`, \`offset: 1\` and an explicit \`limit: ${FIRST_READ_LINES}\`, fewer for wide lines, then continue at the next offset the same way only if needed: a Read without \`limit\` past the page budget is refused. For a targeted or whole-file scan, use a filter with bounded output or a subagent.`,
+    advice: `Use Read with the absolute \`file_path\`, \`offset: 1\` and an explicit \`limit: ${FIRST_READ_LINES}\`, fewer for wide lines, then continue at the next offset the same way only if needed: a Read without \`limit\` past the page budget returns only its first page. For a targeted or whole-file scan, use a filter with bounded output or a subagent.`,
   },
   envDump: {
     entry: 'environment-dump-leaks-secrets.md',
