@@ -13,7 +13,8 @@ only reads local state sets it to "". In `command`, `{workspace}`, `{python}` an
 
 A probe's output can hold account names or tokens: it is matched and discarded, never
 returned or printed. Each probe ends `signed-in`, `expired`, `missing` (no sign-in is
-set) or `unknown` (timeout, missing command-line tool or unrecognized answer).
+set) or `unknown` (timeout, transient error, missing command-line tool or unrecognized
+answer).
 
 `python scripts/access_probes.py --jira <workspace>` is the Jira probe: it prints only
 `HTTP <status>`, `MISSING` or `UNREACHABLE`.

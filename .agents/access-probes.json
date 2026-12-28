@@ -46,7 +46,7 @@
       "command": ["tailscale", "status", "--json"],
       "ok": "\"BackendState\":\\s*\"Running\"",
       "transient": "",
-      "expired": "\"BackendState\":\\s*\"(?:NeedsLogin|NeedsMachineAuth|NoState|Stopped)\"",
+      "expired": "\"BackendState\":\\s*\"(?:NeedsLogin|NeedsMachineAuth|Stopped)\"",
       "repair": "open Tailscale (system tray), then log in or connect; connect the other device that needs it too"
     },
     "wrangler": {
