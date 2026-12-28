@@ -86,7 +86,7 @@ import re
 import subprocess
 import sys
 import time
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from pathlib import Path
 from types import ModuleType
 from urllib.parse import urlsplit
@@ -305,6 +305,10 @@ def load_gate(repository: Path) -> ModuleType | None:
     return module
 
 
+# The answers the gate keeps for one run of this script (its ``kept_answers``), shared by each load of the gate.
+_GATE_ANSWERS: dict | None = None
+
+
 @contextmanager
 def inside(repository: Path, gate: ModuleType):
     """Run the gate in `repository`, which it expects as the current directory.
@@ -314,8 +318,10 @@ def inside(repository: Path, gate: ModuleType):
     """
     previous = os.getcwd()
     os.chdir(repository)
+    keep = getattr(gate, "kept_answers", None)
     try:
-        yield
+        with nullcontext() if keep is None else keep(_GATE_ANSWERS):
+            yield
     except getattr(gate, "GateError", ()) as exc:
         raise StateError(str(exc)) from None
     except Exception as exc:
@@ -911,6 +917,15 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def main(argv: list[str] | None = None) -> int:
+    global _GATE_ANSWERS
+    _GATE_ANSWERS = {}
+    try:
+        return run(argv)
+    finally:
+        _GATE_ANSWERS = None
+
+
+def run(argv: list[str] | None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
     if args.push_to is not None:

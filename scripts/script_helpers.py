@@ -474,6 +474,11 @@ class _WindowsJob:
         self.thread_next = api("Thread32Next", wt.BOOL, wt.HANDLE, ct.POINTER(ThreadEntry))
         self.open_thread = api("OpenThread", wt.HANDLE, wt.DWORD, wt.BOOL, wt.DWORD)
         self.resume_thread = api("ResumeThread", wt.DWORD, wt.HANDLE)
+        # Not documented by Microsoft, so `_resume` does without it when it is missing or fails.
+        self.resume_process = getattr(ct.WinDLL("ntdll"), "NtResumeProcess", None)
+        if self.resume_process is not None:
+            self.resume_process.restype = wt.LONG
+            self.resume_process.argtypes = (wt.HANDLE,)
         create = api("CreateJobObjectW", wt.HANDLE, ct.c_void_p, wt.LPCWSTR)
         self.configure = api("SetInformationJobObject", wt.BOOL, wt.HANDLE, wt.INT, ct.c_void_p, wt.DWORD)
         self.handle = create(None, None)
@@ -494,7 +499,14 @@ class _WindowsJob:
     def __exit__(self, *exc):
         self.close_handle(self.handle)
 
-    def _resume(self, pid: int) -> None:
+    def _resume(self, pid: int, handle) -> None:
+        """Start the suspended process `pid`, opened as `handle` with PROCESS_SUSPEND_RESUME.
+
+        `NtResumeProcess` takes the process itself. Finding its thread instead means listing every thread of the
+        system, which takes longer than most commands, so that is only the fallback.
+        """
+        if self.resume_process is not None and self.resume_process(handle) >= 0:
+            return
         ct = self.ct
         snapshot = self.snapshot(0x00000004, 0)  # TH32CS_SNAPTHREAD
         if snapshot == ct.c_void_p(-1).value:
@@ -529,15 +541,15 @@ class _WindowsJob:
         options["creationflags"] |= 0x00000004  # CREATE_SUSPENDED
         process = _start_process(command, **options)
         try:
-            handle = self.open_process(0x0100 | 0x0001, False, process.pid)  # SET_QUOTA | TERMINATE
+            handle = self.open_process(0x0800 | 0x0100 | 0x0001, False, process.pid)  # SUSPEND_RESUME | SET_QUOTA | TERMINATE
             if not handle:
                 raise self.ct.WinError(self.ct.get_last_error())
             try:
                 if not self.assign(self.handle, handle):
                     raise self.ct.WinError(self.ct.get_last_error())
+                self._resume(process.pid, handle)
             finally:
                 self.close_handle(handle)
-            self._resume(process.pid)
             return process
         except BaseException as launch_error:
             try:

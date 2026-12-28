@@ -288,6 +288,23 @@ class ScriptHelpersTest(unittest.TestCase):
                 job.cancel(process)
             self.assertFalse(job._active())
 
+    @unittest.skipUnless(os.name == "nt", "Windows process resume")
+    def test_windows_job_starts_a_command_without_listing_the_system_threads(self):
+        with script_helpers._WindowsJob() as job, \
+                mock.patch.object(job, "snapshot", side_effect=AssertionError("threads listed")):
+            process = job.launch([sys.executable, "-c", "raise SystemExit(7)"], creationflags=0)
+            self.assertEqual(process.wait(timeout=30), 7)
+
+    @unittest.skipUnless(os.name == "nt", "Windows process resume")
+    def test_windows_job_lists_the_threads_when_the_process_cannot_be_resumed_as_a_whole(self):
+        for resume in (None, mock.Mock(return_value=-1073741822)):
+            with self.subTest(resume=resume), script_helpers._WindowsJob() as job:
+                job.resume_process = resume
+                with mock.patch.object(job, "snapshot", wraps=job.snapshot) as snapshot:
+                    process = job.launch([sys.executable, "-c", "raise SystemExit(7)"], creationflags=0)
+                    self.assertEqual(process.wait(timeout=30), 7)
+                snapshot.assert_called_once()
+
     @unittest.skipUnless(os.name == "nt", "Windows process breakaway")
     def test_bounded_windows_job_can_disallow_process_breakaway(self):
         attempt = (

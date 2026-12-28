@@ -103,6 +103,7 @@ import sys
 import tempfile
 import time
 from collections.abc import Callable
+from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -256,7 +257,65 @@ PATH_RULES = _load_sibling("classify_changed_paths.py", "review_gate_path_rules"
 COMMAND_HELPERS = _load_sibling("script_helpers.py", "review_gate_command_helpers")
 
 
+# The Git answers kept while one command runs (`kept_answers`), None outside it.
+_ANSWERS: dict[tuple, subprocess.CompletedProcess] | None = None
+OBJECT_OPERAND = re.compile(r"(?:[0-9a-f]{40}|[0-9a-f]{64})(?:\^\{(?:commit|tree)\})?")
+PARENTS_QUERY = ("rev-list", "--parents", "-n", "1")
+
+
+@contextmanager
+def kept_answers(answers: dict | None = None):
+    """Ask Git once for each answer that cannot change (``_fixed_answer``) while the body runs.
+
+    `answers` lets a caller share them between several bodies, as ``git_state.py`` does for its whole run; its
+    keys hold the working directory and the ``GIT_*`` variables. Without it, a nested call keeps the outer ones.
+    """
+    global _ANSWERS
+    previous = _ANSWERS
+    if answers is not None:
+        _ANSWERS = answers
+    elif previous is None:
+        _ANSWERS = {}
+    try:
+        yield
+    finally:
+        _ANSWERS = previous
+
+
+def _fixed_answer(arguments: tuple[str, ...]) -> bool:
+    """Whether a successful `git <arguments>` always gives the same answer in one repository.
+
+    An object ID names its content, so the parents, tree, diff and merge of full IDs never change; neither does
+    the common Git directory. Anything else (a ref, an abbreviated ID, a path, the index, the working tree) can.
+    """
+    if arguments == ("rev-parse", "--git-common-dir"):
+        return True
+    if arguments[:4] == PARENTS_QUERY:
+        operands = arguments[4:]
+    elif arguments[:1] in (("rev-parse",), ("diff",), ("show",), ("merge-base",), ("merge-tree",)):
+        operands = tuple(argument for argument in arguments[1:] if not argument.startswith("-") or argument == "--")
+        if arguments[0] == "diff" and len(operands) != 2:
+            return False  # `git diff <commit>` reads the working tree.
+    else:
+        return False
+    return bool(operands) and all(OBJECT_OPERAND.fullmatch(operand) for operand in operands)
+
+
 def git(*arguments: str, check: bool = True) -> subprocess.CompletedProcess:
+    if _ANSWERS is None or not _fixed_answer(arguments):
+        return _run_git(*arguments, check=check)
+    variables = tuple(sorted(item for item in os.environ.items() if item[0].upper().startswith("GIT_")))
+    key = (os.getcwd(), variables, arguments)
+    completed = _ANSWERS.get(key)
+    if completed is None or (check and completed.returncode):
+        completed = _run_git(*arguments, check=check)
+        # `merge-tree` exits 1 for a merge with conflicts, an answer like the others; any other failure is asked again.
+        if completed.returncode == 0 or (arguments[0] == "merge-tree" and completed.returncode == 1 and completed.stdout):
+            _ANSWERS[key] = completed
+    return completed
+
+
+def _run_git(*arguments: str, check: bool) -> subprocess.CompletedProcess:
     if arguments[:1] == ("merge-tree",):
         arguments = (*MERGE_CONFIG, *arguments)
     elif arguments[:1] in (("diff",), ("show",), ("diff-tree",)):
@@ -1092,25 +1151,14 @@ def linux_tested_path(path: str) -> bool:
     return lowered.endswith(LINUX_TESTED_SUFFIXES) or lowered in LINUX_TESTED_PATHS or lowered.startswith(LINUX_TESTED_PREFIXES)
 
 
-# While `main` runs, each merge is remerged once for each list (a remerge costs a whole merge): a SHA names its parents
-# and tree, so the answer does not change.
-_MERGE_PATHS: dict[str, list[str] | None] | None = None
-
-
 def merge_written_paths(commit: str) -> list[str] | None:
     """Paths a two-parent merge itself writes (conflict resolutions and other changes), None when Git cannot tell.
 
     `--remerge-diff` compares the merge with a fresh automatic merge of its
     parents, so what a parent already holds is not listed.
     """
-    cache = _MERGE_PATHS
-    if cache is not None and commit in cache:
-        return cache[commit]
     shown = git("show", "--no-show-signature", "-z", "--format=", "--name-only", "--no-renames", "--remerge-diff", commit, check=False)
-    written = _nul_paths(shown.stdout) if shown.returncode == 0 else None
-    if cache is not None:
-        cache[commit] = written
-    return written
+    return _nul_paths(shown.stdout) if shown.returncode == 0 else None
 
 
 def merge_conflicts(commit: str, parents: list[str]) -> list[str] | None:
@@ -1120,15 +1168,8 @@ def merge_conflicts(commit: str, parents: list[str]) -> list[str] | None:
     first parent's version, such as a binary conflict or a modify/delete
     conflict, so a merge that keeps that version shows only here.
     """
-    cache = _MERGE_PATHS
-    key = f"conflicts {commit}"
-    if cache is not None and key in cache:
-        return cache[key]
     merged = git("merge-tree", "--write-tree", "--name-only", "--no-messages", "-z", *parents, check=False)
-    conflicts = _nul_paths(merged.stdout)[1:] if merged.returncode in (0, 1) and merged.stdout else None
-    if cache is not None:
-        cache[key] = conflicts
-    return conflicts
+    return _nul_paths(merged.stdout)[1:] if merged.returncode in (0, 1) and merged.stdout else None
 
 
 def adds_code(commit: str) -> bool:
@@ -2004,13 +2045,10 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def main(argv: list[str] | None = None) -> int:
-    global _MERGE_PATHS, _LOSS_SECONDS_SPENT
-    _MERGE_PATHS = {}
+    global _LOSS_SECONDS_SPENT
     _LOSS_SECONDS_SPENT = 0.0
-    try:
+    with kept_answers():
         return run_command(argv)
-    finally:
-        _MERGE_PATHS = None
 
 
 def run_command(argv: list[str] | None) -> int:

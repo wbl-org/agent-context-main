@@ -1161,6 +1161,38 @@ class GitStateTests(unittest.TestCase):
         self.assertFalse(any(call.args[1:3] == ("remote", "get-url") for call in git_calls.call_args_list))
 
 
+class GateAnswersTests(unittest.TestCase):
+    def test_a_run_shares_the_gate_answers_and_drops_them_at_its_end(self):
+        sys.path.insert(0, str(ROOT / "scripts"))
+        self.addCleanup(sys.path.remove, str(ROOT / "scripts"))
+        import git_state
+
+        given = []
+
+        @contextlib.contextmanager
+        def kept_answers(answers):
+            given.append(answers)
+            yield
+
+        gate = mock.Mock(spec=["kept_answers"], kept_answers=kept_answers)
+        with tempfile.TemporaryDirectory() as directory:
+            def run(argv):
+                for _ in range(2):
+                    with git_state.inside(Path(directory), gate):
+                        pass
+                return 0
+
+            with mock.patch.object(git_state, "run", side_effect=run):
+                git_state.main([])
+                git_state.main([])
+            with git_state.inside(Path(directory), mock.Mock(spec=[])):
+                self.assertEqual(Path.cwd(), Path(directory).resolve())
+        self.assertIs(given[0], given[1])
+        self.assertIs(given[2], given[3])
+        self.assertIsNot(given[0], given[2])
+        self.assertIsNone(git_state._GATE_ANSWERS)
+
+
 class GitStateTimeoutTests(unittest.TestCase):
     def test_authoring_findings_propagate_a_git_timeout(self):
         sys.path.insert(0, str(ROOT / "scripts"))

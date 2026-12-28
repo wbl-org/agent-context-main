@@ -564,5 +564,139 @@ class PushDestinationTests(unittest.TestCase):
                 self.assertEqual(self.gate.push_github_repository(url), "owner/repo")
 
 
+class KeptAnswersTests(unittest.TestCase):
+    """The gate asks Git once for an answer that cannot change, and again for any other."""
+
+    def setUp(self):
+        scripts = ROOT / "scripts"
+        specification = importlib.util.spec_from_file_location("review_gate_kept_answers", scripts / "review_approval.py")
+        self.gate = importlib.util.module_from_spec(specification)
+        with mock.patch.object(sys, "path", [str(scripts), *sys.path]), mock.patch.dict(sys.modules):
+            specification.loader.exec_module(self.gate)
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.repository = self.new_repository(Path(directory.name) / "one")
+        self.other = self.new_repository(Path(directory.name) / "two")
+        self.addCleanup(os.chdir, os.getcwd())
+        os.chdir(self.repository)
+        self.first = self.commit("one\n")
+        self.second = self.commit("two\n")
+        self.commands = []
+        run = self.gate.COMMAND_HELPERS.run_bounded
+
+        def counted(command, *arguments, **keywords):
+            self.commands.append(command)
+            return run(command, *arguments, **keywords)
+
+        patcher = mock.patch.object(self.gate.COMMAND_HELPERS, "run_bounded", side_effect=counted)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    @staticmethod
+    def new_repository(path: Path) -> Path:
+        path.mkdir()
+        run_git(path, "init", "--quiet", "--initial-branch=main")
+        run_git(path, "config", "user.name", "Test")
+        run_git(path, "config", "user.email", "test@example.com")
+        return path
+
+    def commit(self, content: str) -> str:
+        (self.repository / "file.txt").write_text(content, encoding="utf-8")
+        run_git(self.repository, "add", "file.txt")
+        run_git(self.repository, "commit", "--quiet", "-m", "change")
+        return run_git(self.repository, "rev-parse", "HEAD").stdout.strip()
+
+    def ask_twice(self, *arguments: str) -> int:
+        self.commands.clear()
+        answers = [self.gate.git(*arguments, check=False).stdout for _ in range(2)]
+        self.assertEqual(*answers)
+        return len(self.commands)
+
+    def test_an_answer_about_full_object_ids_is_asked_once(self):
+        with self.gate.kept_answers():
+            for arguments in (
+                ("rev-list", "--parents", "-n", "1", self.second),
+                ("rev-parse", f"{self.second}^{{tree}}"),
+                ("diff", "-z", "--name-only", self.first, self.second),
+                ("merge-base", "--all", self.first, self.second),
+                ("merge-tree", "--write-tree", "--no-messages", self.first, self.second),
+                ("show", "--format=", "--name-only", self.second),
+                ("rev-parse", "--git-common-dir"),
+            ):
+                with self.subTest(arguments=arguments):
+                    self.assertEqual(self.ask_twice(*arguments), 1)
+
+    def test_an_answer_that_can_change_is_asked_again(self):
+        with self.gate.kept_answers():
+            for arguments in (
+                ("rev-parse", "HEAD"),
+                ("rev-parse", self.second[:12]),
+                ("rev-list", "--parents", "-n", "1", "main"),
+                ("rev-list", "-n", "1", self.second, "--not", "main"),
+                ("rev-list", self.second, "--not", "--remotes"),
+                ("diff", "--name-only", self.first),
+                ("diff", "--name-only", self.first, "main"),
+                ("diff", "--name-only", self.first, self.second, "--", "file.txt"),
+                ("rev-parse", "--show-toplevel"),
+                ("-C", str(self.other), "rev-parse", "--git-common-dir"),
+            ):
+                with self.subTest(arguments=arguments):
+                    self.assertEqual(self.ask_twice(*arguments), 2)
+
+    def test_a_moved_branch_gives_its_new_commit(self):
+        with self.gate.kept_answers():
+            self.assertEqual(self.gate.resolve_commit("main"), self.second)
+            third = self.commit("three\n")
+            self.assertEqual(self.gate.resolve_commit("main"), third)
+
+    def test_a_failure_is_never_kept(self):
+        tree = run_git(self.repository, "rev-parse", f"{self.second}^{{tree}}").stdout.strip()
+        arguments = ("rev-parse", "--verify", "--quiet", f"{self.second}^{{tree}}")
+        failed = subprocess.CompletedProcess(["git"], 128, "", "fatal: timed out")
+        with self.gate.kept_answers():
+            with mock.patch.object(self.gate.COMMAND_HELPERS, "run_git", return_value=failed):
+                self.assertEqual(self.gate.git(*arguments, check=False).returncode, 128)
+            self.assertEqual(self.gate.git(*arguments).stdout.strip(), tree)
+
+    def test_a_conflict_kept_without_check_still_fails_with_it(self):
+        run_git(self.repository, "checkout", "--quiet", "-b", "side", self.first)
+        side = self.commit("side\n")
+        arguments = ("merge-tree", "--write-tree", "--no-messages", self.second, side)
+        with self.gate.kept_answers():
+            self.assertEqual(self.ask_twice(*arguments), 1)
+            self.assertEqual(self.gate.git(*arguments, check=False).returncode, 1)
+            with self.assertRaises(self.gate.GateError):
+                self.gate.git(*arguments)
+
+    def test_another_repository_or_git_environment_gets_its_own_answer(self):
+        arguments = ("rev-list", "--parents", "-n", "1", self.second)
+        answers: dict = {}
+        with self.gate.kept_answers(answers):
+            self.assertEqual(self.gate.git(*arguments).returncode, 0)
+            with mock.patch.dict(os.environ, {"GIT_DIR": str(self.other / ".git")}):
+                self.assertNotEqual(self.gate.git(*arguments, check=False).returncode, 0)
+            os.chdir(self.other)
+            self.assertNotEqual(self.gate.git(*arguments, check=False).returncode, 0)
+        os.chdir(self.repository)
+
+    def test_nothing_is_kept_outside_a_scope(self):
+        arguments = ("rev-list", "--parents", "-n", "1", self.second)
+        self.assertEqual(self.ask_twice(*arguments), 2)
+        with self.gate.kept_answers():
+            self.gate.git(*arguments)
+        self.assertEqual(self.ask_twice(*arguments), 2)
+
+    def test_scopes_share_the_answers_a_caller_passes(self):
+        arguments = ("rev-list", "--parents", "-n", "1", self.second)
+        answers: dict = {}
+        for _ in range(2):
+            with self.gate.kept_answers(answers):
+                self.gate.git(*arguments)
+        self.assertEqual(len(self.commands), 1)
+        with self.gate.kept_answers(), self.gate.kept_answers():
+            self.gate.git(*arguments)
+        self.assertEqual(len(self.commands), 2)
+
+
 if __name__ == "__main__":
     unittest.main()
