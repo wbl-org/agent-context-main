@@ -12,6 +12,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+import access_probes
 import env_preflight
 
 
@@ -41,9 +42,15 @@ class FakeSystem(env_preflight.System):
         self.commit_gb = list(commit) if isinstance(commit, (list, tuple)) else [commit]
         self.can_start_docker = state.get("can_start_docker", True)
         self.stored = dict(state.get("stored", {}))
+        self.access = dict(state.get("access", {}))
+        self.probed = []
         self.started = 0
         self.clock = 0.0
         self.ports = []
+
+    def access_states(self, probes, workspace):
+        self.probed.append(sorted(probes))
+        return {name: (self._next(self.access[name]), "detail") for name in probes}
 
     def stored_secret(self, target):
         return self.stored.get(target, "")
@@ -601,7 +608,41 @@ class PreflightTests(unittest.TestCase):
         for name, entry in data["repositories"].items():
             with self.subTest(name=name):
                 self.assertIn(name, folders)
-                self.assertLessEqual(set(entry["needs"]), set(env_preflight.NEEDS))
+                access = {"access:" + probe for probe in access_probes.load_probes()}
+                self.assertLessEqual(set(entry["needs"]), set(env_preflight.NEEDS) | access)
+
+    def access_call(self, system, *args):
+        probes = {name: {"command": ["tool"], "repair": f"sign in to {name}"} for name in ("one", "two")}
+        config = self.root / "access.json"
+        config.write_text(json.dumps({"probes": probes}), encoding="utf-8")
+        return self.call(system, "--access-file", str(config), *args)
+
+    def test_expired_and_missing_sign_ins_are_blocked_with_the_step(self):
+        for state in ("expired", "missing"):
+            with self.subTest(state=state):
+                system = self.system(access={"one": [state], "two": ["signed-in"]})
+                status, report = self.access_call(system, "--needs", "access:one,access:two")
+                self.assertEqual(status, 1)
+                one, two = report["needs"]
+                self.assertEqual((one["status"], one["repair"]), ("blocked", "sign in to one"))
+                self.assertEqual(two["status"], "ready")
+                self.assertEqual(report["blockedNeeds"][0]["need"], "access:one")
+                self.assertEqual(system.probed, [["one", "two"]], "the probes run in one parallel batch")
+
+    def test_an_unknown_sign_in_state_does_not_block(self):
+        status, report = self.access_call(self.system(access={"one": ["unknown"]}), "--needs", "access:one")
+        self.assertEqual((status, report["needs"][0]["status"]), (0, "unknown"))
+        self.assertIsNone(report["needs"][0]["repair"])
+
+    def test_the_wait_resumes_after_a_reconnection(self):
+        system = self.system(access={"one": ["expired", "expired", "signed-in"]})
+        status, report = self.access_call(system, "--needs", "access:one", "--wait-seconds", "60")
+        self.assertEqual((status, report["blockedNeeds"][0]["resolution"]), (0, "waited"))
+
+    def test_an_unknown_access_id_is_an_error(self):
+        status, report = self.access_call(self.system(), "--needs", "access:nope")
+        self.assertEqual(status, 2)
+        self.assertIn("access:nope", report["error"])
 
     def test_usage_errors(self):
         for args in (("--needs", "docker,gpu"), ("--repository", "nope"), (), ("--sql-port", "x", "--needs", "docker")):

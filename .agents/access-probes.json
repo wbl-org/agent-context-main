@@ -1,0 +1,55 @@
+{
+  "schemaVersion": 1,
+  "description": "Read-only sign-in probes that scripts/env_preflight.py runs for its access:<id> needs; scripts/access_probes.py documents the fields. Never write an account, address, token, private repository name or user path here.",
+  "probes": {
+    "claude-connectors": {
+      "command": ["claude", "mcp", "list"],
+      "ok": "(?s)(?=.*claude\\.ai Notion: [^\\n]*Connected)(?=.*claude\\.ai Atlassian: [^\\n]*Connected)",
+      "expired": "claude\\.ai (?:Notion|Atlassian): [^\\n]*Needs authentication",
+      "timeout": 30,
+      "repair": "reconnect Notion and Atlassian in claude.ai > Settings > Connectors (or /mcp in an interactive session), with the account of this project"
+    },
+    "codex": {
+      "command": ["codex", "login", "status"],
+      "ok": "Logged in",
+      "expired": "Not logged in",
+      "repair": "codex login"
+    },
+    "firebase": {
+      "command": ["firebase", "projects:list", "--non-interactive"],
+      "isolatedCwd": true,
+      "log": "firebase-debug.log",
+      "expired": "Failed to authenticate|Authentication Error|no longer valid|HTTP Error: 401|No authorized accounts",
+      "repair": "firebase login --reauth, with the account of this project"
+    },
+    "gh": {
+      "command": ["gh", "auth", "status", "--active", "--hostname", "github.com"],
+      "expired": "not logged in|is invalid",
+      "repair": "gh auth login -h github.com"
+    },
+    "gh-repository": {
+      "command": ["gh", "api", "repos/{owner}/{repo}", "--jq", ".permissions.push"],
+      "ok": "(?m)^true$",
+      "expired": "(?m)^false$|HTTP 40[134]|gh auth login",
+      "repair": "use a GitHub account that can push to this checkout's repository: `gh auth status` lists them and `gh auth switch` selects one"
+    },
+    "jira": {
+      "command": ["{python}", "{scripts}/access_probes.py", "--jira", "{workspace}"],
+      "expired": "HTTP 40[13]",
+      "missing": "MISSING",
+      "repair": "create a Jira API token (id.atlassian.com > Security > API tokens) and set JIRA_BASE_URL, JIRA_EMAIL and JIRA_API_TOKEN with setup/required/set-user-environment.ps1 or the workspace .env, then start a new session"
+    },
+    "tailscale": {
+      "command": ["tailscale", "status", "--json"],
+      "ok": "\"BackendState\":\\s*\"Running\"",
+      "expired": "\"BackendState\":\\s*\"(?:NeedsLogin|NeedsMachineAuth|NoState|Stopped)\"",
+      "repair": "open Tailscale (system tray), then log in or connect; connect the other device that needs it too"
+    },
+    "wrangler": {
+      "command": ["{workspace}/node_modules/.bin/wrangler", "whoami"],
+      "ok": "You are logged in",
+      "expired": "not authenticated|wrangler login",
+      "repair": "npx wrangler login in this checkout, with the account of this project"
+    }
+  }
+}

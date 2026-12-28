@@ -21,7 +21,12 @@ Needs:
 - disk: the workspace volume has at least `--min-disk-gb` free;
 - memory: at least `--min-memory-gb` of memory is available (on Windows, never more than the commit limit allows);
 - jira: `JIRA_BASE_URL`, `JIRA_EMAIL` and `JIRA_API_TOKEN` are set in the environment
-  or the workspace `.env` (values never printed).
+  or the workspace `.env` (values never printed);
+- access:<id>: the read-only probe `<id>` of `.agents/access-probes.json` finds the
+  sign-in of an outside service (`access_probes.py`, all at once, output never
+  printed). An expired or missing sign-in is `blocked` with the reconnection step in
+  `repair`; a timeout, a missing command-line tool or an unrecognized answer is
+  `unknown`. `--repair` never signs in.
 
 `--repository <name>` adds the needs `.agents/environment-needs.json` lists for
 that `.agents/repository/<name>` folder, and its optional `portsFile`. `--repair` applies the safe repairs only:
@@ -41,6 +46,7 @@ Usage:
   python scripts/env_preflight.py --repository <repository folder> --needs docker,sqlserver --workspace <checkout>
   python scripts/env_preflight.py --repository <repository folder> --needs jira --repair
   python scripts/env_preflight.py --repository <repository folder> --wait-seconds 1800
+  python scripts/env_preflight.py --needs access:gh,access:tailscale
 
 Exit status: 0 when every need is ready, repaired or unknown, 1 when one is
 blocked, 2 on a usage error.
@@ -58,7 +64,7 @@ import subprocess
 import sys
 import time
 from pathlib import Path
-from typing import Callable
+from typing import Callable, Mapping
 
 NEEDS = ("docker", "sqlserver", "node", "playwright", "disk", "memory", "jira")
 JIRA_VARIABLES = ("JIRA_BASE_URL", "JIRA_EMAIL", "JIRA_API_TOKEN")
@@ -80,6 +86,8 @@ DOCKER_ENGINE_ERROR = "the Docker engine runs but answers"
 REPOSITORY_ROOT = Path(__file__).resolve().parents[1]
 NEEDS_FILE = REPOSITORY_ROOT / ".agents" / "environment-needs.json"
 BUNDLE_CACHE = REPOSITORY_ROOT / ".cache" / "instruction-bundles"
+ACCESS_FILE = REPOSITORY_ROOT / ".agents" / "access-probes.json"
+ACCESS_PREFIX = "access:"
 
 
 class System:
@@ -145,6 +153,12 @@ class System:
         if self.platform == "darwin":
             return self.run(["open", "-a", "Docker"])[0] == 0
         return False
+
+    def access_states(self, probes: Mapping[str, dict], workspace: Path) -> dict[str, tuple[str, str]]:
+        """The `(state, detail)` of each sign-in probe, run at once (`access_probes.run_probes`)."""
+        from access_probes import run_probes
+
+        return run_probes(probes, workspace, self.env, self.which)
 
     def monotonic(self) -> float:
         return time.monotonic()
@@ -346,39 +360,52 @@ DOTENV_LINE = re.compile(
 )
 
 
-def dotenv_names(path: Path) -> set[str]:
-    """The names a `.env` file sets to a non-empty value; the values are never kept.
+def dotenv_values(path: Path) -> dict[str, str]:
+    """The names a `.env` file sets to a non-empty value, with that value; never print it.
 
     It reads the file as the evidence script's `parseEnv` does (`DOTENV_LINE`): the first
     definition of a name wins, a `#` outside quotes starts a comment, so `KEY="" # note`
     and an unquoted `# note` are empty, and one pair of matching quotes or backticks is removed;
     a value of only spaces is empty, as the evidence script trims the values it uses.
     """
-    seen: dict[str, bool] = {}
+    seen: dict[str, str] = {}
     try:
         text = path.read_text(encoding="utf-8-sig", errors="replace").replace("\r\n", "\n").replace("\r", "\n")
     except OSError:
-        return set()
+        return {}
     for match in DOTENV_LINE.finditer(text):
         if match.group(1) in seen:
             continue
         value = (match.group(2) or "").strip()
         if len(value) >= 2 and value[0] in "'\"`" and value[-1] == value[0]:
             value = value[1:-1]
-        seen[match.group(1)] = bool(value.strip())
-    return {name for name, set_ in seen.items() if set_}
+        seen[match.group(1)] = value.strip()
+    return {name: value for name, value in seen.items() if value}
+
+
+def dotenv_names(path: Path) -> set[str]:
+    """The names `dotenv_values` finds, without the values."""
+    return set(dotenv_values(path))
+
+
+def jira_values(env: Mapping[str, str], workspace: Path, stored_secret: Callable[[str], str]) -> dict[str, str]:
+    """The set Jira variables, read as the evidence script reads them; never print a value.
+
+    Each comes from the environment or, when the environment lacks it, from the
+    workspace `.env`; the API token may also sit in the Credential Manager.
+    """
+    from_file = dotenv_values(workspace / ".env")
+    values = {name: env[name].strip() if name in env else from_file.get(name, "") for name in JIRA_VARIABLES}
+    if not values["JIRA_API_TOKEN"] and "JIRA_API_TOKEN" not in env:
+        values["JIRA_API_TOKEN"] = stored_secret(JIRA_TOKEN_CREDENTIAL)
+    return {name: value for name, value in values.items() if value}
 
 
 def check_jira(system: System, options: argparse.Namespace) -> dict:
-    """Ready when each variable is set in the environment or, when the environment lacks it, in the workspace `.env`, as the evidence script reads them; the API token may also sit in the Credential Manager."""
+    """Ready when `jira_values` finds each variable."""
+    values = jira_values(system.env, Path(options.workspace), system.stored_secret)
     from_file = dotenv_names(Path(options.workspace, ".env"))
-    missing = [
-        name
-        for name in JIRA_VARIABLES
-        if not (system.env[name].strip() if name in system.env else name in from_file)
-    ]
-    if "JIRA_API_TOKEN" in missing and "JIRA_API_TOKEN" not in system.env and system.stored_secret(JIRA_TOKEN_CREDENTIAL):
-        missing.remove("JIRA_API_TOKEN")
+    missing = [name for name in JIRA_VARIABLES if name not in values]
     if not missing:
         source = "the environment" if not from_file & set(JIRA_VARIABLES) else "the environment or the workspace .env"
         return verdict("jira", "ready", f"JIRA_BASE_URL, JIRA_EMAIL and JIRA_API_TOKEN are set in {source}")
@@ -403,13 +430,37 @@ CHECKS: dict[str, Callable[[System, argparse.Namespace], dict]] = {
 }
 
 
+def access_verdicts(system: System, options: argparse.Namespace, needs: list[str]) -> dict[str, dict]:
+    """The verdict of each `access:<id>` need, its probes run at once."""
+    if not needs:
+        return {}
+    from access_probes import load_probes
+
+    probes = load_probes(Path(options.access_file))
+    wanted = {need.removeprefix(ACCESS_PREFIX): probes[need.removeprefix(ACCESS_PREFIX)] for need in needs}
+    verdicts = {}
+    for name, (state, detail) in system.access_states(wanted, Path(options.workspace)).items():
+        need = ACCESS_PREFIX + name
+        if state in ("expired", "missing"):
+            verdicts[need] = verdict(need, "blocked", detail, wanted[name]["repair"])
+        else:
+            verdicts[need] = verdict(need, "ready" if state == "signed-in" else "unknown", detail)
+    return verdicts
+
+
+def check(system: System, options: argparse.Namespace, need: str) -> dict:
+    if need.startswith(ACCESS_PREFIX):
+        return access_verdicts(system, options, [need])[need]
+    return CHECKS[need](system, options)
+
+
 def wait_until_ready(system: System, options: argparse.Namespace, result: dict, seconds: float) -> dict:
     """Recheck a blocked need every `--interval` seconds until it is ready or `seconds` pass."""
     need = result["need"]
     deadline = system.monotonic() + seconds
     while result["status"] == "blocked" and system.monotonic() < deadline:
         system.sleep(max(0.0, min(options.interval, deadline - system.monotonic())))
-        result = CHECKS[need](system, options)
+        result = check(system, options, need)
     return result
 
 
@@ -464,9 +515,11 @@ def repair_disk(system: System, options: argparse.Namespace) -> tuple[dict, str]
     return checked, action
 
 
-def check_need(system: System, options: argparse.Namespace, need: str) -> tuple[dict, dict]:
+def check_need(
+    system: System, options: argparse.Namespace, need: str, first: dict | None = None
+) -> tuple[dict, dict]:
     """The first verdict of a need and its final one, after the safe repair and the bounded wait."""
-    first = CHECKS[need](system, options)
+    first = first or check(system, options, need)
     if first["status"] != "blocked":
         return first, first
     result = first
@@ -514,9 +567,14 @@ def resolve_needs(options: argparse.Namespace) -> list[str]:
         needs.extend(load_repository_needs(options.repository, Path(options.needs_file)))
     if options.needs:
         needs.extend(part.strip() for part in options.needs.split(",") if part.strip())
-    unknown = sorted(set(needs) - set(NEEDS))
+    known = list(NEEDS)
+    if any(need.startswith(ACCESS_PREFIX) for need in needs):
+        from access_probes import load_probes
+
+        known += [ACCESS_PREFIX + name for name in load_probes(Path(options.access_file))]
+    unknown = sorted(set(needs) - set(known))
     if unknown:
-        raise ValueError(f"unknown need(s) {', '.join(unknown)}; known: {', '.join(NEEDS)}")
+        raise ValueError(f"unknown need(s) {', '.join(unknown)}; known: {', '.join(known)}")
     if not needs:
         raise ValueError("name at least one need with --needs or --repository")
     return list(dict.fromkeys(needs))
@@ -532,8 +590,10 @@ def resolution(final: dict) -> str:
 def run(system: System, options: argparse.Namespace) -> dict:
     results = []
     blocked = []
-    for need in resolve_needs(options):
-        first, final = check_need(system, options, need)
+    needs = resolve_needs(options)
+    probed = access_verdicts(system, options, [need for need in needs if need.startswith(ACCESS_PREFIX)])
+    for need in needs:
+        first, final = check_need(system, options, need, probed.get(need))
         if first["status"] == "blocked":
             blocked.append({"need": need, "detail": first["detail"], "resolution": resolution(final)})
         results.append(final)
@@ -546,9 +606,10 @@ def run(system: System, options: argparse.Namespace) -> dict:
 
 def parse_args(argv: list[str] | None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--needs", help=f"comma-separated needs among {','.join(NEEDS)}")
+    parser.add_argument("--needs", help=f"comma-separated needs among {','.join(NEEDS)},access:<id>")
     parser.add_argument("--repository", help="add the needs .agents/environment-needs.json lists for this repository")
     parser.add_argument("--needs-file", default=str(NEEDS_FILE), help=argparse.SUPPRESS)
+    parser.add_argument("--access-file", default=str(ACCESS_FILE), help=argparse.SUPPRESS)
     parser.add_argument("--workspace", default=".", help="checkout whose Node pin, ports file and volume are checked")
     parser.add_argument("--sql-host", default="localhost")
     parser.add_argument("--sql-port", type=int, default=0)

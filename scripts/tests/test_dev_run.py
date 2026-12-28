@@ -309,13 +309,14 @@ class RecordValidationTests(unittest.TestCase):
             blockedNeeds=[
                 {"need": "docker", "detail": "the Docker daemon does not answer", "resolution": "repaired"},
                 {"need": "disk", "detail": "2.0 GB free, under 5.0 GB", "resolution": "unresolved"},
+                {"need": "access:gh", "detail": "signed out", "resolution": "waited"},
             ]
         )
         self.assertEqual(self.errors(valid), [])
         for changes, error in (
             ({"blockedNeeds": {}}, "blockedNeeds must be a list"),
             ({"blockedNeeds": ["docker"]}, "blockedNeeds[0] must be an object"),
-            ({"blockedNeeds": [{"need": "gpu", "detail": "x", "resolution": "waited"}]}, "blockedNeeds[0].need must be one of docker, sqlserver, node, playwright, disk, memory, jira"),
+            ({"blockedNeeds": [{"need": "gpu", "detail": "x", "resolution": "waited"}]}, "blockedNeeds[0].need must be one of docker, sqlserver, node, playwright, disk, memory, jira or access:<id>"),
             ({"blockedNeeds": [{"need": "jira", "detail": " ", "resolution": "waited"}]}, "blockedNeeds[0].detail must be a non-empty string"),
             ({"blockedNeeds": [{"need": "jira", "detail": "x", "resolution": "fixed"}]}, "blockedNeeds[0].resolution must be one of repaired, waited, unresolved"),
         ):

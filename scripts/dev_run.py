@@ -84,7 +84,7 @@ from urllib.parse import quote
 from branch_name import JIRA_KEY_PATTERN
 from check_repository_context import origin_repository
 from compact_receipt import record_errors as receipt_record_errors
-from env_preflight import NEEDS as ENVIRONMENT_NEEDS
+from env_preflight import ACCESS_PREFIX, NEEDS as ENVIRONMENT_NEEDS
 from evidence_store import EvidenceError, evidence_location
 from pipeline_gate import gate_errors
 from project_development_state import (
@@ -369,8 +369,9 @@ def blocked_need_errors(blocked: object) -> list[str]:
         if not isinstance(entry, dict):
             errors.append(f"{field} must be an object")
             continue
-        if entry.get("need") not in ENVIRONMENT_NEEDS:
-            errors.append(f"{field}.need must be one of {', '.join(ENVIRONMENT_NEEDS)}")
+        need = entry.get("need")
+        if need not in ENVIRONMENT_NEEDS and not str(need).startswith(ACCESS_PREFIX):
+            errors.append(f"{field}.need must be one of {', '.join(ENVIRONMENT_NEEDS)} or {ACCESS_PREFIX}<id>")
         if not _text(entry.get("detail")):
             errors.append(f"{field}.detail must be a non-empty string")
         if entry.get("resolution") not in BLOCKED_NEED_RESOLUTIONS:
