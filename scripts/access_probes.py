@@ -4,10 +4,12 @@
 `env_preflight.py` runs them for its `access:<id>` needs. `.agents/access-probes.json`
 describes each probe: its `command`, the `repair` step that reconnects, and optional
 regular expressions `ok`, `expired` and `missing`, a `timeout` in seconds, `isolatedCwd`
-(run in an empty temporary folder), `env` (variables added for the command) and `log` (a file the command writes there, matched
-with its output). An answer that matches `transient` (default `TRANSIENT`: rate limit,
-network or server error) is never `expired`, since some tools report a failed request
-as a refused sign-in; a probe that only reads local state sets it to "". In `command`, `{workspace}`, `{python}` and `{scripts}` are replaced.
+(run in an empty temporary folder), `env` (variables added for the command) and `log`
+(a file the command writes there, matched with its output). An answer that matches
+`transient` (default `TRANSIENT`: rate limit, network or server error) is never
+`expired`, since some tools report a failed request as a refused sign-in; a probe that
+only reads local state sets it to "". In `command`, `{workspace}`, `{python}` and
+`{scripts}` are replaced.
 
 A probe's output can hold account names or tokens: it is matched and discarded, never
 returned or printed. Each probe ends `signed-in`, `expired`, `missing` (no sign-in is
@@ -44,7 +46,7 @@ TRANSIENT = (
     r"|ENOTFOUND|EAI_AGAIN|ECONN(?:REFUSED|RESET|ABORTED)|ETIMEDOUT|ENETUNREACH|socket hang up"
     r"|FetchError|fetch failed|error connecting to|proxyconnect|dial tcp|no such host|could not resolve"
     r"|\[apiv2\]\[status\] \S+ \S+ (?:429|5\d\d)\b|Failed to fetch auth token: (?:429|5\d\d)\b"
-    r"|status: (?:429|5\d\d)\b|bot challenge"
+    r"|status(?: code|:) (?:429|5\d\d)\b|bot challenge"
 )
 # No prompt and no browser: a probe must answer or fail, never wait for the user.
 QUIET_ENVIRONMENT = {

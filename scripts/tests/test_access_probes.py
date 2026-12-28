@@ -20,7 +20,7 @@ from machine_lock import process_running
 
 SENTINEL = "SECRET-SENTINEL"
 REAL_TIME_PROBE_DEADLINE = 60
-REAL_TIME_HANG_TIMEOUT = 5
+REAL_TIME_HANG_TIMEOUT = 10
 HANG = "import threading; threading.Event().wait()"
 
 
@@ -136,6 +136,8 @@ class AccessProbeTests(unittest.TestCase):
                 (2, "HTTP Error: 429, Quota exceeded", "unknown"),
                 (2, "FetchError: ECONNREFUSED\nAuthentication Error: no longer valid", "unknown"),
                 (2, "HTTP Error: 503, unavailable", "unknown"),
+                (2, "Request failed with status code 503\nError: Failed to authenticate", "unknown"),
+                (2, "Request failed with status code 400\nError: Failed to authenticate", "expired"),
                 (
                     2,
                     "[debug] <<< [apiv2][status] POST https://www.googleapis.com/oauth2/v3/token 503\n"
