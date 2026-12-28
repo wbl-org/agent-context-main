@@ -639,6 +639,17 @@ class PreflightTests(unittest.TestCase):
         status, report = self.access_call(system, "--needs", "access:one", "--wait-seconds", "60")
         self.assertEqual((status, report["blockedNeeds"][0]["resolution"]), (0, "waited"))
 
+    def test_an_unknown_answer_during_the_wait_does_not_lift_a_block(self):
+        system = self.system(access={"one": ["expired", "unknown"]})
+        status, report = self.access_call(system, "--needs", "access:one", "--wait-seconds", "60")
+        self.assertEqual((status, report["needs"][0]["status"]), (1, "blocked"))
+        self.assertEqual(report["blockedNeeds"][0]["resolution"], "unresolved")
+
+    def test_the_wait_goes_on_past_an_unknown_answer_to_the_sign_in(self):
+        system = self.system(access={"one": ["expired", "unknown", "signed-in"]})
+        status, report = self.access_call(system, "--needs", "access:one", "--wait-seconds", "60")
+        self.assertEqual((status, report["needs"][0]["status"]), (0, "ready"))
+
     def test_an_unknown_access_id_is_an_error(self):
         status, report = self.access_call(self.system(), "--needs", "access:nope")
         self.assertEqual(status, 2)

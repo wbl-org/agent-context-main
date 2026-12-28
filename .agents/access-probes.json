@@ -4,6 +4,7 @@
   "probes": {
     "claude-connectors": {
       "command": ["claude", "mcp", "list"],
+      "isolatedCwd": true,
       "ok": "(?s)(?=.*claude\\.ai Notion: [^\\n]*Connected)(?=.*claude\\.ai Atlassian: [^\\n]*Connected)",
       "expired": "claude\\.ai (?:Notion|Atlassian): [^\\n]*Needs authentication",
       "transient": "",
@@ -50,6 +51,7 @@
     },
     "wrangler": {
       "command": ["{workspace}/node_modules/.bin/wrangler", "whoami"],
+      "env": {"WRANGLER_LOG": "debug", "WRANGLER_SEND_METRICS": "false"},
       "ok": "You are logged in",
       "expired": "not authenticated|wrangler login",
       "repair": "npx wrangler login in this checkout, with the account of this project"

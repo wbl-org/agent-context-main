@@ -317,6 +317,8 @@ class RecordValidationTests(unittest.TestCase):
             ({"blockedNeeds": {}}, "blockedNeeds must be a list"),
             ({"blockedNeeds": ["docker"]}, "blockedNeeds[0] must be an object"),
             ({"blockedNeeds": [{"need": "gpu", "detail": "x", "resolution": "waited"}]}, "blockedNeeds[0].need must be one of docker, sqlserver, node, playwright, disk, memory, jira or access:<id>"),
+            ({"blockedNeeds": [{"need": "access:", "detail": "x", "resolution": "waited"}]}, "blockedNeeds[0].need must be one of docker, sqlserver, node, playwright, disk, memory, jira or access:<id>"),
+            ({"blockedNeeds": [{"need": ["access:gh"], "detail": "x", "resolution": "waited"}]}, "blockedNeeds[0].need must be one of docker, sqlserver, node, playwright, disk, memory, jira or access:<id>"),
             ({"blockedNeeds": [{"need": "jira", "detail": " ", "resolution": "waited"}]}, "blockedNeeds[0].detail must be a non-empty string"),
             ({"blockedNeeds": [{"need": "jira", "detail": "x", "resolution": "fixed"}]}, "blockedNeeds[0].resolution must be one of repaired, waited, unresolved"),
         ):

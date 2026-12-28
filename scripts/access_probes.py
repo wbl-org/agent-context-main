@@ -4,7 +4,7 @@
 `env_preflight.py` runs them for its `access:<id>` needs. `.agents/access-probes.json`
 describes each probe: its `command`, the `repair` step that reconnects, and optional
 regular expressions `ok`, `expired` and `missing`, a `timeout` in seconds, `isolatedCwd`
-(run in an empty temporary folder) and `log` (a file the command writes there, matched
+(run in an empty temporary folder), `env` (variables added for the command) and `log` (a file the command writes there, matched
 with its output). An answer that matches `transient` (default `TRANSIENT`: rate limit,
 network or server error) is never `expired`, since some tools report a failed request
 as a refused sign-in; a probe that only reads local state sets it to "". In `command`, `{workspace}`, `{python}` and `{scripts}` are replaced.
@@ -20,6 +20,7 @@ set) or `unknown` (timeout, missing command-line tool or unrecognized answer).
 from __future__ import annotations
 
 import base64
+import http.client
 import json
 import re
 import shutil
@@ -42,6 +43,8 @@ TRANSIENT = (
     r"(?i)rate.?limit|abuse detection|too many requests|HTTP(?: Error:)? (?:429|5\d\d)\b|timed? ?out"
     r"|ENOTFOUND|EAI_AGAIN|ECONN(?:REFUSED|RESET|ABORTED)|ETIMEDOUT|ENETUNREACH|socket hang up"
     r"|FetchError|fetch failed|error connecting to|proxyconnect|dial tcp|no such host|could not resolve"
+    r"|\[apiv2\]\[status\] \S+ \S+ (?:429|5\d\d)\b|Failed to fetch auth token: (?:429|5\d\d)\b"
+    r"|status: (?:429|5\d\d)\b|bot challenge"
 )
 # No prompt and no browser: a probe must answer or fail, never wait for the user.
 QUIET_ENVIRONMENT = {
@@ -63,6 +66,9 @@ def load_probes(path: Path = PROBES_FILE) -> dict[str, dict]:
             raise ValueError(f"probe {name!r} needs a command list")
         if not str(probe.get("repair", "")).strip():
             raise ValueError(f"probe {name!r} needs a repair step")
+        variables = probe.get("env", {})
+        if not isinstance(variables, dict) or not all(isinstance(value, str) for value in variables.values()):
+            raise ValueError(f"probe {name!r} needs env values that are text")
         for key in PATTERNS:
             try:
                 re.compile(probe.get(key, ""))
@@ -102,7 +108,7 @@ def run_probe(probe: dict, workspace: Path, env: Mapping[str, str], which: Calla
                 timeout=timeout,
                 stdin=subprocess.DEVNULL,
                 merge_output=True,
-                env={**env, **QUIET_ENVIRONMENT},
+                env={**env, **QUIET_ENVIRONMENT, **probe.get("env", {})},
                 cwd=scratch if probe.get("isolatedCwd") else workspace,
             )
         except subprocess.TimeoutExpired:
@@ -157,7 +163,7 @@ def probe_jira(workspace: Path) -> str:
             return f"HTTP {response.status}"
     except urllib.error.HTTPError as error:
         return f"HTTP {error.code}"
-    except (OSError, ValueError):
+    except (OSError, ValueError, http.client.HTTPException):
         return "UNREACHABLE"
 
 

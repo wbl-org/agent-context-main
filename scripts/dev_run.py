@@ -370,7 +370,8 @@ def blocked_need_errors(blocked: object) -> list[str]:
             errors.append(f"{field} must be an object")
             continue
         need = entry.get("need")
-        if need not in ENVIRONMENT_NEEDS and not str(need).startswith(ACCESS_PREFIX):
+        access = isinstance(need, str) and need.startswith(ACCESS_PREFIX) and need.removeprefix(ACCESS_PREFIX).strip()
+        if need not in ENVIRONMENT_NEEDS and not access:
             errors.append(f"{field}.need must be one of {', '.join(ENVIRONMENT_NEEDS)} or {ACCESS_PREFIX}<id>")
         if not _text(entry.get("detail")):
             errors.append(f"{field}.detail must be a non-empty string")

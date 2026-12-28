@@ -25,8 +25,9 @@ Needs:
 - access:<id>: the read-only probe `<id>` of `.agents/access-probes.json` finds the
   sign-in of an outside service (`access_probes.py`, all at once, output never
   printed). An expired or missing sign-in is `blocked` with the reconnection step in
-  `repair`; a timeout, a missing command-line tool or an unrecognized answer is
-  `unknown`. `--repair` never signs in.
+  `repair`; a timeout, a missing command-line tool, a transient error (rate limit,
+  network or server error) or an unrecognized answer is `unknown`. `--repair` never
+  signs in.
 
 `--repository <name>` adds the needs `.agents/environment-needs.json` lists for
 that `.agents/repository/<name>` folder, and its optional `portsFile`. `--repair` applies the safe repairs only:
@@ -455,12 +456,17 @@ def check(system: System, options: argparse.Namespace, need: str) -> dict:
 
 
 def wait_until_ready(system: System, options: argparse.Namespace, result: dict, seconds: float) -> dict:
-    """Recheck a blocked need every `--interval` seconds until it is ready or `seconds` pass."""
+    """Recheck a blocked need every `--interval` seconds until it is ready or `seconds` pass.
+
+    A sign-in that was refused stays blocked while a recheck only answers `unknown`.
+    """
     need = result["need"]
     deadline = system.monotonic() + seconds
     while result["status"] == "blocked" and system.monotonic() < deadline:
         system.sleep(max(0.0, min(options.interval, deadline - system.monotonic())))
-        result = check(system, options, need)
+        latest = check(system, options, need)
+        if not (need.startswith(ACCESS_PREFIX) and latest["status"] == "unknown"):
+            result = latest
     return result
 
 

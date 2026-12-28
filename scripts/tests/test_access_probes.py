@@ -1,12 +1,16 @@
 import contextlib
+import http.client
 import io
 import json
 import os
+import socket
 import sys
 import tempfile
+import threading
 import time
 import unittest
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
@@ -15,10 +19,13 @@ import env_preflight
 from machine_lock import process_running
 
 SENTINEL = "SECRET-SENTINEL"
+REAL_TIME_PROBE_DEADLINE = 60
+REAL_TIME_HANG_TIMEOUT = 5
+HANG = "import threading; threading.Event().wait()"
 
 
 def probe(code, **fields):
-    return {"command": ["{python}", "-c", code], "repair": "sign in again", "timeout": 60, **fields}
+    return {"command": ["{python}", "-c", code], "repair": "sign in again", "timeout": REAL_TIME_PROBE_DEADLINE, **fields}
 
 
 def answer(text, exit_code=0, **fields):
@@ -71,28 +78,41 @@ class AccessProbeTests(unittest.TestCase):
 
     def test_a_timeout_is_unknown_and_stops_the_child_process(self):
         record = self.root / "child.pid"
-        child = "import time; time.sleep(120)"
         parent = (
-            "import pathlib, subprocess, sys, time;"
-            f"child = subprocess.Popen([sys.executable, '-c', {child!r}]);"
+            "import pathlib, subprocess, sys;"
+            f"child = subprocess.Popen([sys.executable, '-c', {HANG!r}]);"
             f"pathlib.Path({str(record)!r}).write_text(str(child.pid));"
-            "time.sleep(120)"
-        )
-        state, detail = self.run_probes({"hang": probe(parent, timeout=10)})["hang"]
-        self.assertEqual((state, detail), ("unknown", "no answer in 10 s"))
+        ) + HANG
+        state, detail = self.run_probes({"hang": probe(parent, timeout=REAL_TIME_HANG_TIMEOUT)})["hang"]
+        self.assertEqual((state, detail), ("unknown", f"no answer in {REAL_TIME_HANG_TIMEOUT} s"))
         self.assertFalse(process_running(int(record.read_text()), time.time_ns()))
 
     def test_probes_that_wait_for_each_other_all_answer_because_they_run_at_once(self):
         names = ("a", "b", "c")
+        server = socket.create_server(("127.0.0.1", 0))
+        self.addCleanup(server.close)
+
+        def release_once_all_have_connected():
+            with contextlib.suppress(OSError):
+                connections = [server.accept()[0] for _ in names]
+                for connection in connections:
+                    with connection, contextlib.suppress(OSError):
+                        connection.sendall(b"go")
+
+        threading.Thread(target=release_once_all_have_connected, daemon=True).start()
         code = (
-            "import pathlib, sys, time\n"
-            f"root = pathlib.Path({str(self.root)!r})\n"
-            "(root / ('seen-' + NAME)).touch()\n"
-            f"while not all((root / ('seen-' + other)).exists() for other in {names!r}):\n"
-            "    time.sleep(0.05)\n"
+            "import socket, sys\n"
+            f"sys.exit(0 if socket.create_connection(('127.0.0.1', {server.getsockname()[1]})).recv(2) else 1)\n"
         )
-        results = self.run_probes({name: probe(f"NAME = {name!r}\n{code}") for name in names})
+        results = self.run_probes({name: probe(code) for name in names})
         self.assertEqual({state for state, _ in results.values()}, {"signed-in"})
+
+    def test_a_broken_answer_from_jira_is_unreachable(self):
+        values = {"JIRA_BASE_URL": "https://jira.invalid", "JIRA_EMAIL": "e", "JIRA_API_TOKEN": "t"}
+        with mock.patch.dict(os.environ, values), mock.patch.object(
+            access_probes.urllib.request, "urlopen", side_effect=http.client.BadStatusLine("x")
+        ):
+            self.assertEqual(access_probes.probe_jira(self.root), "UNREACHABLE")
 
     def test_an_isolated_probe_reads_the_log_it_writes(self):
         code = "import pathlib, sys; pathlib.Path('tool.log').write_text('expired token'); sys.exit(1)"
@@ -116,6 +136,18 @@ class AccessProbeTests(unittest.TestCase):
                 (2, "HTTP Error: 429, Quota exceeded", "unknown"),
                 (2, "FetchError: ECONNREFUSED\nAuthentication Error: no longer valid", "unknown"),
                 (2, "HTTP Error: 503, unavailable", "unknown"),
+                (
+                    2,
+                    "[debug] <<< [apiv2][status] POST https://www.googleapis.com/oauth2/v3/token 503\n"
+                    "Authentication Error: Your credentials are no longer valid",
+                    "unknown",
+                ),
+                (
+                    2,
+                    "[debug] <<< [apiv2][status] POST https://www.googleapis.com/oauth2/v3/token 429\n"
+                    "Authentication Error: Your credentials are no longer valid",
+                    "unknown",
+                ),
             ),
             "gh": (
                 (0, "", "signed-in"),
@@ -150,6 +182,10 @@ class AccessProbeTests(unittest.TestCase):
                 (0, "You are logged in", "signed-in"),
                 (0, "You are not authenticated. Please run `wrangler login`.", "expired"),
                 (1, "fetch failed; run wrangler login", "unknown"),
+                (1, "Failed to fetch auth token: 503 Service Unavailable\nRun `wrangler login`", "unknown"),
+                (1, "Failed to fetch auth token: 429 Too Many\nRun `wrangler login`", "unknown"),
+                (1, "Invalid JSON in response: status: 502 Bad Gateway\nRun `wrangler login`", "unknown"),
+                (1, "Failed to fetch auth token: 400 Bad Request\nRun `wrangler login`", "expired"),
             ),
         }
         self.assertEqual(set(cases), set(probes))
