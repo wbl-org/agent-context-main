@@ -14,7 +14,7 @@
     "github-issue-create": "Create a GitHub issue, with its labels, in a repository the task concerns, after checking that no open issue covers it, whether through gh issue create or gh api; never comment on, edit, close, or delete one.",
     "history-rewrite-delete": "Rewrite published or local history, or delete branches, tags, files, or data, excluding neverAuthorized operations. Codex ask fallback prefixes do not grant authorization.",
     "merge-base-branch": "Merge a pull request, or push to a base or release branch.",
-    "production-shared-data": "Change production data, or shared data outside a standing grant.",
+    "production-shared-data": "Deploy to production, including through a Git push, or change production data or shared data outside a standing grant.",
     "external-publication": "Publish or send content outside the local machine that no other class covers: a message, email, chat or Slack post, GitHub comment or release, or shared document.",
     "other-workspace-work": "Change, stop, or delete another session's, worktree's, or workspace's files, branches, stash entries, containers, or volumes, including a bare git stash or git stash pop on the shared stash stack.",
     "credentials-system-settings": "Enter or change a password, credential, secret, or token, or change a system or security setting."
