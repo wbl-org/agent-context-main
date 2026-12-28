@@ -74,9 +74,9 @@ ERROR_CLASSES = (
     ("environment unavailable", r"docker|SQL Server|ENOSPC|no space left|out of memory"),
     ("command failed", r"Exit code|exit status"),
 )
+# A run of Yeet's launcher, which runs the `git push` itself; its options may start on a continued line.
+GUARDED_PUSH = r"\bguarded_push\.py[\"']?(?:\s|[\\`]\r?\n)+--"
 # A failed command that the pre-push gate, the review approval or the repository checks refused.
-# A run of Yeet's launcher, which runs the `git push` itself.
-GUARDED_PUSH = r"\bguarded_push\.py[\"']?\s+--"
 GATE_COMMAND = re.compile(GUARDED_PUSH + r"|\bgit\s+push\b|review_approval\.py|run_checks\.py")
 GATE_TEXT = re.compile(r"pre-push|review_approval|run_checks", re.I)
 # `git [-C <path>] [-c <name>=<value>]... commit|push`, a quoted path included; not `commit-tree`.
@@ -335,6 +335,8 @@ def gate_invocation(command: str) -> tuple[str, list[str]] | None:
     if not words:
         return None
     script = words[0].rsplit("/", 1)[-1]
+    if script == "guarded_push.py":
+        return "push", words[1:]
     if script == "review_approval.py" and words[1:2] == ["check-push"]:
         return "review", words[2:]
     if script == "run_checks.py":
@@ -348,7 +350,7 @@ def may_execute_gate(command: str) -> bool:
     if invocation is None:
         return bool(re.search(
             r"\bgit(?:\.exe)?\b[\s\S]*?\bpush(?![-\w])"
-            r"|review_approval\.py\s+check-push\b|\brun_checks\.py\b", command
+            r"|review_approval\.py\s+check-push\b|\brun_checks\.py\b|" + GUARDED_PUSH, command
         ))
     kind, args = invocation
     # shlex does not expand shell arguments. Only literal command text can prove
@@ -409,7 +411,7 @@ def run_metrics(root: Path, session_id: str, since: datetime, until: datetime) -
       either the subagent tool result or, for a background subagent, the result of its
       completed task notification in the session's own transcript), and the `revise` ones,
       whose verdict is not `APPROVE`.
-    - `gateRefusals`: failed `git push`, `review_approval.py` or `run_checks.py` commands,
+    - `gateRefusals`: failed `git push` (Yeet's `guarded_push.py` included, here and below), `review_approval.py` or `run_checks.py` commands,
       and failed results that name the pre-push gate.
     - `minutesFirstCommitToPush`: from the first successful `git commit` to the last
       successful `git push` after it, else None.

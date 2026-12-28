@@ -221,7 +221,13 @@ class RunMetricsTests(unittest.TestCase):
         self.assertNotRegex("git push-something", claude_transcripts.PUSH_COMMAND)
         for pattern in (claude_transcripts.PUSH_COMMAND, claude_transcripts.GATE_COMMAND):
             self.assertRegex('python "C:/yeet/scripts/guarded_push.py" --remote origin', pattern)
+            self.assertRegex("python yeet/guarded_push.py \\\n  --remote origin", pattern)
+            self.assertRegex("python yeet/guarded_push.py `\r\n  --remote origin", pattern)
             self.assertNotRegex("cat scripts/guarded_push.py", pattern)
+        for command in ("python yeet/guarded_push.py --remote origin",
+                        "AGENT_CONTEXT_SESSION_ID=s python yeet/guarded_push.py \\\n  --remote origin"):
+            self.assertTrue(claude_transcripts.may_execute_gate(command))
+        self.assertFalse(claude_transcripts.may_execute_gate("cat scripts/guarded_push.py"))
 
     def test_human_input_classification(self):
         self.assertEqual(claude_transcripts.human_input(user("go", at(1))), ("message", "go"))
