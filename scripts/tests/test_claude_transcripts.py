@@ -219,6 +219,9 @@ class RunMetricsTests(unittest.TestCase):
             self.assertNotRegex(command, claude_transcripts.COMMIT_COMMAND)
         self.assertRegex("git -C 'x y' push origin HEAD:main", claude_transcripts.PUSH_COMMAND)
         self.assertNotRegex("git push-something", claude_transcripts.PUSH_COMMAND)
+        for pattern in (claude_transcripts.PUSH_COMMAND, claude_transcripts.GATE_COMMAND):
+            self.assertRegex('python "C:/yeet/scripts/guarded_push.py" --remote origin', pattern)
+            self.assertNotRegex("cat scripts/guarded_push.py", pattern)
 
     def test_human_input_classification(self):
         self.assertEqual(claude_transcripts.human_input(user("go", at(1))), ("message", "go"))

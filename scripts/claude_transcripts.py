@@ -75,12 +75,14 @@ ERROR_CLASSES = (
     ("command failed", r"Exit code|exit status"),
 )
 # A failed command that the pre-push gate, the review approval or the repository checks refused.
-GATE_COMMAND = re.compile(r"\bgit\s+push\b|review_approval\.py|run_checks\.py")
+# A run of Yeet's launcher, which runs the `git push` itself.
+GUARDED_PUSH = r"\bguarded_push\.py[\"']?\s+--"
+GATE_COMMAND = re.compile(GUARDED_PUSH + r"|\bgit\s+push\b|review_approval\.py|run_checks\.py")
 GATE_TEXT = re.compile(r"pre-push|review_approval|run_checks", re.I)
 # `git [-C <path>] [-c <name>=<value>]... commit|push`, a quoted path included; not `commit-tree`.
 GIT_OPTIONS = r"\bgit\b(?:\s+(?:-C\s+(?:\"[^\"]*\"|'[^']*'|\S+)|-c\s+\S+))*\s+"
 COMMIT_COMMAND = re.compile(GIT_OPTIONS + r"commit(?![-\w])")
-PUSH_COMMAND = re.compile(GIT_OPTIONS + r"push(?![-\w])")
+PUSH_COMMAND = re.compile(GIT_OPTIONS + r"push(?![-\w])|" + GUARDED_PUSH)
 EVIDENCE_PUBLICATION = re.compile(r"\b(?:dev_run|evidence_store)\.py[\"']?\s+publish\b")
 PLAN_NAME = "implementation-plan.md"
 VERDICT = re.compile(r"^\s*VERDICT:\s*([A-Z][A-Z_]*)", re.M)
