@@ -1241,7 +1241,7 @@ def build_parser() -> argparse.ArgumentParser:
         subparser.add_argument("--restore-command", help="fills each selected solution's NuGet packages folder by running this command in the worktree's solution folder instead of copying from the main checkout")
         subparser.add_argument(
             "--install-timeout-minutes", type=install_minutes, default=INSTALL_TIMEOUT_SECONDS // 60, metavar="MINUTES",
-            help=f"stops each install after this long (default {INSTALL_TIMEOUT_SECONDS // 60}, at most {MAX_INSTALL_TIMEOUT_MINUTES}); raise it on a busy machine",
+            help=f"stops each install after this long (default {INSTALL_TIMEOUT_SECONDS // 60}, at most {MAX_INSTALL_TIMEOUT_MINUTES}); raise it on a busy machine; until it ends, other runs that write to the same repository's store stop as busy",
         )
         subparser.add_argument("--store-root", type=Path, help=f"dependency store (default ${STORE_ENVIRONMENT}, else %%USERPROFILE%%\\.agent-deps)")
     store = subparsers.add_parser("store", help="list the store entries of repositories and purge the unreferenced ones")
