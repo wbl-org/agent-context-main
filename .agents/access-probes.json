@@ -6,6 +6,7 @@
       "command": ["claude", "mcp", "list"],
       "ok": "(?s)(?=.*claude\\.ai Notion: [^\\n]*Connected)(?=.*claude\\.ai Atlassian: [^\\n]*Connected)",
       "expired": "claude\\.ai (?:Notion|Atlassian): [^\\n]*Needs authentication",
+      "transient": "",
       "timeout": 30,
       "repair": "reconnect Notion and Atlassian in claude.ai > Settings > Connectors (or /mcp in an interactive session), with the account of this project"
     },
@@ -13,6 +14,7 @@
       "command": ["codex", "login", "status"],
       "ok": "Logged in",
       "expired": "Not logged in",
+      "transient": "",
       "repair": "codex login"
     },
     "firebase": {
@@ -23,25 +25,26 @@
       "repair": "firebase login --reauth, with the account of this project"
     },
     "gh": {
-      "command": ["gh", "auth", "status", "--active", "--hostname", "github.com"],
-      "expired": "not logged in|is invalid",
+      "command": ["gh", "api", "user", "--silent"],
+      "expired": "HTTP 401|gh auth login",
       "repair": "gh auth login -h github.com"
     },
     "gh-repository": {
       "command": ["gh", "api", "repos/{owner}/{repo}", "--jq", ".permissions.push"],
       "ok": "(?m)^true$",
-      "expired": "(?m)^false$|HTTP 40[134]|gh auth login",
+      "expired": "(?m)^false$|HTTP 40[14]|SAML enforcement|gh auth login",
       "repair": "use a GitHub account that can push to this checkout's repository: `gh auth status` lists them and `gh auth switch` selects one"
     },
     "jira": {
       "command": ["{python}", "{scripts}/access_probes.py", "--jira", "{workspace}"],
-      "expired": "HTTP 40[13]",
+      "expired": "HTTP 401",
       "missing": "MISSING",
       "repair": "create a Jira API token (id.atlassian.com > Security > API tokens) and set JIRA_BASE_URL, JIRA_EMAIL and JIRA_API_TOKEN with setup/required/set-user-environment.ps1 or the workspace .env, then start a new session"
     },
     "tailscale": {
       "command": ["tailscale", "status", "--json"],
       "ok": "\"BackendState\":\\s*\"Running\"",
+      "transient": "",
       "expired": "\"BackendState\":\\s*\"(?:NeedsLogin|NeedsMachineAuth|NoState|Stopped)\"",
       "repair": "open Tailscale (system tray), then log in or connect; connect the other device that needs it too"
     },

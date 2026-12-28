@@ -100,6 +100,64 @@ class AccessProbeTests(unittest.TestCase):
         self.assertEqual(results["log"][0], "expired")
         self.assertEqual(list(self.root.iterdir()), [])
 
+    def test_tracked_probes_read_only_a_refused_sign_in_as_expired(self):
+        probes = access_probes.load_probes()
+        cases = {
+            "claude-connectors": (
+                (0, "claude.ai Notion: u - Connected\nclaude.ai Atlassian: u - Connected", "signed-in"),
+                (0, "claude.ai Notion: u - ! Needs authentication\nother: u - timeout", "expired"),
+                (0, "claude.ai Notion: u - Failed to connect", "unknown"),
+            ),
+            "codex": ((0, "Logged in using ChatGPT", "signed-in"), (1, "Not logged in", "expired")),
+            "firebase": (
+                (0, "Project list", "signed-in"),
+                (2, "Authentication Error: Your credentials are no longer valid", "expired"),
+                (2, "HTTP Error: 401, invalid authentication", "expired"),
+                (2, "HTTP Error: 429, Quota exceeded", "unknown"),
+                (2, "FetchError: ECONNREFUSED\nAuthentication Error: no longer valid", "unknown"),
+                (2, "HTTP Error: 503, unavailable", "unknown"),
+            ),
+            "gh": (
+                (0, "", "signed-in"),
+                (1, "gh: Bad credentials (HTTP 401)", "expired"),
+                (4, "please run:  gh auth login", "expired"),
+                (1, "gh: API rate limit exceeded for user ID 1. (HTTP 403)", "unknown"),
+                (1, "error connecting to api.github.com", "unknown"),
+            ),
+            "gh-repository": (
+                (0, "true\n", "signed-in"),
+                (0, "false\n", "expired"),
+                (1, "gh: Not Found (HTTP 404)", "expired"),
+                (1, "gh: Resource protected by organization SAML enforcement. (HTTP 403)", "expired"),
+                (1, "gh: API rate limit exceeded for user ID 1. (HTTP 403)", "unknown"),
+                (1, "gh: You have exceeded a secondary rate limit. (HTTP 403)", "unknown"),
+                (1, "error connecting to api.github.com", "unknown"),
+            ),
+            "jira": (
+                (0, "HTTP 200", "signed-in"),
+                (1, "HTTP 401", "expired"),
+                (1, "HTTP 403", "unknown"),
+                (1, "HTTP 429", "unknown"),
+                (1, "UNREACHABLE", "unknown"),
+                (1, "MISSING", "missing"),
+            ),
+            "tailscale": (
+                (0, '"BackendState": "Running"', "signed-in"),
+                (0, '"BackendState": "NeedsLogin", "Health": ["connection timed out"]', "expired"),
+                (1, "failed to connect to local tailscaled", "unknown"),
+            ),
+            "wrangler": (
+                (0, "You are logged in", "signed-in"),
+                (0, "You are not authenticated. Please run `wrangler login`.", "expired"),
+                (1, "fetch failed; run wrangler login", "unknown"),
+            ),
+        }
+        self.assertEqual(set(cases), set(probes))
+        for name, answers in cases.items():
+            for code, text, state in answers:
+                with self.subTest(probe=name, text=text):
+                    self.assertEqual(access_probes.classify(probes[name], code, text)[0], state)
+
     def test_the_tracked_probes_load(self):
         self.assertIn("gh", access_probes.load_probes())
 
