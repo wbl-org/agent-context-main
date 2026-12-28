@@ -118,9 +118,19 @@ class LinkWorktreeDependenciesTests(unittest.TestCase):
                 links.git(self.worktree, "status")
             runner.assert_called_once_with(["git", "-C", str(self.worktree), "status"])
         with mock.patch.object(links, "run_bounded", side_effect=expired) as runner:
-            with self.assertRaisesRegex(links.LinkError, "failed in"):
+            with self.assertRaisesRegex(links.LinkError, "failed in .* within 30 minutes.*--install-timeout-minutes` up to 150"):
                 links.run_install(self.worktree, self.worktree, self.install_command())
             runner.assert_called_once_with(self.install_command(), shell=True, cwd=self.worktree, timeout=links.INSTALL_TIMEOUT_SECONDS)
+
+    def test_the_install_limit_can_be_raised_below_the_stale_lock_age(self):
+        with mock.patch.object(links, "run_bounded", side_effect=links.run_bounded) as runner:
+            self.run_script("apply", "--install-timeout-minutes", "90")
+        limits = [call.kwargs["timeout"] for call in runner.call_args_list if call.kwargs.get("shell")]
+        self.assertEqual(limits, [90 * 60])
+        self.assertLess(links.MAX_INSTALL_TIMEOUT_MINUTES * 60, links.STALE_LOCK_SECONDS)
+        for minutes in ("0", str(links.MAX_INSTALL_TIMEOUT_MINUTES + 1), "long"):
+            with self.subTest(minutes=minutes), self.assertRaises(SystemExit):
+                self.call("apply", "--worktree", str(self.worktree), "--install-timeout-minutes", minutes)
 
     def test_a_folder_inside_the_worktree_is_refused(self):
         with self.assertRaisesRegex(links.LinkError, "name the worktree root"):

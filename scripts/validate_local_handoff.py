@@ -10,7 +10,10 @@ checkout:
 - checkout: the repository root, or `--target-root` for a run of another
   repository such as an application, is the Git top level, and `--base` is an
   ancestor of its HEAD. A target root must hold the run's target repository
-  (one of its remotes names it), and the run record must be in an evidence snapshot;
+  (one of its remotes names it), and the run record must be in an evidence snapshot.
+  With `--target-without-remote`, for a local-only repository, the target root
+  must have no remote at all, and the output's `limitations` says that nothing
+  proves which repository it is;
   `--repository-root` stays the Agent Context checkout that the governance
   files come from;
 - run record: the strict schema-3 checks of `dev_run.py validate`;
@@ -219,8 +222,8 @@ def _relative(path: Path, root: Path) -> str:
         raise HandoffError(f"{path} is not inside the checkout {root}") from error
 
 
-def _verify_target_root(target_root: Path, run_path: Path) -> None:
-    """Stop unless a remote of `target_root` names the target repository of the run record at `run_path`."""
+def _verify_target_root(target_root: Path, run_path: Path, without_remote: bool = False) -> None:
+    """Stop unless a remote of `target_root` names the target repository of the run record at `run_path`, or `without_remote` and it has none."""
     try:
         target = json.loads(run_path.read_text(encoding="utf-8")).get("target")
     except (OSError, UnicodeDecodeError, ValueError, AttributeError):
@@ -228,6 +231,11 @@ def _verify_target_root(target_root: Path, run_path: Path) -> None:
     repository = target.get("repository") if isinstance(target, dict) else None
     if isinstance(repository, str) and same_repository(repository, AGENT_CONTEXT_REPOSITORY):
         raise HandoffError("--target-root is for a run of another repository; an Agent Context run is checked in --repository-root")
+    if without_remote:
+        remotes = git(target_root, "remote").stdout.split()
+        if remotes:
+            raise HandoffError(f"--target-without-remote is for a checkout without a remote; {target_root} has {', '.join(remotes)}")
+        return
     named = checkout_repositories(target_root)
     if not isinstance(repository, str) or not any(same_repository(name, repository) for name in named):
         raise HandoffError(f"--target-root {target_root} is a checkout of {', '.join(named) or 'no GitHub remote'}, not of the run's target {repository}")
@@ -292,12 +300,13 @@ def validate(
     projection_dir: Path | None,
     evidence_root: Path | None = None,
     target_root: Path | None = None,
+    target_without_remote: bool = False,
 ) -> dict[str, object]:
     """Check the handoff of `run_path` in `root`; a snapshot compares with the evidence store of `evidence_root`, else the checkout whose cache holds it, else `root`.
 
     `target_root` is the checkout of the run's target repository when it is not
     Agent Context: its changes are the run's, and `root` only provides the
-    governance files.
+    governance files. `target_without_remote` accepts one that has no remote.
     """
     snapshot = snapshot_root(run_path)
     logs_root = snapshot or root
@@ -306,10 +315,12 @@ def validate(
         projection_dir.resolve().is_relative_to(path.resolve()) for path in {root, logs_root, work_root}
     ):
         raise HandoffError(f"--projection-dir must be outside the checkout and the snapshot: {projection_dir}")
+    if target_without_remote and target_root is None:
+        raise HandoffError("--target-without-remote needs --target-root")
     if target_root is not None:
         if snapshot is None:
             raise HandoffError("--target-root needs the run record in an evidence snapshot")
-        _verify_target_root(target_root, run_path)
+        _verify_target_root(target_root, run_path, target_without_remote)
     checkout = checkout_identity(work_root, base)
     run_relative = _relative(run_path, logs_root)
     try:
@@ -432,6 +443,7 @@ def validate(
             "unrelatedPaths": unrelated,
         },
         "remotePersistence": REMOTE_PERSISTENCE,
+        "limitations": [f"{target_root} has no remote, so nothing proves that it holds {target_repository}"] if target_without_remote else [],
         "valid": not errors,
         "errors": errors,
     }
@@ -447,6 +459,9 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--target-root",
         help="Checkout of the run's target repository when it is not Agent Context, such as an application worktree; the record must be in an evidence snapshot",
+    )
+    parser.add_argument(
+        "--target-without-remote", action="store_true", help="Accept a --target-root that has no remote, for a local-only repository; reported as a limitation"
     )
     parser.add_argument("--base", default="HEAD", help="Commit the run started from, in --target-root when given; defaults to HEAD")
     parser.add_argument(
@@ -465,7 +480,7 @@ def main(argv: list[str] | None = None) -> int:
     try:
         result = validate(
             root, Path(args.run), args.base, args.include, args.allow_unrelated, projection_dir, evidence_root,
-            Path(args.target_root) if args.target_root else None,
+            Path(args.target_root) if args.target_root else None, args.target_without_remote,
         )
     except (HandoffError, DevRunError, LifecycleError, OSError) as error:
         print(str(error), file=sys.stderr)

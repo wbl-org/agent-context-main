@@ -409,6 +409,20 @@ class CheckTests(unittest.TestCase):
         self.assertIn("claude-mods/steps-band/tsconfig.json is generated", problems)
         self.assertEqual(report["cli"], "skipped")
 
+    def test_a_failing_test_run_names_each_failed_test_and_keeps_its_details(self) -> None:
+        passed = [f"(pass) case {number} [1.00ms]" for number in range(60)]
+        lines = ["error: expected true", "(fail) guard > blocks a push [3.00ms]", *passed, "(fail) guard > times out [5000.00ms]", *passed, " 2 fail"]
+        folder = str(self.root / "claude-mods" / "steps-band")
+        runner = FakeRunner({("plugin", "test", folder): (1, "\n".join(lines))})
+
+        report, ok = cm.check(self.root, ["steps-band"], CLI, runner)
+
+        self.assertFalse(ok)
+        failed = ["guard > blocks a push [3.00ms]", "guard > times out [5000.00ms]"]
+        self.assertEqual(report["cli"][-1]["failedTests"], failed)
+        self.assertEqual(report["cli"][-1]["output"].splitlines(), [lines[0], lines[1], lines[62], lines[-1]])
+        self.assertEqual(report["problems"], [f"`claude plugin test {folder}` exited 1" + "".join(f"\n  failed: {name}" for name in failed)])
+
     def test_a_failing_cli_run_fails_the_check(self) -> None:
         runner = FakeRunner({("plugin", "validate", str(self.root)): (1, "plugins[0]: bad hooks module")})
 

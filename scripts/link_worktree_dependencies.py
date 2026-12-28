@@ -96,7 +96,7 @@ A failed `relink` restores the worktree's previous link.
 
 Usage:
   python scripts/link_worktree_dependencies.py plan --worktree <path> [--only <package dir>]
-  python scripts/link_worktree_dependencies.py apply --worktree <path> [--only <package dir>] [--install-command "<command>"] [--restore-command "<command>"]
+  python scripts/link_worktree_dependencies.py apply --worktree <path> [--only <package dir>] [--install-command "<command>"] [--restore-command "<command>"] [--install-timeout-minutes <minutes>]
   python scripts/link_worktree_dependencies.py store --repository <checkout>... [--apply] [--min-age-hours 1]
 
 Exit status: 0 when every folder is linked, installed, skipped or already
@@ -189,8 +189,9 @@ MAX_ALTERNATE_ENTRIES = 9
 FAILED_RESULTS = frozenset({"blocked", "refused", "failed"})
 OUTPUT_TAIL_LINES = 20
 # Cold network restores and package lifecycle builds need more time than Git probes.
-# Still stop an install after 30 minutes, well before the stale-store lock interval.
+# Still stop an install after 30 minutes, or after `--install-timeout-minutes`, well before the stale-store lock interval.
 INSTALL_TIMEOUT_SECONDS = 30 * 60
+MAX_INSTALL_TIMEOUT_MINUTES = (STALE_LOCK_SECONDS - 30 * 60) // 60
 IS_WINDOWS = os.name == "nt"
 
 
@@ -731,12 +732,17 @@ def delete_tree(path: Path, root: Path) -> None:
         shutil.rmtree(path, onerror=retry_writable)
 
 
-def run_install(root: Path, package: Path, command: str, folder_name: str = DEPENDENCY_FOLDER) -> None:
-    """Run `command` in `package`, never through a link."""
+def run_install(root: Path, package: Path, command: str, folder_name: str = DEPENDENCY_FOLDER, timeout: int = INSTALL_TIMEOUT_SECONDS) -> None:
+    """Run `command` in `package` for at most `timeout` seconds, never through a link."""
     ensure_no_link(root, package / folder_name)
     try:
-        completed = run_bounded(command, shell=True, cwd=package, timeout=INSTALL_TIMEOUT_SECONDS)
-    except (OSError, subprocess.TimeoutExpired) as exc:
+        completed = run_bounded(command, shell=True, cwd=package, timeout=timeout)
+    except subprocess.TimeoutExpired as exc:
+        raise LinkError(
+            f"`{command}` failed in {package}: it did not finish within {timeout // 60} minutes; on a busy machine, rerun before starting a"
+            f" Docker stack or tests, with `--install-timeout-minutes` up to {MAX_INSTALL_TIMEOUT_MINUTES}"
+        ) from exc
+    except OSError as exc:
         raise LinkError(f"`{command}` failed in {package}: {exc}") from exc
     if completed.returncode != 0:
         tail = "\n".join((completed.stdout + completed.stderr).splitlines()[-OUTPUT_TAIL_LINES:])
@@ -957,7 +963,7 @@ def fill_entry(store_entry: Path, worktree: Path, package: Path, name: str, entr
         folder = package / name
         if os.path.lexists(folder):
             raise LinkError(f"{folder} exists; the install needs it absent")
-        run_install(worktree, package, command, name)
+        run_install(worktree, package, command, name, entry.get("installTimeoutSeconds", INSTALL_TIMEOUT_SECONDS))
         if is_link(folder) or not folder.is_dir():
             raise LinkError(f"`{command}` did not create {folder}")
         shutil.move(str(folder), str(store_entry / name))
@@ -1052,7 +1058,7 @@ def record_checkout(store: Path, main: Path) -> None:
         handle.write(f"{main}\n")
 
 
-def build_report(command: str, worktree: Path, only: list[str], override: str | None, root: Path, restore: str | None = None) -> dict:
+def build_report(command: str, worktree: Path, only: list[str], override: str | None, root: Path, restore: str | None = None, install_timeout: int = INSTALL_TIMEOUT_SECONDS) -> dict:
     main = main_checkout(worktree)
     store = root / repository_name(main)
     tracked = tracked_paths(worktree)
@@ -1079,6 +1085,7 @@ def build_report(command: str, worktree: Path, only: list[str], override: str | 
         if command == "apply":
             record_checkout(store, main)
             for entry in folders:
+                entry["installTimeoutSeconds"] = install_timeout
                 apply_entry(worktree, root, entry)
     outcome_key = "result" if command == "apply" else "decision"
     return {
@@ -1216,6 +1223,13 @@ def build_store_report(repositories: list[Path], root: Path, apply: bool, min_ag
     return {"command": "store", "store": str(root), "apply": apply, "ok": ok, "checkouts": checked, "entries": rows}
 
 
+def install_minutes(text: str) -> int:
+    minutes = int(text)
+    if not 1 <= minutes <= MAX_INSTALL_TIMEOUT_MINUTES:
+        raise argparse.ArgumentTypeError(f"must be 1 to {MAX_INSTALL_TIMEOUT_MINUTES} minutes, below the age at which a lock counts as abandoned")
+    return minutes
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     subparsers = parser.add_subparsers(dest="command", required=True)
@@ -1225,6 +1239,10 @@ def build_parser() -> argparse.ArgumentParser:
         subparser.add_argument("--only", action="append", default=[], help="a package directory relative to the worktree root (repeatable; `.` for the root)")
         subparser.add_argument("--install-command", help="replaces the npm install command chosen from the tracked lock file")
         subparser.add_argument("--restore-command", help="fills each selected solution's NuGet packages folder by running this command in the worktree's solution folder instead of copying from the main checkout")
+        subparser.add_argument(
+            "--install-timeout-minutes", type=install_minutes, default=INSTALL_TIMEOUT_SECONDS // 60, metavar="MINUTES",
+            help=f"stops each install after this long (default {INSTALL_TIMEOUT_SECONDS // 60}, at most {MAX_INSTALL_TIMEOUT_MINUTES}); raise it on a busy machine",
+        )
         subparser.add_argument("--store-root", type=Path, help=f"dependency store (default ${STORE_ENVIRONMENT}, else %%USERPROFILE%%\\.agent-deps)")
     store = subparsers.add_parser("store", help="list the store entries of repositories and purge the unreferenced ones")
     store.add_argument("--repository", action="append", type=Path, required=True, help="a checkout of the repository (repeatable)")
@@ -1241,7 +1259,7 @@ def main(argv: list[str] | None = None) -> int:
         if args.command == "store":
             report = build_store_report([path.resolve() for path in args.repository], root, args.apply, args.min_age_hours)
         else:
-            report = build_report(args.command, args.worktree.resolve(), args.only, args.install_command, root, args.restore_command)
+            report = build_report(args.command, args.worktree.resolve(), args.only, args.install_command, root, args.restore_command, args.install_timeout_minutes * 60)
     except StoreBusy as exc:
         print(f"link_worktree_dependencies: {exc}", file=sys.stderr)
         return 1

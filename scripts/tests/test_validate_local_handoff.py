@@ -709,6 +709,22 @@ class LocalHandoffTests(unittest.TestCase):
         self.assertEqual((2, None), (code, result))
         self.assertIn("is a checkout of no GitHub remote, not of the run's target Owner/app", error)
 
+    def test_local_only_application_checkout_is_accepted_on_request_as_a_limitation(self):
+        app, run_path, base, store = self.application_run(["src/app.py"])
+        arguments = (str(run_path), "--repository-root", str(self.root), "--base", base, "--target-without-remote")
+        with mock.patch.object(validate_local_handoff, "configured_store", return_value=store):
+            code, result, error = run(*arguments, "--target-root", str(app))
+            self.assertEqual((2, None), (code, result))
+            self.assertIn("has origin", error)
+            code, result, error = run(*arguments)
+            self.assertEqual((2, None), (code, result))
+            self.assertIn("--target-without-remote needs --target-root", error)
+            git(app, "remote", "remove", "origin")
+            code, result, _ = run(*arguments, "--target-root", str(app))
+        self.assertEqual(0, code, result and result["errors"])
+        self.assertEqual([f"{app} has no remote, so nothing proves that it holds Owner/app"], result["limitations"])
+        self.assertIn("src/app.py", result["inventory"]["candidatePaths"])
+
     def test_agent_context_run_refuses_a_target_root(self):
         store, receipt = self.evidence_snapshot(TARGET)
         with mock.patch.object(validate_local_handoff, "configured_store", return_value=store):

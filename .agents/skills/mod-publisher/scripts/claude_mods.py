@@ -77,6 +77,10 @@ IGNORED_NAMES = frozenset(
     {"node_modules", "__pycache__", ".DS_Store", "Thumbs.db", ".git", ".hg", ".svn", ".env", ".envrc"}
 )
 OUTPUT_TAIL_LINES = 40
+# A failed test's details stand above its `(fail)` line, so a failed run keeps more lines, without the passed tests.
+FAILED_OUTPUT_TAIL_LINES = 200
+PASSED_TEST = "(pass) "
+FAILED_TEST = "(fail) "
 # The ``userinfo@`` of a ``scheme://`` URL, up to the last ``@`` before the path: a
 # Git source can carry a user name and a token or password there. The scheme is
 # bounded, so a long dotted run is scanned in linear time, and it needs no word
@@ -401,19 +405,23 @@ def scrubbed(value: object) -> object:
     return value
 
 
-def tail(text: str) -> str:
+def tail(text: str, lines: int = OUTPUT_TAIL_LINES) -> str:
     """The last lines of a CLI's output, enough to show why it failed, without URL credentials."""
-    return redact_credentials("\n".join(text.strip().splitlines()[-OUTPUT_TAIL_LINES:]))
+    return redact_credentials("\n".join(text.strip().splitlines()[-lines:]))
 
 
 def run_cli(runner: Runner, cli: str, args: Sequence[str]) -> dict:
-    """Run one Claude Code CLI command and record it as the report shows it."""
+    """Run one Claude Code CLI command and record it as the report shows it, with ``failedTests`` when tests failed."""
     result = runner([cli, *args])
-    return {
-        "command": " ".join(["claude", *args]),
-        "exitCode": result.returncode,
-        "output": tail((result.stdout or "") + "\n" + (result.stderr or "")),
-    }
+    text = (result.stdout or "") + "\n" + (result.stderr or "")
+    record = {"command": " ".join(["claude", *args]), "exitCode": result.returncode, "output": tail(text)}
+    if result.returncode != 0:
+        kept = [line for line in text.splitlines() if not line.startswith(PASSED_TEST)]
+        record["output"] = tail("\n".join(kept), FAILED_OUTPUT_TAIL_LINES)
+        failed = [redact_credentials(line.removeprefix(FAILED_TEST)) for line in kept if line.startswith(FAILED_TEST)]
+        if failed:
+            record["failedTests"] = list(dict.fromkeys(failed))
+    return record
 
 
 def check(root: Path, names: Sequence[str], cli: str | None, runner: Runner) -> tuple[dict, bool]:
@@ -493,7 +501,11 @@ def check(root: Path, names: Sequence[str], cli: str | None, runner: Runner) -> 
     if cli is not None and marketplace_path.is_file():
         runs.append(run_cli(runner, cli, ["plugin", "validate", str(root)]))
         runs.extend(run_cli(runner, cli, ["plugin", "test", str(listed[name])]) for name in tested)
-    problems.extend(f"`{run['command']}` exited {run['exitCode']}" for run in runs if run["exitCode"] != 0)
+    problems.extend(
+        f"`{run['command']}` exited {run['exitCode']}" + "".join(f"\n  failed: {name}" for name in run.get("failedTests", []))
+        for run in runs
+        if run["exitCode"] != 0
+    )
     report = {
         "mods": selected,
         "problems": problems,
