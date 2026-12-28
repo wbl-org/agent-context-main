@@ -287,6 +287,7 @@ def _fixed_answer(arguments: tuple[str, ...]) -> bool:
 
     An object ID names its content, so the parents, tree, diff and merge of full IDs never change; neither does
     the common Git directory. Anything else (a ref, an abbreviated ID, a path, the index, the working tree) can.
+    Git attributes also shape a diff or a merge; the gate never edits them, and a run reads them once per answer.
     """
     if arguments == ("rev-parse", "--git-common-dir"):
         return True

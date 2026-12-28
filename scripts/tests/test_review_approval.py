@@ -565,8 +565,6 @@ class PushDestinationTests(unittest.TestCase):
 
 
 class KeptAnswersTests(unittest.TestCase):
-    """The gate asks Git once for an answer that cannot change, and again for any other."""
-
     def setUp(self):
         scripts = ROOT / "scripts"
         specification = importlib.util.spec_from_file_location("review_gate_kept_answers", scripts / "review_approval.py")
