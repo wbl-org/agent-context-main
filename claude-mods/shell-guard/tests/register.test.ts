@@ -184,10 +184,12 @@ test('the final page fits and passes unchanged', async ($, on) => {
   expect(seen[0]).not.toHaveProperty('limit')
 })
 
-test('an explicitly limited Read remains unchanged without probing', async ($, on) => {
+test('an explicitly limited or allowed large Read remains unchanged without probing', async ($, on) => {
   const { seen, runs } = readCalls(on, 1000000, '')
   await $.tool.call({ tool: 'Read', file_path: '/repo/big.ts', offset: 3, limit: 20 })
   expect(seen[0]).toMatchObject({ offset: 3, limit: 20 })
+  await $.tool.call({ tool: 'Read', file_path: '/repo/big.ts', allow_large: true })
+  expect(seen[1]).not.toHaveProperty('limit')
   expect(runs).toEqual([])
 })
 
@@ -277,6 +279,7 @@ test('an authorized page probe follows the exact Read permission check', async (
   const result = await $.tool.call({ tool: 'Read', file_path: '/repo/big.ts', offset: 8 })
   expect(result.context?.join()).toContain('"offset":15,"limit":7')
   expect(calls.slice(0, 3)).toEqual(['check', 'stat', 'probe'])
+  expect(calls.filter(call => call !== 'check')).toEqual(['stat', 'probe'])
 })
 
 test('a prefix scan beyond the work budget gives bounded recovery rather than an unbounded Read', async ($, on) => {

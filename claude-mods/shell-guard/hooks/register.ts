@@ -342,7 +342,7 @@ export const register: Register = on => {
   // Never silently change a Read's scope: a limited page says it is partial, and it goes through the normal permission checks.
   on('tool.call', { tool: 'Read' }, async ($, e, next) => {
     const offset = e.offset ?? 1
-    if (e.limit !== undefined || NON_TEXT_READ.test(e.file_path) || !Number.isSafeInteger(offset) || offset < 1) return next(e)
+    if (e.limit !== undefined || e.allow_large === true || NON_TEXT_READ.test(e.file_path) || !Number.isSafeInteger(offset) || offset < 1) return next(e)
     // Only an already allowed Read may trigger privileged metadata or content inspection. Let the native tool handle all other decisions.
     const input = { file_path: e.file_path, ...(e.offset === undefined ? {} : { offset: e.offset }) }
     if ((await $.tool.check({ tool: 'Read', input })).decision !== 'allow') return next(e)
