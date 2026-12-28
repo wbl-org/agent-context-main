@@ -227,6 +227,8 @@ class RunMetricsTests(unittest.TestCase):
         for command in ("python yeet/guarded_push.py --remote origin",
                         "AGENT_CONTEXT_SESSION_ID=s python yeet/guarded_push.py \\\n  --remote origin"):
             self.assertTrue(claude_transcripts.may_execute_gate(command))
+        self.assertEqual(claude_transcripts.gate_invocation("python yeet/guarded_push.py --remote origin"),
+                         ("push", ["--remote", "origin"]))
         self.assertFalse(claude_transcripts.may_execute_gate("cat scripts/guarded_push.py"))
 
     def test_human_input_classification(self):
