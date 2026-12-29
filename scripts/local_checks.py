@@ -309,7 +309,9 @@ def run_checks(
         "with open(sys.argv[1], 'wb') as report:\n"
         "    raise SystemExit(subprocess.call(sys.argv[2:], stdout=report))\n"
     )
-    with tempfile.TemporaryDirectory(prefix="ac-local-check-") as directory:
+    # A process that was just killed can still hold the report on Windows; that
+    # must not replace the result.
+    with tempfile.TemporaryDirectory(prefix="ac-local-check-", ignore_cleanup_errors=True) as directory:
         report_path = Path(directory) / "report.json"
         options = {"inherit_output": True} if log_stream is None else {
             "binary": True, "stdout_file": log_stream, "merge_output": True,

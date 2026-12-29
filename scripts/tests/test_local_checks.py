@@ -593,6 +593,30 @@ class FullCheckTests(LocalChecksTestCase):
         self.assertEqual((result["status"], result["tip"]), ("error", tip))
         self.assertEqual(result["failure"], "scripts/run_checks.py timed out after 5 s and was killed with its processes")
 
+    def test_a_report_still_held_after_the_timeout_leaves_the_timeout_message(self):
+        held = []
+
+        def outlive(command, **options):
+            report = Path(command[4])
+            report.write_text("{}", encoding="utf-8")
+            held.append(report)
+            raise subprocess.TimeoutExpired(command, options["timeout"])
+
+        unlink = os.unlink
+
+        def refuse(path, *arguments, **options):
+            if Path(path).name == "report.json":
+                raise PermissionError(13, "held by another process", str(path))
+            return unlink(path, *arguments, **options)
+
+        with mock.patch.object(local_checks, "run_bounded", side_effect=outlive), mock.patch.object(os, "unlink", refuse):
+            code, report, failure = local_checks.run_checks(self.repository, None, [], timeout=5)
+        for path in held:
+            self.assertTrue(path.is_file())
+            shutil.rmtree(path.parent)
+        self.assertEqual((code, report, len(held)), (2, None, 1))
+        self.assertEqual(failure, "scripts/run_checks.py timed out after 5 s and was killed with its processes")
+
     def test_a_lock_whose_holder_no_longer_runs_is_taken_at_once(self):
         lock = local_checks.state_root(self.repository) / local_checks.FULL_LOCK
         lock.parent.mkdir(parents=True, exist_ok=True)
