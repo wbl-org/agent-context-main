@@ -248,9 +248,42 @@ class SaveAndRestoreTests(TranscriptCase):
         compaction_brief.save({**self.hook, "transcript_path": str(self.root / "missing.jsonl")}, self.agents)
         self.assertIsNone(compaction_brief.restore_context({"session_id": SESSION, "source": "compact"}, self.agents))
         compaction_brief.save(self.hook, self.agents)
-        with mock.patch.object(compaction_brief, "build", side_effect=RuntimeError("boom")), self.assertRaises(RuntimeError):
+        with mock.patch.object(compaction_brief, "render", side_effect=RuntimeError("boom")), self.assertRaises(RuntimeError):
             compaction_brief.save(self.hook, self.agents)
         self.assertIsNone(compaction_brief.restore_context({"session_id": SESSION, "source": "compact"}, self.agents))
+
+    def test_the_brief_names_the_missing_plan_and_handoff_of_a_governed_run(self):
+        changed = [
+            tool_use("m", "Bash", {"command": "python scripts/resolve_instruction_scope.py --mode mutation"}),
+            tool_result("m", "ok"),
+            tool_use("e", "Bash", {"command": "git commit -m x"}),
+            tool_result("e", "[main 1234567] x"),
+        ]
+        agents = self.root / "agents"
+        hook = {"session_id": SESSION, "transcript_path": str(self.write(*changed)), "cwd": str(self.root)}
+        brief = compaction_brief.save(hook, agents).read_text(encoding="utf-8")
+        self.assertIn("## Agent Context run: files changed, not closed yet\n- Plan: none seen", brief)
+        self.assertIn("- Stage 8 handoff: none since the last change", brief)
+        self.assertIn("Plan: none seen", compaction_brief.build(self.transcript))
+        self.write(*changed, tool_use("s", "Skill", {"skill": "agent-context-maintainer"}), tool_result("s", "ok"))
+        self.assertNotIn("Agent Context run", compaction_brief.save(hook, agents).read_text(encoding="utf-8"))
+
+    def test_the_brief_is_saved_before_the_run_state_and_without_it_on_a_failure(self):
+        agents = self.root / "agents"
+        hook = {"session_id": SESSION, "transcript_path": str(self.write(user("keep this")))}
+        seen = []
+
+        def state(_):
+            seen.append(compaction_brief.brief_path(agents, SESSION).read_text(encoding="utf-8"))
+            return ["Plan: none seen"]
+
+        with mock.patch.object(compaction_brief, "run_state", side_effect=state):
+            brief = compaction_brief.save(hook, agents).read_text(encoding="utf-8")
+        self.assertIn("keep this", seen[0])
+        self.assertNotIn("Plan: none seen", seen[0])
+        self.assertIn("Plan: none seen", brief)
+        with mock.patch.dict(sys.modules, {"finisher_check": None}):
+            self.assertIn("keep this", compaction_brief.save(hook, agents).read_text(encoding="utf-8"))
 
     def test_a_session_id_cannot_leave_the_briefs_folder(self):
         target = compaction_brief.save({**self.hook, "session_id": "../../evil"}, self.agents)

@@ -13,6 +13,9 @@ words. This script saves those facts just before the compaction and gives them b
   re-check Git and redo the step in progress, or nothing for any other source or without a brief.
   The JSON is ASCII, so a Windows console encoding never mangles an accented quote.
 
+When a governed Agent Context run changed files without a stage 8 handoff since, the brief also names
+its plan, or its absence, and the missing handoff, as the Stop hook (`finisher_check.py`) reads them.
+
 The facts come from the transcript and Git, never from a model, and each section is left out when
 empty. Both commands exit 0 whatever happens, so a compaction is never blocked.
 
@@ -192,6 +195,19 @@ def git(cwd: str, *arguments: str) -> str:
     return done.stdout.strip() if done.returncode == 0 else ""
 
 
+def run_state(transcript: Path) -> list[str]:
+    """What the governed run in progress still lacks (`finisher_check.run_state`); empty on any failure."""
+    try:
+        scripts = str(Path(__file__).resolve().parent)
+        if scripts not in sys.path:
+            sys.path.insert(0, scripts)
+        import finisher_check
+
+        return finisher_check.run_state(finisher_check.read_transcript(str(transcript)))
+    except Exception:  # noqa: BLE001 - the brief is still worth giving without this section
+        return []
+
+
 def render(facts: dict[str, Any], session: str, transcript: Path, trigger: str, cwd: str) -> str:
     """The brief as Markdown, cut to MAX_BRIEF_CHARS."""
     stamp = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%MZ")
@@ -206,6 +222,9 @@ def render(facts: dict[str, Any], session: str, transcript: Path, trigger: str, 
         lines.append(f"Branch {branch or '(detached)'} | HEAD {git(cwd, 'log', '--no-show-signature', '-1', '--format=%h %s')} | worktree {top} ({'linked worktree' if linked else 'main checkout'})")
     if facts["pull_request"]:
         lines.append(f"Pull request last mentioned: {facts['pull_request']}")
+    if facts.get("run"):
+        lines += ["", "## Agent Context run: files changed, not closed yet"]
+        lines += [f"- {line}" for line in facts["run"]]
     if facts["plan"]:
         lines += ["", "## Plan (last TodoWrite)"]
         lines += [f"- [{STATUS_MARK.get(str(todo.get('status')), ' ')}] {one_line(str(todo.get('content', '')), 160)}" for todo in facts["plan"]]
@@ -231,6 +250,7 @@ def render(facts: dict[str, Any], session: str, transcript: Path, trigger: str, 
 
 def build(transcript: Path, cwd: str = "", session: str = "", trigger: str = "") -> str:
     facts = collect(transcript)
+    facts["run"] = run_state(transcript)
     return render(facts, session, transcript, trigger, cwd or facts["cwd"])
 
 
@@ -254,7 +274,8 @@ def save(hook_input: dict[str, Any], agents: Path) -> Path | None:
     """Write the brief of a PreCompact hook input; None when the input names no readable transcript.
 
     The brief of an earlier compaction is deleted first, so a save that fails or is killed leaves none
-    rather than an old one that the next restore would give as the latest.
+    rather than an old one that the next restore would give as the latest. The brief is saved before the run
+    state is read, so a slow read that the hook's time limit ends loses only that section.
     """
     target = brief_path(agents, str(hook_input.get("session_id") or ""))
     if target is None:
@@ -263,11 +284,20 @@ def save(hook_input: dict[str, Any], agents: Path) -> Path | None:
     transcript = Path(str(hook_input.get("transcript_path") or ""))
     if not transcript.is_file():
         return None
-    text = build(transcript, str(hook_input.get("cwd") or ""), str(hook_input.get("session_id") or ""), str(hook_input.get("trigger") or ""))
+    session, trigger = str(hook_input.get("session_id") or ""), str(hook_input.get("trigger") or "")
+    facts = collect(transcript)
+    cwd = str(hook_input.get("cwd") or "") or facts["cwd"]
     target.parent.mkdir(parents=True, exist_ok=True)
     temporary = target.with_name(f"{target.name}.{os.getpid()}.tmp")
-    temporary.write_text(text + "\n", encoding="utf-8")
-    os.replace(temporary, target)
+
+    def write() -> None:
+        temporary.write_text(render(facts, session, transcript, trigger, cwd) + "\n", encoding="utf-8")
+        os.replace(temporary, target)
+
+    write()
+    facts["run"] = run_state(transcript)
+    if facts["run"]:
+        write()
     prune(target.parent)
     return target
 
