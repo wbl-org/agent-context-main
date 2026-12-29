@@ -17,11 +17,12 @@ Actions quota (its PowerShell tests run locally on Windows instead):
   the processor count, up to 8, or the given number: one per
   `scripts/tests/test_*.py` module, the known slow ones first, one per module
   of a known slow skill directory, and one per other directory. `--jobs 1`
-  runs one discover per directory in turn. Either way the suites are reported per directory in the same order, each with the
-  summed duration of its subprocesses, and the check records its wall-clock
-  duration. A discover subprocess still running after 800 seconds per test
-  module it finds is killed with every process it started, and its unit fails
-  as timed out. From the command line, three machine-wide aids of
+  runs one discover per directory in turn. Either way the suites are
+  reported per directory in the same order, each with the summed duration of
+  its subprocesses, and the check records its wall-clock duration. A discover
+  subprocess still running after 800 seconds per test module it finds is killed
+  with every process it started, and its unit fails as timed out.
+  From the command line, three machine-wide aids of
   `machine_lock.py` and `check_cache.py` apply: every discover subprocess
   of every running `run_checks.py` first takes one of the CPU slots (the
   processor count up to 8, or `AGENT_CONTEXT_CPU_SLOTS`; 0 disables them);
@@ -124,9 +125,10 @@ a warning; a `--base` that is not a known commit (a rewritten branch or a shallo
 clone) fails them, so a caller resolves such a base, for instance to the merge base
 with `origin/main`, before the call. With `--tests scoped`, the
 `unit-tests` run only the units that cover the paths the range changes, one
-per `scripts/tests` module; `scoped_test_units` says which, and a change to a
-shared test helper or to one of `FULL_TEST_INPUTS`, such as the test
-dependencies, runs them all. Without a `--base` that resolves,
+per module of `scripts/tests` or of a known slow skill directory;
+`scoped_test_units` says which, and a change to a shared test helper or to one
+of `FULL_TEST_INPUTS`, such as the test dependencies, runs them all.
+Without a `--base` that resolves,
 every unit runs. The skills and lock checks need PyYAML, which
 `requirements-dev.txt` lists, for Python 3.11 or later. Under GitHub
 Actions, the JSON report is followed by an error annotation for each failed
@@ -803,9 +805,10 @@ def check_unit_tests(
     """Run the unit tests, `jobs` discover subprocesses at a time, and report them per directory.
 
     With `changed`, the paths a range changes, only the units that cover them
-    run, one per `scripts/tests` module. Results are read back in unit order,
-    not completion order, so the suites, the logged output of each failing
-    unit, and the errors are deterministic. A unit that `cache` holds a pass
+    run, one per module of `scripts/tests` or of a known slow skill directory.
+    Results are read back in unit order, not completion order, so the suites,
+    the logged output of each failing unit, and the errors are deterministic.
+    A unit that `cache` holds a pass
     of is reported from it, with its recorded counts and no duration; each
     unit that passes is added to it, unless the checkout no longer holds
     exactly the cache's tree once the units ran. With `slots`, each subprocess

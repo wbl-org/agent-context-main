@@ -550,6 +550,8 @@ skills:
     Assert-True ($first.status -eq 'passed') 'the first all-client setup should pass'
     Assert-True ($first.installedSkillCount -eq 2) 'the first setup should report two installed skills'
     Assert-True ((Invoke-TestGit @('-C', $checkout, 'config', '--local', '--get', 'core.fsmonitor')) -eq 'true') 'setup should enable fsmonitor'
+    $setupMonitor = & $SetupModule { param($Path) (Invoke-GitResult -Arguments @('-C', $Path, 'config', '--get', 'core.fsmonitor')).Output -join '' } $checkout
+    Assert-True ($setupMonitor -eq 'false') 'the Git commands of the setup should run without fsmonitor'
     Assert-True ((Invoke-TestGit @('-C', $checkout, 'config', '--local', '--get', 'core.untrackedCache')) -eq 'true') 'setup should enable the untracked cache'
     $monitorWorktree = Join-Path $temporaryRoot 'monitor-worktree'
     Invoke-TestGit @('-C', $checkout, 'worktree', 'add', '--detach', $monitorWorktree, 'HEAD') | Out-Null
