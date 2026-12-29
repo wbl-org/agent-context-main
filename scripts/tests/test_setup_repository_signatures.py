@@ -23,7 +23,6 @@ class RepositorySignatureTests(SetupTestCase):
             self.assertEqual(run_git("-C", str(self.repo), "rev-parse", "HEAD"), head)
             self.assertTrue(any("was refused: commit" in warning for warning in result["warnings"]))
 
-        # SetupTestCase isolates global and system Git configuration.
         run_git("-C", str(self.repo), "config", "--global", "agentcontext.syncSignaturePolicy", "warn")
         assert_refused()
         run_git("-C", str(self.repo), "config", "--global", "--unset", "agentcontext.syncSignaturePolicy")
@@ -266,7 +265,6 @@ class RepositorySignatureTests(SetupTestCase):
 
         for sync in (False, True):
             with self.subTest(sync=sync):
-                # Each mode must advance a genuinely behind checkout.
                 self.publish(f"remote update {sync}", {"remote.txt": f"new {sync}\n"})
                 target = run_git("-C", str(self.seed), "rev-parse", "HEAD")
                 previous = run_git("-C", str(self.repo), "rev-parse", "HEAD")
