@@ -1,6 +1,7 @@
 import io
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -16,6 +17,7 @@ import compaction_brief
 
 SESSION = "1eed4414-33e3-4cfc-9581-a31cb092055a"
 PR = "https://github.com/wbl-org/agent-context/pull/601"
+FINISHER = SCRIPTS / "finisher_check.py"
 
 
 def line(kind: str, content, **extra) -> str:
@@ -32,6 +34,15 @@ def tool_use(identifier: str, name: str, arguments: dict) -> str:
 
 def tool_result(identifier: str, text: str, error: bool = False) -> str:
     return line("user", [{"type": "tool_result", "tool_use_id": identifier, "content": text, "is_error": error}])
+
+
+def governed_change() -> list[str]:
+    return [
+        tool_use("m", "Bash", {"command": "python scripts/resolve_instruction_scope.py --mode mutation"}),
+        tool_result("m", "ok"),
+        tool_use("e", "Bash", {"command": "git commit -m x"}),
+        tool_result("e", "[main 1234567] x"),
+    ]
 
 
 def run_git(folder: Path, *arguments: str) -> None:
@@ -252,13 +263,9 @@ class SaveAndRestoreTests(TranscriptCase):
             compaction_brief.save(self.hook, self.agents)
         self.assertIsNone(compaction_brief.restore_context({"session_id": SESSION, "source": "compact"}, self.agents))
 
+    @unittest.skipUnless(FINISHER.is_file(), "finisher_check.py is not in this checkout")
     def test_the_brief_names_the_missing_plan_and_handoff_of_a_governed_run(self):
-        changed = [
-            tool_use("m", "Bash", {"command": "python scripts/resolve_instruction_scope.py --mode mutation"}),
-            tool_result("m", "ok"),
-            tool_use("e", "Bash", {"command": "git commit -m x"}),
-            tool_result("e", "[main 1234567] x"),
-        ]
+        changed = governed_change()
         agents = self.root / "agents"
         hook = {"session_id": SESSION, "transcript_path": str(self.write(*changed)), "cwd": str(self.root)}
         brief = compaction_brief.save(hook, agents).read_text(encoding="utf-8")
@@ -282,8 +289,25 @@ class SaveAndRestoreTests(TranscriptCase):
         self.assertIn("keep this", seen[0])
         self.assertNotIn("Plan: none seen", seen[0])
         self.assertIn("Plan: none seen", brief)
-        with mock.patch.dict(sys.modules, {"finisher_check": None}):
-            self.assertIn("keep this", compaction_brief.save(hook, agents).read_text(encoding="utf-8"))
+
+    def test_a_checkout_without_the_finisher_check_saves_the_brief_without_the_run_section(self):
+        scripts = self.root / "scripts"
+        scripts.mkdir()
+        for source in SCRIPTS.glob("*.py"):
+            if source.name != FINISHER.name:
+                shutil.copy2(source, scripts)
+        agents = self.root / "agents"
+        transcript = self.write(user("keep this"), *governed_change())
+        environment = {name: value for name, value in os.environ.items() if name != "PYTHONPATH"}
+        result = subprocess.run(
+            [sys.executable, str(scripts / "compaction_brief.py"), "save", "--agents-path", str(agents)],
+            input=json.dumps({"session_id": SESSION, "transcript_path": str(transcript)}),
+            capture_output=True, text=True, encoding="utf-8", cwd=self.root, env=environment,
+        )
+        self.assertEqual((result.returncode, result.stderr), (0, ""))
+        brief = compaction_brief.brief_path(agents, SESSION).read_text(encoding="utf-8")
+        self.assertIn("keep this", brief)
+        self.assertNotIn("Agent Context run", brief)
 
     def test_a_session_id_cannot_leave_the_briefs_folder(self):
         target = compaction_brief.save({**self.hook, "session_id": "../../evil"}, self.agents)
