@@ -393,12 +393,14 @@ def fsmonitor_is_safe(version: tuple[int, int, int] | None) -> bool:
 
 def fsmonitor_warning() -> str | None:
     """Say that Git is too old for the filesystem monitor, where Git has a built-in one."""
+    if not FSMONITOR_PLATFORM:
+        return None
     version = git_version()
-    if not FSMONITOR_PLATFORM or fsmonitor_is_safe(version):
+    if fsmonitor_is_safe(version):
         return None
     found = "The Git version could not be read" if version is None else f"Git {'.'.join(map(str, version))} is too old"
     return (
-        f"{found}: before Git {'.'.join(map(str, FSMONITOR_GIT))}, its filesystem monitor can hang Git commands forever, so setup keeps "
+        f"{found}: before Git {'.'.join(map(str, FSMONITOR_GIT))}, its filesystem monitor can hang Git commands forever, so setup turns "
         "core.fsmonitor off in the checkout. Update Git (Windows: winget upgrade Git.Git), then rerun setup."
     )
 

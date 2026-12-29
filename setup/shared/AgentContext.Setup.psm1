@@ -625,7 +625,7 @@ function Get-FsmonitorWarning {
         return $null
     }
     $found = if ($null -eq $Version) { 'The Git version could not be read' } else { "Git $Version is too old" }
-    return "${found}: before Git 2.47.1, its filesystem monitor can hang Git commands forever, so setup keeps core.fsmonitor off in the checkout. Update Git (Windows: winget upgrade Git.Git), then rerun setup."
+    return "${found}: before Git 2.47.1, its filesystem monitor can hang Git commands forever, so setup turns core.fsmonitor off in the checkout. Update Git (Windows: winget upgrade Git.Git), then rerun setup."
 }
 
 function Set-GitConfigValue {
