@@ -132,7 +132,7 @@ agentskills validate <path/to/skill-folder>
 Treat an unavailable `agentskills` command as a reported validation limitation rather than silently installing a new dependency. Then package with:
 
 ```bash
-scripts/package_skill.py <path/to/skill-folder> [output-directory]
+scripts/package_skill.py <path/to/skill-folder> [output-directory] [--repository <trusted-checkout>]
 ```
 
 The package must:
