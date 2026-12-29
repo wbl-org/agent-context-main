@@ -81,6 +81,8 @@ _helpers = importlib.util.module_from_spec(_helper_spec)
 _helper_spec.loader.exec_module(_helpers)
 run_bounded = _helpers.run_bounded
 GIT_TIMEOUT_SECONDS = _helpers.GIT_TIMEOUT_SECONDS
+# Before Git 2.47.1, a command that starts the filesystem monitor can wait for it forever (git/git 51907f8fee).
+GIT = ("git", "-c", "core.fsmonitor=false")
 
 
 def require_git() -> None:
@@ -120,7 +122,7 @@ def git_result(
     """Run Git with merged output; only explicitly advisory updates may time out without raising."""
     try:
         completed = run_bounded(
-            ["git", *arguments],
+            [*GIT, *arguments],
             stdin=subprocess.DEVNULL,
             env={**_git_environment(repository_path), **(environment or {})},
             merge_output=True,
@@ -378,7 +380,7 @@ def set_git_config(repository_path: str, name: str, value: str) -> None:
 def assert_no_ignored_skill_files(repository_path: str) -> None:
     # Read literal pathnames, not Git's quoted display form or normalized lines.
     # Keep stderr separate: it is diagnostic text, never a pathname.
-    arguments = ["git", "-C", repository_path, "ls-files", "-z", "--others",
+    arguments = [*GIT, "-C", repository_path, "ls-files", "-z", "--others",
                  "--ignored", "--exclude-standard", "--", ".agents/skills"]
     try:
         completed = run_bounded(
@@ -408,9 +410,8 @@ def assert_no_ignored_skill_files(repository_path: str) -> None:
 
 def merge_checkout_changes(path: str) -> list[str]:
     """Inspect all checkout changes, not only protected installation inputs."""
-    return git(["--no-optional-locks", "-C", path, "-c", "core.fsmonitor=false",
-                "-c", "core.untrackedCache=false", "status", "--porcelain=v1",
-                "--untracked-files=all", "--ignore-submodules=none"], path)
+    return git(["--no-optional-locks", "-C", path, "-c", "core.untrackedCache=false",
+                "status", "--porcelain=v1", "--untracked-files=all", "--ignore-submodules=none"], path)
 
 
 def reconcile_merge_timeout(path: str, branch: str, before: str, target: str,

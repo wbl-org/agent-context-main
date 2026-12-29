@@ -285,7 +285,8 @@ function Invoke-GitResult {
     $previousPreference = $ErrorActionPreference
     try {
         $ErrorActionPreference = 'Continue'
-        $output = @(& git @Arguments 2>&1)
+        # Before Git 2.47.1, a command that starts the filesystem monitor can wait for it forever.
+        $output = @(& git -c core.fsmonitor=false @Arguments 2>&1)
         $exitCode = $LASTEXITCODE
     }
     finally {

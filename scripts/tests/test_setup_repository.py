@@ -388,6 +388,25 @@ class RepositoryTests(SetupTestCase):
         self.assertEqual(run_git("-C", str(self.repo), "config", "--local", "--get", "core.fsmonitor"), "true")
         self.assertEqual(run_git("-C", str(self.repo), "config", "--local", "--get", "core.untrackedCache"), "true")
 
+    def test_no_git_command_of_the_setup_starts_the_filesystem_monitor(self):
+        self.clone()
+        commands = []
+        real_run = repository.run_bounded
+
+        def record(command, **options):
+            commands.append(list(command))
+            return real_run(command, **options)
+
+        with mock.patch.object(repository, "run_bounded", side_effect=record):
+            self.assert_passed(self.install())
+            self.assert_passed(self.install())
+            self.assert_passed(self.validate())
+
+        self.assertTrue([command for command in commands if "status" in command])
+        self.assertTrue([command for command in commands if "ls-files" in command])
+        exposed = [command for command in commands if command[:3] != ["git", "-c", "core.fsmonitor=false"]]
+        self.assertEqual([command for command in exposed if command[-3:] != ["config", "--get", "core.sshCommand"]], [])
+
     def test_validation_names_the_missing_main_signing_setup_of_the_agent_context_checkout(self):
         self.clone()
         self.assert_passed(self.install(claude_session_sync="disable"))
