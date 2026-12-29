@@ -15,9 +15,9 @@ Actions quota (its PowerShell tests run locally on Windows instead):
   bytecode.
   `--jobs auto`, the default, runs as many discover subprocesses at once as
   the processor count, up to 8, or the given number: one per
-  `scripts/tests/test_*.py` module, the known slow ones first, and one per
-  other directory. `--jobs 1` runs one discover per directory in turn. Either
-  way the suites are reported per directory in the same order, each with the
+  `scripts/tests/test_*.py` module, the known slow ones first, one per module
+  of a known slow skill directory, and one per other directory. `--jobs 1`
+  runs one discover per directory in turn. Either way the suites are reported per directory in the same order, each with the
   summed duration of its subprocesses, and the check records its wall-clock
   duration. A discover subprocess still running after 800 seconds per test
   module it finds is killed with every process it started, and its unit fails
@@ -247,34 +247,50 @@ MAX_AUTO_JOBS = 8
 # begin last and run alone.
 # An outdated list only lengthens the run, never changes which tests run.
 SLOW_TEST_MODULES = (
+    "test_git_state.py",
+    "test_git_state_push_gates.py",
+    "test_git_state_push_destination.py",
+    "test_review_approval_main_reverts.py",
+    "test_review_approval_main_losses.py",
+    "test_validate_local_handoff.py",
+    "test_validate_local_handoff_targets.py",
+    "test_instruction_rule_ledger.py",
+    "test_instruction_rule_ledger_replays.py",
     "test_repository_projection_publication.py",
     "test_repository_projection_replay.py",
     "test_evidence_store.py",
     "test_evidence_store_readers.py",
     "test_evidence_store_publication.py",
     "test_setup_repository.py",
+    "test_setup_repository_signatures.py",
     "test_setup_repository_skills.py",
+    "test_setup_repository_skills_collisions.py",
     "test_setup_session_sync.py",
+    "test_setup_session_sync_outcomes.py",
     "test_setup_session_sync_reports.py",
+    "test_setup_session_sync_command_line.py",
     "test_setup_core.py",
     "test_setup_core_install.py",
     "test_setup_core_user_content.py",
     "test_setup_clients.py",
     "test_setup_adapters.py",
+    "test_setup_adapters_hooks.py",
     "test_setup_adapters_native.py",
     "test_upstream_projection_contribution.py",
     "test_upstream_projection_contribution_merges.py",
     "test_upstream_projection_contribution_rescues.py",
     "test_review_approval.py",
     "test_review_approval_brief.py",
+    "test_review_approval_brief_patches.py",
     "test_upstream_projection_contribution_refusals.py",
-    "test_git_state.py",
     "test_local_checks.py",
-    "test_instruction_rule_ledger.py",
     "test_agent_context_release.py",
+    "test_docker_workspace_select.py",
+    "test_docker_workspace_select_stacks.py",
 )
 # Expensive skill suites must not wait until every scripts/tests module has
-# started: that leaves a long final directory running alone.
+# started: that leaves a long final directory running alone. Each of their
+# modules is a unit with its own timeout.
 SLOW_TEST_DIRECTORIES = (".agents/skills/cleanup/scripts",)
 SLOWEST_UNITS_REPORTED = 10
 # A discover subprocess is killed, with every process it started, after this
@@ -430,8 +446,9 @@ def test_units(root: Path, jobs: int, split: bool = False) -> list[tuple[Path, s
 
     One unit per directory when `jobs` is 1 and `split` is false, the
     long-standing behavior. Otherwise `scripts/tests`, which holds most of the
-    tests, is split into one unit per module. Known expensive skill directories
-    and slow modules start first; result aggregation still uses directory order.
+    tests, and the known expensive skill directories are split into one unit per
+    module. Those directories and the slow modules start first; result
+    aggregation still uses directory order.
     """
     directories = test_directories(root)
     scripts_tests, skills = directories[0], directories[1:]
@@ -442,7 +459,7 @@ def test_units(root: Path, jobs: int, split: bool = False) -> list[tuple[Path, s
     modules.sort(key=lambda name: rank.get(name, len(rank)))
     early = [directory for directory in skills if directory.relative_to(root).as_posix() in SLOW_TEST_DIRECTORIES]
     return [
-        *((directory, "test_*.py") for directory in early),
+        *((directory, path.name) for directory in early for path in sorted(directory.glob("test_*.py"))),
         *((scripts_tests, name) for name in modules),
         *((directory, "test_*.py") for directory in skills if directory not in early),
     ]
@@ -644,7 +661,10 @@ def scoped_test_units(root: Path, units: list[tuple[Path, str]], paths: list[str
                 break
             if path in mentioning and mentioning[path] & reached:
                 break
-            if pattern != "test_*.py":
+            if relative.startswith(SKILL_PREFIX):
+                if path.startswith(relative.rsplit("/", 1)[0] + "/"):
+                    break
+            elif pattern != "test_*.py":
                 stem = path[len("scripts/"):-3] if path.startswith("scripts/") and path.endswith(".py") and path.count("/") == 1 else None
                 if (stem and pattern.startswith(f"test_{stem}")) or (path.startswith("setup/") and pattern.startswith("test_setup_")):
                     break
@@ -654,8 +674,6 @@ def scoped_test_units(root: Path, units: list[tuple[Path, str]], paths: list[str
                     break
                 if pattern in JOB_LIMIT_TESTS and (path.startswith(f"{MODS_ROOT}/") or PurePosixPath(path).match(NODE_TEST_GLOB)):
                     break
-            elif relative.startswith(SKILL_PREFIX) and path.startswith(relative.rsplit("/", 1)[0] + "/"):
-                break
             elif relative.startswith(REPOSITORY_PREFIX) and path.startswith(REPOSITORY_PREFIX):
                 break
         else:
