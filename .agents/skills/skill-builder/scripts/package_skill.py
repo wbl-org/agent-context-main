@@ -87,9 +87,11 @@ def inspect_archive(archive: Path, skill_path: Path) -> tuple[bool, str]:
     return True, f"Archive contains {len(expected)} verified files and matches the source."
 
 
-def package_skill(skill_path: str | Path, output_dir: str | Path | None = None) -> Path | None:
+def package_skill(
+    skill_path: str | Path, output_dir: str | Path | None = None, repository: Path | None = None
+) -> Path | None:
     skill = Path(skill_path).resolve()
-    valid, message = validate_skill(skill)
+    valid, message = validate_skill(skill, repository)
     print(message)
     if not valid:
         return None
@@ -142,12 +144,16 @@ def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("skill_path", help="Path to one skill directory")
     parser.add_argument("output_directory", nargs="?", help="Directory for skill.zip")
+    parser.add_argument(
+        "--repository", type=Path, metavar="CHECKOUT",
+        help="trusted checkout that holds the skill: leave out the bytecode caches its Git ignores instead of refusing them",
+    )
     return parser
 
 
 def main() -> int:
     args = build_parser().parse_args()
-    result = package_skill(args.skill_path, args.output_directory)
+    result = package_skill(args.skill_path, args.output_directory, args.repository)
     return 0 if result else 1
 
 

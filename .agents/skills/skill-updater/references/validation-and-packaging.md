@@ -82,6 +82,8 @@ Run:
 PYTHONDONTWRITEBYTECODE=1 python scripts/package_skill.py <path-to-skill> <output-directory>
 ```
 
+In a trusted checkout, add `--repository <checkout>` (`package_skills.py` takes it too): the bytecode caches that its Git ignores are then left out of the archive instead of refused.
+
 The packager must:
 
 1. revalidate the verified source;

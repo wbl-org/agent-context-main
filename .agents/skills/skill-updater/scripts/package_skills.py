@@ -52,11 +52,11 @@ def _skill_archive_root(archive: Path) -> str | None:
     return root if f"{root}/SKILL.md" in names else None
 
 
-def _package_one(skill: Path, destination: Path) -> None:
+def _package_one(skill: Path, destination: Path, repository: Path | None) -> None:
     output = io.StringIO()
     with tempfile.TemporaryDirectory(prefix="skill-package-") as temporary:
         with contextlib.redirect_stdout(output), contextlib.redirect_stderr(output):
-            built = package_skill(skill, temporary)
+            built = package_skill(skill, temporary, repository)
         if built is None:
             raise RuntimeError(_last_line(output.getvalue()))
         handle, staged = tempfile.mkstemp(
@@ -70,7 +70,7 @@ def _package_one(skill: Path, destination: Path) -> None:
             Path(staged).unlink(missing_ok=True)
 
 
-def package_skills(manifest: Path, output_dir: Path) -> dict[str, object]:
+def package_skills(manifest: Path, output_dir: Path, repository: Path | None = None) -> dict[str, object]:
     targets = manifest_skills(manifest)
     if not targets:
         raise RuntimeError("manifest declares no skills")
@@ -88,7 +88,7 @@ def package_skills(manifest: Path, output_dir: Path) -> dict[str, object]:
             current.append(name)
             continue
         try:
-            _package_one(skill, destination)
+            _package_one(skill, destination, repository)
         except (OSError, RuntimeError, ValueError, zipfile.BadZipFile) as exc:
             failed.append({"name": name, "error": str(exc)})
             continue
@@ -129,9 +129,13 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--manifest", type=Path, required=True)
     parser.add_argument("--output-directory", type=Path, required=True)
+    parser.add_argument(
+        "--repository", type=Path, metavar="CHECKOUT",
+        help="trusted checkout that holds the skills: leave out the bytecode caches its Git ignores instead of refusing them",
+    )
     args = parser.parse_args()
     try:
-        result = package_skills(args.manifest.resolve(), args.output_directory.resolve())
+        result = package_skills(args.manifest.resolve(), args.output_directory.resolve(), args.repository)
     except (OSError, ValueError, RuntimeError) as exc:
         print(f"Skill packaging failed: {exc}", file=sys.stderr)
         return 2

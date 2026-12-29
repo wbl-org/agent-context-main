@@ -676,7 +676,7 @@ def _package(repository_root: Path, packager: Path, skill_path: Path, destinatio
     with tempfile.TemporaryDirectory(prefix="claude-ai-package-") as temporary:
         try:
             completed = run_captured(
-                [sys.executable, os.fspath(packager), os.fspath(skill_path), temporary],
+                [sys.executable, os.fspath(packager), os.fspath(skill_path), temporary, "--repository", os.fspath(repository_root)],
                 capture_output=True,
                 text=True,
                 cwd=repository_root,
@@ -848,6 +848,8 @@ def skills_upload(
         os.fspath(selection_manifest or manifest),
         "--output-directory",
         os.fspath(output_dir),
+        "--repository",
+        os.fspath(repository_root),
     ]
     try:
         runner = subprocess.run if timeout is None else run_captured
