@@ -194,13 +194,13 @@ Assert-True ((& $SetupModule $remoteIdentity 'https://github.com/wbl-org/other.g
 foreach ($userInfoUrl in @('https://deploy@github.com/wbl-org/other.git', 'https://deploy:%PASSWORD%@github.com/wbl-org/other.git', 'ssh://git@github.com:22/wbl-org/other.git')) {
     Assert-True ((& $SetupModule $remoteIdentity $userInfoUrl) -eq 'github.com/wbl-org/other') "user information in '$userInfoUrl' should not change the identity"
 }
-foreach ($case in @(@('git version 2.45.1.windows.1', '2.45.1'), @('git version 2.47.1 (Apple Git-155)', '2.47.1'), @('git version 3.0', '3.0.0'), @('unreadable', ''))) {
+foreach ($case in @(@(0, 'git version 2.45.1.windows.1', '2.45.1'), @(0, 'git version 2.47.1 (Apple Git-155)', '2.47.1'), @(0, 'git version 3.0', '3.0.0'), @(0, 'unreadable', ''), @(0, $null, ''), @(1, 'git version 2.47.1', ''))) {
     $readVersion = & $SetupModule {
-        param($Line)
-        function Invoke-GitResult { param([string[]]$Arguments) return [PSCustomObject]@{ ExitCode = 0; Output = @($Line) } }
+        param($Code, $Line)
+        function Invoke-GitResult { param([string[]]$Arguments) return [PSCustomObject]@{ ExitCode = $Code; Output = @($Line | Where-Object { $null -ne $_ }) } }
         [string](Get-GitVersion)
-    } $case[0]
-    Assert-True ($readVersion -eq $case[1]) "the version of '$($case[0])' should be read as '$($case[1])', not '$readVersion'"
+    } $case[0] $case[1]
+    Assert-True ($readVersion -eq $case[2]) "the version of '$($case[1])' (exit $($case[0])) should be read as '$($case[2])', not '$readVersion'"
 }
 foreach ($case in @(@($null, 'The Git version could not be read'), @('2.47.0', 'Git 2.47.0 is too old'))) {
     $fsmonitorWarning = & $SetupModule { param($Version) Get-FsmonitorWarning -Version $Version } $case[0]
@@ -574,7 +574,7 @@ skills:
     Assert-True ($setupMonitor -eq 'false') 'the Git commands of the setup should run without fsmonitor'
     Assert-True ((Invoke-TestGit @('-C', $checkout, 'config', '--local', '--get', 'core.untrackedCache')) -eq 'true') 'setup should enable the untracked cache'
     $monitorWorktree = Join-Path $temporaryRoot 'monitor-worktree'
-    Invoke-TestGit @('-C', $checkout, 'worktree', 'add', '--detach', $monitorWorktree, 'HEAD') | Out-Null
+    Invoke-TestGit @('-C', $checkout, '-c', 'core.fsmonitor=false', 'worktree', 'add', '--detach', $monitorWorktree, 'HEAD') | Out-Null
     Assert-True ((Invoke-TestGit @('-C', $monitorWorktree, 'config', '--get', 'core.fsmonitor')) -eq 'true') 'linked worktree should inherit fsmonitor'
     Assert-True ((Invoke-TestGit @('-C', $monitorWorktree, 'config', '--get', 'core.untrackedCache')) -eq 'true') 'linked worktree should inherit the untracked cache'
     if ($realGitRunsMonitor) {
