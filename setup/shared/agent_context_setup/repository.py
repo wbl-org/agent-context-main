@@ -16,6 +16,7 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 import urllib.parse
 import urllib.request
@@ -82,6 +83,8 @@ _helper_spec.loader.exec_module(_helpers)
 run_bounded = _helpers.run_bounded
 GIT_TIMEOUT_SECONDS = _helpers.GIT_TIMEOUT_SECONDS
 # Before Git 2.47.1, a command that starts the filesystem monitor can wait for it forever (git/git 51907f8fee).
+FSMONITOR_GIT = (2, 47, 1)
+FSMONITOR_PLATFORM = sys.platform in ("win32", "darwin")
 GIT = ("git", "-c", "core.fsmonitor=false")
 
 
@@ -377,6 +380,29 @@ def set_git_config(repository_path: str, name: str, value: str) -> None:
     git(["-C", repository_path, "config", name, value], repository_path)
 
 
+def git_version() -> tuple[int, int, int] | None:
+    """The installed Git version, or None when Git does not print a readable one."""
+    code, output = git_result(["version"])
+    match = re.match(r"git version (\d+)\.(\d+)(?:\.(\d+))?", _first(output)) if code == 0 else None
+    return (int(match[1]), int(match[2]), int(match[3] or 0)) if match else None
+
+
+def fsmonitor_is_safe(version: tuple[int, int, int] | None) -> bool:
+    return version is not None and version >= FSMONITOR_GIT
+
+
+def fsmonitor_warning() -> str | None:
+    """Say that Git is too old for the filesystem monitor, where Git has a built-in one."""
+    version = git_version()
+    if not FSMONITOR_PLATFORM or fsmonitor_is_safe(version):
+        return None
+    found = "The Git version could not be read" if version is None else f"Git {'.'.join(map(str, version))} is too old"
+    return (
+        f"{found}: before Git {'.'.join(map(str, FSMONITOR_GIT))}, its filesystem monitor can hang Git commands forever, so setup keeps "
+        "core.fsmonitor off in the checkout. Update Git (Windows: winget upgrade Git.Git), then rerun setup."
+    )
+
+
 def assert_no_ignored_skill_files(repository_path: str) -> None:
     # Read literal pathnames, not Git's quoted display form or normalized lines.
     # Keep stderr separate: it is diagnostic text, never a pathname.
@@ -491,7 +517,7 @@ def prepare_repository(
         )
 
     set_git_config(path, "core.longpaths", "true")
-    set_git_config(path, "core.fsmonitor", "true")
+    set_git_config(path, "core.fsmonitor", "true" if fsmonitor_is_safe(git_version()) else "false")
     set_git_config(path, "core.untrackedCache", "true")
     if git_user_name.strip():
         set_git_config(path, "user.name", git_user_name)

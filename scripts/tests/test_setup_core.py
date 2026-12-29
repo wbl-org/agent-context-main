@@ -19,7 +19,7 @@ SETUP_SHARED = ROOT / "setup" / "shared"
 if str(SETUP_SHARED) not in sys.path:
     sys.path.insert(0, str(SETUP_SHARED))
 
-from agent_context_setup import manifest
+from agent_context_setup import manifest, repository
 from agent_context_setup.install import InstallOptions, run_install
 from agent_context_setup.manifest import SkillEntry, tree_digest
 from agent_context_setup.surfaces import surface_entry_error
@@ -238,12 +238,18 @@ class SetupTestCase(unittest.TestCase):
         environment = mock.patch.dict(os.environ, {**git_environment(config), "AGENT_CONTEXT_CODEX": "none"})
         environment.start()
         self.addCleanup(environment.stop)
+        self.use_git_version((2, 47, 1))
         self.seed = self.base / "seed"
         self.remote = self.base / "remote.git"
         self.set_home(self.base / "home")
         template = fixture_template()
         shutil.copytree(template / "seed", self.seed)
         shutil.copytree(template / "remote.git", self.remote)
+
+    def use_git_version(self, version: tuple[int, int, int] | None) -> None:
+        patched = mock.patch.object(repository, "git_version", return_value=version)
+        patched.start()
+        self.addCleanup(patched.stop)
 
     def set_home(self, home: Path) -> None:
         self.home = home

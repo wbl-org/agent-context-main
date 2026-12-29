@@ -194,6 +194,21 @@ Assert-True ((& $SetupModule $remoteIdentity 'https://github.com/wbl-org/other.g
 foreach ($userInfoUrl in @('https://deploy@github.com/wbl-org/other.git', 'https://deploy:%PASSWORD%@github.com/wbl-org/other.git', 'ssh://git@github.com:22/wbl-org/other.git')) {
     Assert-True ((& $SetupModule $remoteIdentity $userInfoUrl) -eq 'github.com/wbl-org/other') "user information in '$userInfoUrl' should not change the identity"
 }
+foreach ($case in @(@('git version 2.45.1.windows.1', '2.45.1'), @('git version 2.47.1 (Apple Git-155)', '2.47.1'), @('git version 3.0', '3.0.0'), @('unreadable', ''))) {
+    $readVersion = & $SetupModule {
+        param($Line)
+        function Invoke-GitResult { param([string[]]$Arguments) return [PSCustomObject]@{ ExitCode = 0; Output = @($Line) } }
+        [string](Get-GitVersion)
+    } $case[0]
+    Assert-True ($readVersion -eq $case[1]) "the version of '$($case[0])' should be read as '$($case[1])', not '$readVersion'"
+}
+foreach ($case in @(@($null, 'The Git version could not be read'), @('2.47.0', 'Git 2.47.0 is too old'))) {
+    $fsmonitorWarning = & $SetupModule { param($Version) Get-FsmonitorWarning -Version $Version } $case[0]
+    Assert-True ($fsmonitorWarning -like "$($case[1])*Update Git*") "Git '$($case[0])' should be reported as too old for fsmonitor"
+}
+foreach ($safeVersion in @('2.47.1', '2.48.0', '3.0.0')) {
+    Assert-True ($null -eq (& $SetupModule { param($Version) Get-FsmonitorWarning -Version $Version } $safeVersion)) "Git $safeVersion should run fsmonitor without a warning"
+}
 $redact = { param($Text) Remove-UrlUserInfo $Text }
 $echoed = "git clone -- https://deploy:%PASSWORD%@example.invalid/o/r.git`nfatal: unable to access 'https://deploy:%PASSWORD%@example.invalid/o/r.git/'"
 Assert-True ((& $SetupModule $redact $echoed) -eq "git clone -- https://example.invalid/o/r.git`nfatal: unable to access 'https://example.invalid/o/r.git/'") 'every URL of a message should lose its user information'
@@ -535,6 +550,10 @@ skills:
     Write-Utf8NoBom -Path (Join-Path $copilot 'instructions\COPILOT.md.instructions.md') -Content "---`napplyTo: '**'`n---`n`ncopilot sentinel`n"
     Write-Utf8NoBom -Path (Join-Path $copilot 'settings.json') -Content "{}`n"
 
+    $setGitVersion = { param($Version) Set-Item -Path Function:script:Get-GitVersion -Value ({ [version]$Version }.GetNewClosure()) }
+    $realGitVersion = & $SetupModule { (Get-Item Function:Get-GitVersion).ScriptBlock }
+    $realGitRunsMonitor = & $SetupModule { $null -eq (Get-FsmonitorWarning -Version (Get-GitVersion)) }
+    & $SetupModule $setGitVersion '2.47.1'
     $first = Invoke-AgentContextSetup `
         -Clients @('Codex', 'Claude', 'Copilot') `
         -RepositoryUrl $remote `
@@ -550,6 +569,7 @@ skills:
     Assert-True ($first.status -eq 'passed') 'the first all-client setup should pass'
     Assert-True ($first.installedSkillCount -eq 2) 'the first setup should report two installed skills'
     Assert-True ((Invoke-TestGit @('-C', $checkout, 'config', '--local', '--get', 'core.fsmonitor')) -eq 'true') 'setup should enable fsmonitor'
+    Assert-True (@($first.warnings | Where-Object { $_ -like '*core.fsmonitor*' }).Count -eq 0) 'a recent Git should produce no fsmonitor warning'
     $setupMonitor = & $SetupModule { param($Path) (Invoke-GitResult -Arguments @('-C', $Path, 'config', '--get', 'core.fsmonitor')).Output -join '' } $checkout
     Assert-True ($setupMonitor -eq 'false') 'the Git commands of the setup should run without fsmonitor'
     Assert-True ((Invoke-TestGit @('-C', $checkout, 'config', '--local', '--get', 'core.untrackedCache')) -eq 'true') 'setup should enable the untracked cache'
@@ -557,21 +577,23 @@ skills:
     Invoke-TestGit @('-C', $checkout, 'worktree', 'add', '--detach', $monitorWorktree, 'HEAD') | Out-Null
     Assert-True ((Invoke-TestGit @('-C', $monitorWorktree, 'config', '--get', 'core.fsmonitor')) -eq 'true') 'linked worktree should inherit fsmonitor'
     Assert-True ((Invoke-TestGit @('-C', $monitorWorktree, 'config', '--get', 'core.untrackedCache')) -eq 'true') 'linked worktree should inherit the untracked cache'
-    $monitorFailure = $null
-    try {
-        Invoke-TestGit @('-C', $monitorWorktree, 'status', '--porcelain') | Out-Null
-    }
-    catch {
-        $monitorFailure = $_
-        throw
-    }
-    finally {
+    if ($realGitRunsMonitor) {
+        $monitorFailure = $null
         try {
-            Invoke-TestGit @('-C', $monitorWorktree, 'fsmonitor--daemon', 'stop') | Out-Null
+            Invoke-TestGit @('-C', $monitorWorktree, 'status', '--porcelain') | Out-Null
         }
         catch {
-            if ($null -eq $monitorFailure) { throw }
-            Write-Warning "Fixture monitor cleanup failed: $_"
+            $monitorFailure = $_
+            throw
+        }
+        finally {
+            try {
+                Invoke-TestGit @('-C', $monitorWorktree, 'fsmonitor--daemon', 'stop') | Out-Null
+            }
+            catch {
+                if ($null -eq $monitorFailure) { throw }
+                Write-Warning "Fixture monitor cleanup failed: $_"
+            }
         }
     }
     Invoke-TestGit @('-C', $checkout, '-c', 'core.fsmonitor=false', 'worktree', 'remove', $monitorWorktree) | Out-Null
@@ -590,6 +612,7 @@ skills:
     $sourceMoveCodex = Join-Path $temporaryRoot 'source-move-user\.codex'
     New-Item -ItemType Directory -Path (Join-Path $sourceMoveAgents 'skills\user-owned') -Force | Out-Null
     Write-Utf8NoBom -Path (Join-Path $sourceMoveAgents 'skills\user-owned\SKILL.md') -Content "user owned`n"
+    & $SetupModule $setGitVersion '2.47.0'
     $sourceMoveInitial = Invoke-AgentContextSetup `
         -Clients Codex `
         -RepositoryUrl $remote `
@@ -600,7 +623,10 @@ skills:
         -CopilotHome (Join-Path $temporaryRoot 'source-move-user\.copilot') `
         -SkillInstallMode Junction `
         -SkipRepositoryUpdate
+    & $SetupModule { param($Block) Set-Item -Path Function:script:Get-GitVersion -Value $Block } $realGitVersion
     Assert-True ($sourceMoveInitial.status -eq 'passed') 'the source-move junction baseline should pass'
+    Assert-True ((Invoke-TestGit @('-C', $checkout, 'config', '--local', '--get', 'core.fsmonitor')) -eq 'false') 'setup should turn fsmonitor off with an old Git'
+    Assert-True (@($sourceMoveInitial.warnings | Where-Object { $_ -like 'Git 2.47.0 is too old*Update Git*' }).Count -eq 1) 'validation should warn once about an old Git'
     $sourceMoveAlpha = Join-Path $sourceMoveAgents 'skills\alpha'
     $sourceMoveFlatTarget = & $SetupModule {
         param($Path)

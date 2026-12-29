@@ -8,6 +8,25 @@ from scripts.tests.test_setup_core import SetupTestCase, run_git, write_files
 from agent_context_setup import repository
 
 
+class GitVersionTests(unittest.TestCase):
+    def test_the_version_is_read_from_every_form_git_prints(self):
+        for code, line, expected in (
+            (0, "git version 2.45.1.windows.1", (2, 45, 1)),
+            (0, "git version 2.47.1 (Apple Git-155)", (2, 47, 1)),
+            (0, "git version 3.0", (3, 0, 0)),
+            (0, "unreadable", None),
+            (1, "git version 2.47.1", None),
+        ):
+            with self.subTest(line=line), mock.patch.object(repository, "git_result", return_value=(code, [line])):
+                self.assertEqual(repository.git_version(), expected)
+        with mock.patch.object(repository, "git_result", return_value=(0, [])):
+            self.assertIsNone(repository.git_version())
+
+    def test_the_filesystem_monitor_is_safe_from_git_2_47_1(self):
+        versions = [None, (2, 45, 1), (2, 47, 0), (2, 47, 1), (2, 48, 0), (3, 0, 0)]
+        self.assertEqual([repository.fsmonitor_is_safe(version) for version in versions], [False, False, False, True, True, True])
+
+
 class RepositorySignatureTests(SetupTestCase):
     def test_invalid_or_ambiguous_signature_policy_keeps_sync_strict(self):
         self.clone()
@@ -77,6 +96,23 @@ class RepositorySignatureTests(SetupTestCase):
         self.assert_passed(result)
         self.assertEqual(run_git("-C", str(self.repo), "config", "--local", "--get", "core.fsmonitor"), "true")
         self.assertEqual(run_git("-C", str(self.repo), "config", "--local", "--get", "core.untrackedCache"), "true")
+
+    def test_an_old_or_unreadable_git_turns_fsmonitor_off_and_warns(self):
+        self.clone()
+        self.assert_passed(self.install())
+        for version, found in (((2, 47, 0), "Git 2.47.0 is too old"), (None, "The Git version could not be read")):
+            with self.subTest(version=version), mock.patch.object(repository, "FSMONITOR_PLATFORM", True):
+                self.use_git_version(version)
+                result = self.install()
+                self.assert_passed(result)
+                self.assertEqual(run_git("-C", str(self.repo), "config", "--local", "--get", "core.fsmonitor"), "false")
+                self.assertEqual(len([w for w in self.validate()["warnings"] if w.startswith(found) and "Update Git" in w]), 1)
+                with mock.patch.object(repository, "FSMONITOR_PLATFORM", False):
+                    self.assertIsNone(repository.fsmonitor_warning())
+        self.use_git_version((2, 47, 1))
+        self.assert_passed(self.install())
+        self.assertEqual(run_git("-C", str(self.repo), "config", "--local", "--get", "core.fsmonitor"), "true")
+        self.assertFalse([w for w in self.validate()["warnings"] if "core.fsmonitor" in w])
 
     def test_no_git_command_of_the_setup_starts_the_filesystem_monitor(self):
         self.clone()

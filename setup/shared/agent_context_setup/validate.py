@@ -31,6 +31,7 @@ from .paths import IS_WINDOWS, SetupError, default_paths, normalize, read_json_f
 from .repository import (
     CONFIG_FRAGMENTS,
     INSTRUCTION_FRAGMENTS,
+    fsmonitor_warning,
     git,
     git_result,
     push_gate_state,
@@ -310,6 +311,10 @@ def validate_setup(
             warnings.append("The Agent Context pre-push approval gate is not enabled; rerun setup to set core.hooksPath.")
     except SetupError as exc:
         warnings.append(f"The pre-push approval gate state could not be read: {exc}")
+
+    monitor_warning = fsmonitor_warning()
+    if monitor_warning is not None:
+        warnings.append(monitor_warning)
 
     required_warning = missing_warning(repository_path)
     if required_warning is not None:

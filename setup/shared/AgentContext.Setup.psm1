@@ -606,6 +606,28 @@ function Enable-PushGate {
     return $null
 }
 
+function Get-GitVersion {
+    # The installed Git version, or $null when Git does not print a readable one.
+    $result = Invoke-GitResult -Arguments @('version')
+    if (($result.ExitCode -eq 0) -and ((($result.Output | Select-Object -First 1) -as [string]) -match '^git version (\d+)\.(\d+)(?:\.(\d+))?')) {
+        $patch = if ($Matches.ContainsKey(3)) { [int]$Matches[3] } else { 0 }
+        return [version]::new([int]$Matches[1], [int]$Matches[2], $patch)
+    }
+    return $null
+}
+
+function Get-FsmonitorWarning {
+    param([AllowNull()][version]$Version)
+
+    # Says that Git is too old for the filesystem monitor, or returns $null: before Git 2.47.1, a command that starts
+    # the monitor can wait for it forever (git/git 51907f8fee).
+    if (($null -ne $Version) -and ($Version -ge [version]'2.47.1')) {
+        return $null
+    }
+    $found = if ($null -eq $Version) { 'The Git version could not be read' } else { "Git $Version is too old" }
+    return "${found}: before Git 2.47.1, its filesystem monitor can hang Git commands forever, so setup keeps core.fsmonitor off in the checkout. Update Git (Windows: winget upgrade Git.Git), then rerun setup."
+}
+
 function Set-GitConfigValue {
     param(
         [Parameter(Mandatory = $true)][string]$RepositoryPath,
@@ -808,7 +830,8 @@ function Initialize-Repository {
     }
 
     Set-GitConfigValue -RepositoryPath $Path -Name 'core.longpaths' -Value 'true'
-    Set-GitConfigValue -RepositoryPath $Path -Name 'core.fsmonitor' -Value 'true'
+    $fsmonitor = if ($null -eq (Get-FsmonitorWarning -Version (Get-GitVersion))) { 'true' } else { 'false' }
+    Set-GitConfigValue -RepositoryPath $Path -Name 'core.fsmonitor' -Value $fsmonitor
     Set-GitConfigValue -RepositoryPath $Path -Name 'core.untrackedCache' -Value 'true'
     if (-not [string]::IsNullOrWhiteSpace($GitUserName)) {
         Set-GitConfigValue -RepositoryPath $Path -Name 'user.name' -Value $GitUserName
@@ -4513,6 +4536,11 @@ function Test-AgentContextSetup {
     }
     catch {
         $warnings.Add("The pre-push approval gate state could not be read: $($_.Exception.Message)") | Out-Null
+    }
+
+    $fsmonitorWarning = Get-FsmonitorWarning -Version (Get-GitVersion)
+    if ($null -ne $fsmonitorWarning) {
+        $warnings.Add($fsmonitorWarning) | Out-Null
     }
 
     $requiredWarning = Get-RequiredEnvironmentWarning -RepositoryPath $RepositoryPath
