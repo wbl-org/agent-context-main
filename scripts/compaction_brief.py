@@ -15,6 +15,7 @@ words. This script saves those facts just before the compaction and gives them b
 
 When a governed Agent Context run changed files without a stage 8 handoff since, the brief also names
 its plan, or its absence, and the missing handoff, as the Stop hook (`finisher_check.py`) reads them.
+A checkout without that script, such as the public projection, leaves this section out.
 
 The facts come from the transcript and Git, never from a model, and each section is left out when
 empty. Both commands exit 0 whatever happens, so a compaction is never blocked.
