@@ -23,6 +23,25 @@ ENGINE_500 = (
 )
 
 
+class StartDockerTest(unittest.TestCase):
+    def start(self, exit_code):
+        with tempfile.TemporaryDirectory() as folder:
+            program = Path(folder, "Docker", "Docker", "Docker Desktop.exe")
+            program.parent.mkdir(parents=True)
+            program.write_bytes(b"")
+            system = env_preflight.System()
+            system.platform, system.env = "win32", {"ProgramFiles": folder}
+            with mock.patch.object(system, "run", return_value=(exit_code, "")) as run, \
+                    mock.patch.object(env_preflight.subprocess, "Popen") as popen:
+                self.assertTrue(system.start_docker())
+        self.assertIn("Win32_Process -MethodName Create", run.call_args.args[0][-1])
+        return popen.call_count
+
+    def test_windows_starts_docker_outside_the_session_and_falls_back_to_a_direct_start(self):
+        self.assertEqual(self.start(0), 0)
+        self.assertEqual(self.start(1), 1)
+
+
 class FakeSystem(env_preflight.System):
     def __init__(self, home, **state):
         self.platform = state.get("platform", "win32")

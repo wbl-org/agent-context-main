@@ -149,7 +149,9 @@ class System:
             program = Path(self.env.get("ProgramFiles", r"C:\Program Files"), "Docker", "Docker", "Docker Desktop.exe")
             if not program.is_file():
                 return False
-            subprocess.Popen([str(program)], creationflags=getattr(subprocess, "DETACHED_PROCESS", 0), close_fds=True)
+            command = f"exit ({docker_start_command('win32')} -ErrorAction Stop).ReturnValue"
+            if self.run(["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", command], timeout=60)[0] != 0:
+                subprocess.Popen([str(program)], creationflags=getattr(subprocess, "DETACHED_PROCESS", 0), close_fds=True)
             return True
         if self.platform == "darwin":
             return self.run(["open", "-a", "Docker"])[0] == 0
@@ -177,7 +179,11 @@ def verdict(need: str, status: str, detail: str, repair: str | None = None) -> d
 
 def docker_start_command(platform: str) -> str:
     if platform == "win32":
-        return 'Start-Process "$env:ProgramFiles\\Docker\\Docker\\Docker Desktop.exe"'
+        # WMI starts it outside the session's process tree, which the client may end with the session (#1034).
+        return (
+            "Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{CommandLine = "
+            "('\"{0}\"' -f \"$env:ProgramFiles\\Docker\\Docker\\Docker Desktop.exe\")}"
+        )
     if platform == "darwin":
         return "open -a Docker"
     return "sudo systemctl start docker"
