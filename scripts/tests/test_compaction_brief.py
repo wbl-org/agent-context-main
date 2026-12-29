@@ -1,3 +1,4 @@
+import importlib.util
 import io
 import json
 import os
@@ -17,7 +18,6 @@ import compaction_brief
 
 SESSION = "1eed4414-33e3-4cfc-9581-a31cb092055a"
 PR = "https://github.com/wbl-org/agent-context/pull/601"
-FINISHER = SCRIPTS / "finisher_check.py"
 
 
 def line(kind: str, content, **extra) -> str:
@@ -263,7 +263,7 @@ class SaveAndRestoreTests(TranscriptCase):
             compaction_brief.save(self.hook, self.agents)
         self.assertIsNone(compaction_brief.restore_context({"session_id": SESSION, "source": "compact"}, self.agents))
 
-    @unittest.skipUnless(FINISHER.is_file(), "finisher_check.py is not in this checkout")
+    @unittest.skipUnless(importlib.util.find_spec("finisher_check"), "finisher_check.py is not in this checkout")
     def test_the_brief_names_the_missing_plan_and_handoff_of_a_governed_run(self):
         changed = governed_change()
         agents = self.root / "agents"
@@ -294,7 +294,7 @@ class SaveAndRestoreTests(TranscriptCase):
         scripts = self.root / "scripts"
         scripts.mkdir()
         for source in SCRIPTS.glob("*.py"):
-            if source.name != FINISHER.name:
+            if source.name != "finisher_check.py":
                 shutil.copy2(source, scripts)
         agents = self.root / "agents"
         transcript = self.write(user("keep this"), *governed_change())
