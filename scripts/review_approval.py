@@ -2050,6 +2050,8 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv: list[str] | None = None) -> int:
     global _LOSS_SECONDS_SPENT
     _LOSS_SECONDS_SPENT = 0.0
+    # A push sends the original objects: no Git command of this process or its sibling modules applies `refs/replace`.
+    os.environ["GIT_NO_REPLACE_OBJECTS"] = "1"
     with kept_answers():
         return run_command(argv)
 

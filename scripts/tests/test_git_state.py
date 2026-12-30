@@ -576,6 +576,19 @@ class GitStateTests(GitStateTestCase):
         self.assertEqual(preflight["hooksPath"], {"value": None, "active": False})
         self.assertEqual(preflight["sensitiveFindings"], [{"commit": leaked, "path": "logs/run.env", "line": 1, "rule": "secret-assignment"}])
 
+    def test_push_preflight_scans_replaced_commits_as_pushed(self):
+        self.install_gate()
+        before = self.commit(self.clone, "docs/guide.md", "guide\n", "feat: gate")
+        leaked = self.commit(self.clone, "logs/run.env", "API_" + "TOKEN=" + "q7" + "Lm4x9Rt2" + "\n", "docs: log")
+        head = self.commit(self.clone, "logs/run.env", "clean\n", "docs: clean log")
+        for name, target, parent in (("content", leaked, before), ("parents", head, f"{before}~1")):
+            clean = run_git(self.clone, "commit-tree", f"{before}^{{tree}}", "-p", parent, "-m", "docs: log").strip()
+            run_git(self.clone, "replace", target, clean)
+            with self.subTest(name):
+                findings = self.state("--push-preflight", code=1)["pushPreflight"]["sensitiveFindings"]
+                self.assertEqual([finding["commit"] for finding in findings], [leaked])
+            run_git(self.clone, "replace", "-d", target)
+
     def test_push_preflight_without_a_scanner_or_anything_to_push(self):
         report = self.state("--push-preflight", code=1)
         self.assertEqual(

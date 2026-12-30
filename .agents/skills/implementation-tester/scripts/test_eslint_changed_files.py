@@ -135,7 +135,7 @@ class ChangedFilesTests(unittest.TestCase):
         self.repo.commit("add c")
         base = git(self.repo.root, "rev-parse", "HEAD").strip()
         lines[0], lines[6] = "++ counter;", "changed7;"
-        for first in ("++ counter;", "++ b/other.ts", "a\fb;"):
+        for first in ("++ counter;", "++ b/other.ts", "a\fb;", "a\r+++ b/other.ts"):
             with self.subTest(first=first):
                 lines[0] = first
                 self.repo.write("c.ts", "\n".join([*lines, ""]))

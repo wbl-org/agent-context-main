@@ -113,12 +113,13 @@ class UsageError(ValueError):
 
 def git(repository: Path, *arguments: str) -> str:
     try:
-        completed = run_captured(["git", "-C", str(repository), *arguments], capture_output=True, text=True, encoding="utf-8", timeout=120)
+        completed = run_captured(["git", "-C", str(repository), *arguments], capture_output=True, timeout=120)
     except subprocess.TimeoutExpired as error:
         raise UsageError(f"git {' '.join(arguments)} timed out: {error}") from error
     if completed.returncode:
-        raise UsageError(f"git {' '.join(arguments)} failed: {completed.stderr.strip()}")
-    return completed.stdout
+        raise UsageError(f"git {' '.join(arguments)} failed: {completed.stderr.decode('utf-8', 'replace').strip()}")
+    # Text mode would turn a lone carriage return inside a line into a line break.
+    return completed.stdout.decode("utf-8")
 
 
 def changed_files(repository: Path, base: str, committed_only: bool) -> tuple[list[str], str, str]:

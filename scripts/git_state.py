@@ -920,6 +920,8 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv: list[str] | None = None) -> int:
     global _GATE_ANSWERS
     _GATE_ANSWERS = {}
+    # A push sends the original objects: no Git command of this process or its sibling modules applies `refs/replace`.
+    os.environ["GIT_NO_REPLACE_OBJECTS"] = "1"
     try:
         return run(argv)
     finally:

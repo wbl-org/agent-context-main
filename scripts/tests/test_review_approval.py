@@ -148,6 +148,21 @@ class PushGateTests(PushGateTestCase):
         run_git(self.clone, "replace", pushed, empty)
         self.assertEqual(status(), before)
 
+    def test_a_replaced_commit_keeps_its_own_message(self):
+        good = self.commit("a.txt", "a\n", "feat: a")
+        bad = self.commit("b.txt", "b\n", "no conventional subject")
+        clean = run_git(self.clone, "commit-tree", f"{bad}^{{tree}}", "-p", good, "-m", "feat: b").stdout.strip()
+        run_git(self.clone, "replace", bad, clean)
+        script = (
+            "import sys; sys.path.insert(0, sys.argv[1]); import review_approval as gate; "
+            "line = f'refs/heads/x {sys.argv[2]} refs/heads/x ' + '0' * 40; "
+            "gate.run_command = lambda _: gate.check_commit_messages('https://github.com/wbl-org/agent-context.git', [line]); gate.main([])"
+        )
+        checked = subprocess.run(
+            [sys.executable, "-c", script, str(ROOT / "scripts"), bad], cwd=self.clone, capture_output=True, text=True, check=False
+        )
+        self.assertIn(f"{bad[:12]} no conventional subject", checked.stderr)
+
     def test_exact_range_approval_reconciliation(self):
         base = run_git(self.clone, "rev-parse", "HEAD").stdout.strip()
         first = self.commit("a.txt", "a\n", "feat: a")
