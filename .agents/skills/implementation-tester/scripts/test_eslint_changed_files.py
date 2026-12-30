@@ -119,6 +119,19 @@ class ChangedFilesTests(unittest.TestCase):
                 finally:
                     git(self.repo.root, "config", "--unset", setting)
 
+    def test_an_added_line_that_looks_like_a_file_header_hides_no_later_hunk(self) -> None:
+        lines = [f"line{number};" for number in range(1, 9)]
+        self.repo.write("c.ts", "\n".join([*lines, ""]))
+        self.repo.commit("add c")
+        base = git(self.repo.root, "rev-parse", "HEAD").strip()
+        lines[0], lines[6] = "++ counter;", "changed7;"
+        for first in ("++ counter;", "++ b/other.ts", "a\fb;"):
+            with self.subTest(first=first):
+                lines[0] = first
+                self.repo.write("c.ts", "\n".join([*lines, ""]))
+                self.assertEqual(eslint_changed_files.changed_lines(self.repo.root, base, committed_only=False)["c.ts"], {1, 7})
+                self.assertNotIn("other.ts", eslint_changed_files.changed_lines(self.repo.root, base, committed_only=False))
+
     def test_unknown_base_is_a_usage_error(self) -> None:
         code, result, error = run(["--repository", str(self.repo.root), "--base", "no-such-branch"])
         self.assertEqual((code, result), (2, None))

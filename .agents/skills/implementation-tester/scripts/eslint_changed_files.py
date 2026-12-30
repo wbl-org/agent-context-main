@@ -132,7 +132,7 @@ def changed_files(repository: Path, base: str, committed_only: bool) -> tuple[li
     return sorted({path for path in paths if path}), merge_base, head
 
 
-HUNK = re.compile(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@")
+HUNK = re.compile(r"^@@ -\d+(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
 
 
 def changed_lines(repository: Path, merge_base: str, committed_only: bool) -> dict[str, set[int]]:
@@ -145,13 +145,20 @@ def changed_lines(repository: Path, merge_base: str, committed_only: bool) -> di
     diff = git(repository, "-c", "core.quotePath=false", "diff", "-U0", "--no-color", "--no-ext-diff", "--no-renames", "--src-prefix=a/", "--dst-prefix=b/", "--diff-filter=d", *target, "--")
     lines: dict[str, set[int]] = {}
     current: set[int] | None = None
-    for line in diff.splitlines():
-        if line.startswith("+++ "):
+    removed = added = 0
+    # Not `splitlines()`, which also cuts a line at a form feed or another separator inside it.
+    for line in diff.split("\n"):
+        if removed > 0 or added > 0:
+            # Inside a hunk, `+++ ` is an added line that starts with `++ `, never a file header.
+            removed -= line.startswith("-")
+            added -= line.startswith("+")
+        elif line.startswith("+++ "):
             name = line[4:].rstrip("\t")
             current = lines.setdefault(name[2:], set()) if name.startswith("b/") else None
-        elif current is not None and (match := HUNK.match(line)):
-            start, count = int(match.group(1)), int(match.group(2) or 1)
-            current.update(range(start, start + count))
+        elif match := HUNK.match(line):
+            removed, start, added = int(match.group(1) or 1), int(match.group(2)), int(match.group(3) or 1)
+            if current is not None:
+                current.update(range(start, start + added))
     return lines
 
 
