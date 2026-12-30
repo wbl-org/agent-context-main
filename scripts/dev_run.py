@@ -928,6 +928,7 @@ def check_handoff(
     evidence_root: Path | None = None,
     timeout: float = HANDOFF_TIMEOUT_SECONDS,
     target_root: Path | None = None,
+    target_without_remote: bool = False,
 ) -> None:
     """Check the local handoff of the run records among `files`, which are in their target's snapshot.
 
@@ -943,6 +944,8 @@ def check_handoff(
         scope.extend(("--evidence-root", str(evidence_root)))
     if target_root is not None:
         scope.extend(("--target-root", str(target_root)))
+    if target_without_remote:
+        scope.append("--target-without-remote")
     for path, result in zip(records, results):
         command = [sys.executable, str(script), str(path), "--repository-root", str(root), "--base", base, *scope]
         try:
@@ -995,6 +998,8 @@ def publish(args: argparse.Namespace) -> tuple[dict[str, object], int]:
         raise ValueError("--base and --no-handoff exclude each other")
     if args.target_root and args.base is None:
         raise ValueError("--target-root needs --base <commit>")
+    if args.target_without_remote and not args.target_root:
+        raise ValueError("--target-without-remote needs --target-root <checkout>")
     if args.base is None and not args.no_handoff and any(path.parent.name == "runs" for path in logical):
         raise ValueError("a run record needs --base <commit> for its local handoff check; pass --no-handoff to publish it unchecked")
     root = Path(args.repository_root) if args.repository_root else CHECKOUT
@@ -1039,7 +1044,7 @@ def publish(args: argparse.Namespace) -> tuple[dict[str, object], int]:
         check_handoff(
             files, checkout, args.base, checks, args.include, args.allow_unrelated,
             store_root if checkout != store_root else None, timeout=args.handoff_timeout,
-            target_root=target_checkout(files, args.target_root),
+            target_root=target_checkout(files, args.target_root), target_without_remote=args.target_without_remote,
         )
         if not all(check["valid"] for check in checks):
             report["publication"] = {"status": "not-attempted"}
@@ -1170,6 +1175,11 @@ def build_parser() -> argparse.ArgumentParser:
             "With --base: checkout of the run's target repository when it is not Agent Context, such as an application"
             " worktree; defaults to the working directory's checkout when one of its remotes names that repository"
         ),
+    )
+    release.add_argument(
+        "--target-without-remote",
+        action="store_true",
+        help="With --target-root: the run's target is a local repository without a remote, recorded as local/<folder>",
     )
     return parser
 

@@ -811,6 +811,22 @@ class PublishTests(unittest.TestCase):
         self.assertEqual(command[command.index("--target-root") + 1], str(app))
         self.assertEqual(command[command.index("--repository-root") + 1], str(dev_run.handoff_checkout(str(ROOT))))
 
+    def test_the_handoff_check_accepts_a_target_without_a_remote(self):
+        self.record.write_text(json.dumps(valid_record()), encoding="utf-8")
+        passed = subprocess.CompletedProcess([], 0, stdout="", stderr="")
+        app = self.base / "app"
+        with mock.patch.object(dev_run, "target_checkout", return_value=app), mock.patch.object(dev_run, "run_bounded", return_value=passed) as run:
+            status, report = self.publish(str(self.record), "--base", "abc123", "--target-root", str(app), "--target-without-remote")
+        self.assertEqual(status, 0, report)
+        self.assertIn("--target-without-remote", run.call_args.args[0])
+
+    def test_a_target_without_remote_needs_its_target_root(self):
+        with contextlib.redirect_stderr(io.StringIO()) as stderr:
+            status = dev_run.main(["publish", str(self.record), "--base", "abc123", "--target-without-remote"])
+        self.assertEqual(status, 2)
+        self.assertIn("--target-without-remote needs --target-root", stderr.getvalue())
+        self.assertEqual(self.store.published, [])
+
     def test_a_target_root_needs_a_base(self):
         with contextlib.redirect_stderr(io.StringIO()) as stderr:
             status = dev_run.main(["publish", str(self.record), "--no-handoff", "--target-root", str(self.base)])
