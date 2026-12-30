@@ -119,6 +119,16 @@ class ChangedFilesTests(unittest.TestCase):
                 finally:
                     git(self.repo.root, "config", "--unset", setting)
 
+    def test_a_configured_hunk_context_hides_no_later_hunk(self) -> None:
+        lines = [f"line{number};" for number in range(1, 21)]
+        self.repo.write("c.ts", "\n".join([*lines, ""]))
+        self.repo.commit("add c")
+        base = git(self.repo.root, "rev-parse", "HEAD").strip()
+        git(self.repo.root, "config", "diff.interHunkContext", "3")
+        lines[1], lines[3], lines[15] = "a;", "b;", "c;"
+        self.repo.write("c.ts", "\n".join([*lines, ""]))
+        self.assertEqual(eslint_changed_files.changed_lines(self.repo.root, base, committed_only=False)["c.ts"], {2, 4, 16})
+
     def test_an_added_line_that_looks_like_a_file_header_hides_no_later_hunk(self) -> None:
         lines = [f"line{number};" for number in range(1, 9)]
         self.repo.write("c.ts", "\n".join([*lines, ""]))
