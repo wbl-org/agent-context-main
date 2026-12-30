@@ -28,7 +28,9 @@ import json
 import os
 import re
 import shutil
+from contextlib import contextmanager
 from dataclasses import dataclass, field
+from typing import Iterator
 
 from .paths import (
     SetupError,
@@ -52,6 +54,7 @@ OWNERSHIP_FILE = "agent-context.scheduled-tasks.json"
 RELEASE_DIRECTORY = "agent-context.scheduled-task-releases"
 TARGET_DIRECTORY = "scheduled-tasks"
 SCHEMA_VERSION = 1
+LOCK_TIMEOUT_SECONDS = 30
 TASK_ID = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
 REPOSITORY = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
 PLACEHOLDER = re.compile(r"\{\{([^{}]*)\}\}")
@@ -670,6 +673,24 @@ def check(sources: list[TaskSource], agent_context_path: str, claude_home: str, 
     }
 
 
+@contextmanager
+def _ownership_lock(agents_path: str) -> Iterator[None]:
+    """Hold the lock of the session sync and setup, so no other run rewrites the ownership file meanwhile.
+
+    `install` and `session_sync` run under that lock, which is not re-entrant, so only the commands Claude runs on
+    their own take it here.
+    """
+    from .session_sync import LOCK_FILE, SyncLock  # Imported late: session_sync imports this module.
+
+    lock = SyncLock(os.path.join(normalize(agents_path), LOCK_FILE), LOCK_TIMEOUT_SECONDS)
+    if not lock.acquire():
+        raise SetupError("Another Agent Context skill sync or setup is still running; nothing changed, run the command again.")
+    try:
+        yield
+    finally:
+        lock.release()
+
+
 def confirm(agents_path: str, task_id: str, outcome: str) -> dict[str, object]:
     """Record that Claude registered, skipped, or retired a pending task.
 
@@ -679,6 +700,11 @@ def confirm(agents_path: str, task_id: str, outcome: str) -> dict[str, object]:
     """
     if outcome not in CONFIRM_OUTCOMES:
         raise SetupError(f"Unknown confirmation outcome '{outcome}'; use one of: {', '.join(CONFIRM_OUTCOMES)}.")
+    with _ownership_lock(agents_path):
+        return _confirm_locked(agents_path, task_id, outcome)
+
+
+def _confirm_locked(agents_path: str, task_id: str, outcome: str) -> dict[str, object]:
     store = ownership_path(agents_path)
     ownership = read_ownership(store)
     if outcome == "retired":
@@ -707,6 +733,11 @@ def release(agents_path: str, task_id: str) -> dict[str, object]:
     """
     if not TASK_ID.fullmatch(task_id):
         raise SetupError(f"Scheduled task id '{task_id}' is not valid.")
+    with _ownership_lock(agents_path):
+        return _release_locked(agents_path, task_id)
+
+
+def _release_locked(agents_path: str, task_id: str) -> dict[str, object]:
     ownership = read_ownership(ownership_path(agents_path))
     record = ownership["tasks"].get(task_id)
     details = record.get("registration") if isinstance(record, dict) else None

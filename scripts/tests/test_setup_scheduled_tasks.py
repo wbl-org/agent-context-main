@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import concurrent.futures
+import contextlib
 import importlib.util
 import io
 import json
@@ -8,6 +10,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -16,7 +19,7 @@ from scripts.tests.support import bound_module_run
 from scripts.tests.test_setup_core import ROOT, SetupTestCase, run_git, write_files
 from agent_context_setup import scheduled_tasks
 from agent_context_setup.paths import SetupError
-from agent_context_setup.session_sync import hook_payload, run_sync
+from agent_context_setup.session_sync import LOCK_FILE, SyncLock, hook_payload, run_sync
 
 setUpModule = bound_module_run
 
@@ -465,6 +468,43 @@ class InstallTests(unittest.TestCase):
         self.assertIn("`python release --task <id>`", steps)
         self.assertIn("`create_scheduled_task`", steps)
         self.assertIn("ask the user to set those of the task's line in its Edit form", steps)
+
+    def test_overlapping_confirmations_are_both_kept(self):
+        self.declare("b-task")
+        self.install()
+        read = scheduled_tasks.read_ownership
+        both_read = threading.Barrier(2)
+
+        def read_then_wait(path):
+            ownership = read(path)
+            with contextlib.suppress(threading.BrokenBarrierError):
+                both_read.wait(timeout=1)
+            return ownership
+
+        with mock.patch.object(scheduled_tasks, "read_ownership", read_then_wait):
+            with concurrent.futures.ThreadPoolExecutor(2) as pool:
+                calls = [pool.submit(scheduled_tasks.confirm, str(self.agents), task, "registered") for task in ("a-task", "b-task")]
+                for call in calls:
+                    call.result(timeout=30)
+
+        self.assertEqual(self.install()["pending"], [])
+
+    def test_confirm_and_release_change_nothing_while_a_sync_holds_the_lock(self):
+        self.install()
+        ownership = Path(scheduled_tasks.ownership_path(str(self.agents)))
+        before = ownership.read_bytes()
+        lock = SyncLock(str(self.agents / LOCK_FILE), 5)
+        self.assertTrue(lock.acquire())
+        self.addCleanup(lock.release)
+
+        with mock.patch.object(scheduled_tasks, "LOCK_TIMEOUT_SECONDS", 0.2):
+            with self.assertRaisesRegex(SetupError, "still running"):
+                scheduled_tasks.confirm(str(self.agents), "a-task", "registered")
+            with self.assertRaisesRegex(SetupError, "still running"):
+                scheduled_tasks.release(str(self.agents), "a-task")
+
+        self.assertEqual(ownership.read_bytes(), before)
+        self.assertTrue(self.prompt().is_file())
 
     def test_release_moves_the_folder_out_and_returns_the_creation_fields(self):
         self.install()

@@ -188,11 +188,14 @@ def main(argv: list[str] | None = None) -> int:
             return 0
         leases = _session_lease().list_leases(root=arguments.lease_root)
         context = resume_context(hook_input, leases, arguments.logs_root or default_logs_root(), arguments.lease_root)
+        if context:
+            # The PowerShell caller decodes UTF-8; the Windows default code page lacks characters a plan can hold.
+            if hasattr(sys.stdout, "reconfigure"):
+                sys.stdout.reconfigure(encoding="utf-8")
+            sys.stdout.write(context + "\n")
+            sys.stdout.flush()
     except (Exception, SystemExit):  # noqa: BLE001
         return 0
-    if context:
-        sys.stdout.write(context + "\n")
-        sys.stdout.flush()
     return 0
 
 

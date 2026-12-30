@@ -1807,6 +1807,15 @@ skills:
     Assert-True (Test-Path -LiteralPath $priorSnapshot -PathType Leaf) 'a later sync should not erase a prior notification'
     Assert-True (@((Get-Content -LiteralPath $priorSnapshot -Raw | ConvertFrom-Json).warnings) -contains $failedUploadWarning) 'the old notification should preserve its own warning'
 
+    $replacedPath = Join-Path $temporaryRoot 'atomic-replace.txt'
+    Write-Utf8NoBom -Path $replacedPath -Content 'old'
+    $replaced = & $SetupModule {
+        param($Path)
+        function Move-Item { throw 'the fallback was used' }
+        Write-BytesAtomic -Path $Path -Bytes ([System.Text.Encoding]::ASCII.GetBytes('new'))
+    } $replacedPath
+    Assert-True ($replaced -and ([System.IO.File]::ReadAllText($replacedPath) -eq 'new')) 'an existing file must be replaced atomically, without the fallback'
+
     $hookFixture = Join-Path $temporaryRoot 'hook-report-fixture'
     $hookFixtureAgents = Join-Path $hookFixture 'agents'
     $hookFixtureShared = Join-Path $hookFixture 'setup\shared'
@@ -1836,6 +1845,23 @@ function Invoke-AgentContextSkillSync {
         Assert-True ($LASTEXITCODE -eq 0) 'the representative hook must exit zero'
         $output | ConvertFrom-Json
     }
+    $resumeText = "waiting for revue $([char]0x2192) int$([char]0xE9)gration"
+    Write-Utf8NoBom -Path (Join-Path $hookFixture 'scripts\delivery_resume_hook.py') -Content "import sys`nsys.stdout.buffer.write('waiting for revue \u2192 int\u00e9gration'.encode('utf-8'))`n"
+    $resumeStart = New-Object System.Diagnostics.ProcessStartInfo
+    $resumeStart.FileName = (Get-Command $installedHook.command -CommandType Application | Select-Object -First 1).Source
+    $resumeStart.Arguments = "-NoProfile -ExecutionPolicy Bypass -File `"$fixtureHook`" -RepositoryPath `"$hookFixture`" -AgentsPath `"$hookFixtureAgents`""
+    $resumeStart.UseShellExecute = $false
+    $resumeStart.CreateNoWindow = $true
+    $resumeStart.RedirectStandardInput = $true
+    $resumeStart.RedirectStandardOutput = $true
+    $resumeStart.StandardOutputEncoding = New-Object System.Text.UTF8Encoding($false)
+    $resumeProcess = [System.Diagnostics.Process]::Start($resumeStart)
+    $resumeProcess.StandardInput.Write('{"source":"compact"}')
+    $resumeProcess.StandardInput.Close()
+    $resumePayload = $resumeProcess.StandardOutput.ReadToEnd() | ConvertFrom-Json
+    $resumeProcess.WaitForExit()
+    Assert-True ($resumePayload.hookSpecificOutput.additionalContext.Contains($resumeText)) 'the resume line must reach the session intact'
+
     $fixtureContext = (& $invokeFixtureHook).hookSpecificOutput.additionalContext
     Assert-True ($fixtureContext.Length -lt 700 -and $fixtureContext -like '*session with the Claude desktop scheduled-tasks tools must read scheduledTasks and register/update/pause and confirm*' -and $fixtureContext -like '*scheduled-task sessions defer*' -and $fixtureContext -like '*sessions without these tools leave it pending and do not report it as open work*') 'the snapshot pointer must stay bounded and direct pending registration'
     Assert-True ($fixtureContext -like "*Report: $fixtureSnapshot.*") 'the hook must use the notification-specific snapshot'

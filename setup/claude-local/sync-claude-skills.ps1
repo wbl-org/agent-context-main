@@ -46,7 +46,16 @@ if ($hookSource -in @('compact', 'resume')) {
     try {
         $python = Get-Command python -CommandType Application -ErrorAction Stop | Select-Object -First 1
         $resumeScript = Join-Path $RepositoryPath 'scripts\delivery_resume_hook.py'
-        $resumeOutput = $hookInput | & $python.Source $resumeScript 2>$null
+        # The script writes UTF-8, which the console's default code page would garble.
+        $consoleEncoding = [Console]::OutputEncoding
+        try {
+            # Setting it throws in a process without a console, where ASCII still arrives intact.
+            try { [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding($false) } catch { }
+            $resumeOutput = $hookInput | & $python.Source $resumeScript 2>$null
+        }
+        finally {
+            try { [Console]::OutputEncoding = $consoleEncoding } catch { }
+        }
         $resumeContext = (@($resumeOutput) -join ' ').Trim()
         if ([string]::IsNullOrWhiteSpace($resumeContext)) { $resumeContext = $null }
     }

@@ -212,7 +212,8 @@ function Write-BytesAtomic {
         [System.IO.File]::WriteAllBytes($temporary, $Bytes)
         if ($null -ne $existingItem) {
             try {
-                [System.IO.File]::Replace($temporary, $Path, $null)
+                # A plain $null reaches .NET as an empty backup path, which Replace always refuses.
+                [System.IO.File]::Replace($temporary, $Path, [NullString]::Value)
             }
             catch {
                 Move-Item -LiteralPath $temporary -Destination $Path -Force

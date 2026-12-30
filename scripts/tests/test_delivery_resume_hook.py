@@ -217,6 +217,13 @@ class HookCommandTests(unittest.TestCase):
         self.assertEqual(0, completed.returncode)
         self.assertIn(f"delivery {RUN} (plan {PLAN}; current stage review", completed.stdout)
 
+    def test_the_context_is_utf8_whatever_the_default_encoding(self):
+        (self.logs / PLAN).write_text(plan_text(waiting="revue \u2192 int\u00e9gration"), encoding="utf-8")
+        with mock.patch.dict(os.environ, {"PYTHONIOENCODING": "cp1252", "PYTHONUTF8": "0"}):
+            completed = self.run_hook(json.dumps({"session_id": SESSION, "source": "compact"}))
+        self.assertEqual(0, completed.returncode)
+        self.assertIn("waiting for revue \u2192 int\u00e9gration", completed.stdout)
+
     def test_compact_input_of_a_reserved_target_prints_the_notice(self):
         reserved = delegation_guard.reserve("wbl-org/agent-context", "20261210T000000Z-delegated-other", "k", SESSION,
                                             ["pr:wbl-org/agent-context#364"], root=self.state, patience=1)
