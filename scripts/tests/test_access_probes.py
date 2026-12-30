@@ -78,14 +78,14 @@ class AccessProbeTests(unittest.TestCase):
         server = socket.create_server(("127.0.0.1", 0))
         self.addCleanup(server.close)
         server.settimeout(REAL_TIME_PROBE_DEADLINE)
-        child = f"import socket; held = socket.create_connection(('127.0.0.1', {server.getsockname()[1]}));" + HANG
+        child = f"import socket; held = socket.create_connection(('127.0.0.1', {server.getsockname()[1]})); held.recv(1)"
         parent = f"import subprocess, sys; subprocess.Popen([sys.executable, '-c', {child!r}]);" + HANG
         state, detail = self.run_probes({"hang": probe(parent, timeout=REAL_TIME_HANG_TIMEOUT)})["hang"]
         self.assertEqual((state, detail), ("unknown", f"no answer in {REAL_TIME_HANG_TIMEOUT} s"))
-        held = server.accept()[0]
-        self.addCleanup(held.close)
-        held.settimeout(REAL_TIME_PROBE_DEADLINE)
         with contextlib.suppress(ConnectionResetError):
+            held = server.accept()[0]
+            self.addCleanup(held.close)
+            held.settimeout(REAL_TIME_PROBE_DEADLINE)
             self.assertEqual(held.recv(1), b"")
 
     def test_probes_that_wait_for_each_other_all_answer_because_they_run_at_once(self):
