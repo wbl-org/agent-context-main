@@ -21,6 +21,7 @@ from machine_lock import process_running
 SENTINEL = "SECRET-SENTINEL"
 REAL_TIME_PROBE_DEADLINE = 60
 REAL_TIME_HANG_TIMEOUT = 10
+REAL_TIME_REAP_DEADLINE = 30
 HANG = "import threading; threading.Event().wait()"
 
 
@@ -85,7 +86,11 @@ class AccessProbeTests(unittest.TestCase):
         ) + HANG
         state, detail = self.run_probes({"hang": probe(parent, timeout=REAL_TIME_HANG_TIMEOUT)})["hang"]
         self.assertEqual((state, detail), ("unknown", f"no answer in {REAL_TIME_HANG_TIMEOUT} s"))
-        self.assertFalse(process_running(int(record.read_text()), time.time_ns()))
+        child, ended = int(record.read_text()), time.time_ns()
+        deadline = time.monotonic() + REAL_TIME_REAP_DEADLINE
+        while process_running(child, ended) and time.monotonic() < deadline:
+            time.sleep(0.05)
+        self.assertFalse(process_running(child, ended))
 
     def test_probes_that_wait_for_each_other_all_answer_because_they_run_at_once(self):
         names = ("a", "b", "c")

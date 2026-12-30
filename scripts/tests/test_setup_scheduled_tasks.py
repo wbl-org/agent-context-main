@@ -24,6 +24,8 @@ from agent_context_setup.session_sync import LOCK_FILE, SyncLock, hook_payload, 
 setUpModule = bound_module_run
 
 HELPER = ROOT / "setup" / "claude-local" / "claude_scheduled_tasks.py"
+REAL_TIME_OTHER_READER = 1
+REAL_TIME_BUSY_LOCK = 0.2
 PROMPT = "---\nname: {name}\ndescription: Fixture task {name}.\n---\nWork in {{{{checkoutPath}}}} with {{{{agentContextPath}}}}.\n"
 
 
@@ -478,7 +480,7 @@ class InstallTests(unittest.TestCase):
         def read_then_wait(path):
             ownership = read(path)
             with contextlib.suppress(threading.BrokenBarrierError):
-                both_read.wait(timeout=1)
+                both_read.wait(timeout=REAL_TIME_OTHER_READER)
             return ownership
 
         with mock.patch.object(scheduled_tasks, "read_ownership", read_then_wait):
@@ -497,7 +499,7 @@ class InstallTests(unittest.TestCase):
         self.assertTrue(lock.acquire())
         self.addCleanup(lock.release)
 
-        with mock.patch.object(scheduled_tasks, "LOCK_TIMEOUT_SECONDS", 0.2):
+        with mock.patch.object(scheduled_tasks, "LOCK_TIMEOUT_SECONDS", REAL_TIME_BUSY_LOCK):
             with self.assertRaisesRegex(SetupError, "still running"):
                 scheduled_tasks.confirm(str(self.agents), "a-task", "registered")
             with self.assertRaisesRegex(SetupError, "still running"):

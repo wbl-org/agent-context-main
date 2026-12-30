@@ -641,6 +641,9 @@ class KeptAnswersTests(unittest.TestCase):
         return len(self.commands)
 
     def test_a_replaced_commit_keeps_its_own_patch_id_and_paths(self):
+        self.enterContext(mock.patch.dict(os.environ))
+        os.environ.pop("GIT_NO_REPLACE_OBJECTS", None)
+
         def read():
             return self.gate.patch_id(self.first, self.second), self.gate.PATH_RULES.commit_paths(self.repository, self.second)
 
