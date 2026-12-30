@@ -7,7 +7,6 @@ import socket
 import sys
 import tempfile
 import threading
-import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -16,12 +15,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import access_probes
 import env_preflight
-from machine_lock import process_running
 
 SENTINEL = "SECRET-SENTINEL"
 REAL_TIME_PROBE_DEADLINE = 60
 REAL_TIME_HANG_TIMEOUT = 10
-REAL_TIME_REAP_DEADLINE = 30
 HANG = "import threading; threading.Event().wait()"
 
 
@@ -78,19 +75,18 @@ class AccessProbeTests(unittest.TestCase):
         self.assertEqual([state for state, _ in results.values()], ["expired", "unknown"])
 
     def test_a_timeout_is_unknown_and_stops_the_child_process(self):
-        record = self.root / "child.pid"
-        parent = (
-            "import pathlib, subprocess, sys;"
-            f"child = subprocess.Popen([sys.executable, '-c', {HANG!r}]);"
-            f"pathlib.Path({str(record)!r}).write_text(str(child.pid));"
-        ) + HANG
+        server = socket.create_server(("127.0.0.1", 0))
+        self.addCleanup(server.close)
+        server.settimeout(REAL_TIME_PROBE_DEADLINE)
+        child = f"import socket; held = socket.create_connection(('127.0.0.1', {server.getsockname()[1]}));" + HANG
+        parent = f"import subprocess, sys; subprocess.Popen([sys.executable, '-c', {child!r}]);" + HANG
         state, detail = self.run_probes({"hang": probe(parent, timeout=REAL_TIME_HANG_TIMEOUT)})["hang"]
         self.assertEqual((state, detail), ("unknown", f"no answer in {REAL_TIME_HANG_TIMEOUT} s"))
-        child, ended = int(record.read_text()), time.time_ns()
-        deadline = time.monotonic() + REAL_TIME_REAP_DEADLINE
-        while process_running(child, ended) and time.monotonic() < deadline:
-            time.sleep(0.05)
-        self.assertFalse(process_running(child, ended))
+        held = server.accept()[0]
+        self.addCleanup(held.close)
+        held.settimeout(REAL_TIME_PROBE_DEADLINE)
+        with contextlib.suppress(ConnectionResetError):
+            self.assertEqual(held.recv(1), b"")
 
     def test_probes_that_wait_for_each_other_all_answer_because_they_run_at_once(self):
         names = ("a", "b", "c")
