@@ -223,7 +223,6 @@ class GitStateTests(GitStateTestCase):
         run_git(self.clone, "merge", "-q", "--no-edit", "upstream/main")
         merge = run_git(self.clone, "rev-parse", "HEAD").strip()
         self.assertIn(merge, self.state("--base", "origin/main")["missingApprovals"])
-        # The same merge once the pushed remote holds its second parent.
         run_git(other, "push", "-q", "origin", "main:shared")
         run_git(self.clone, "fetch", "-q", "origin")
         self.assertNotIn(merge, self.state("--base", "origin/main")["missingApprovals"])
@@ -726,7 +725,6 @@ class GateAnswersTests(unittest.TestCase):
                 git_state.main([])
                 git_state.main([])
             with git_state.inside(Path(directory), mock.Mock(spec=[])):
-                # Windows keeps the 8.3 short form that TEMP may hold in the working directory.
                 self.assertEqual(Path.cwd().resolve(), Path(directory).resolve())
         self.assertIs(given[0], given[1])
         self.assertIs(given[2], given[3])
