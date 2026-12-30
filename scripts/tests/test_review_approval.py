@@ -133,6 +133,21 @@ class PushGateTests(PushGateTestCase):
         brief.write_bytes(f"- Range: `{revision_range}`.\n".encode("utf-8"))
         return brief, hashlib.sha256(brief.read_bytes()).hexdigest()
 
+    def test_a_replaced_commit_keeps_its_own_tier(self):
+        log = self.commit("logs/run.json", "{}\n", "docs: log")
+        pushed = self.commit("scripts/x.py", "x = 1\n", "feat: x")
+        empty = run_git(self.clone, "commit-tree", f"{log}^{{tree}}", "-p", log, "-m", "docs: empty").stdout.strip()
+
+        def status():
+            result = run_gate(self.clone, "status", pushed)
+            answer = json.loads(result.stdout)
+            return result.returncode, answer["requiresApproval"], answer["tier"], answer["decision"]
+
+        before = status()
+        self.assertEqual(before[:2], (3, True))
+        run_git(self.clone, "replace", pushed, empty)
+        self.assertEqual(status(), before)
+
     def test_exact_range_approval_reconciliation(self):
         base = run_git(self.clone, "rev-parse", "HEAD").stdout.strip()
         first = self.commit("a.txt", "a\n", "feat: a")
@@ -609,6 +624,15 @@ class KeptAnswersTests(unittest.TestCase):
         answers = [self.gate.git(*arguments, check=False).stdout for _ in range(2)]
         self.assertEqual(*answers)
         return len(self.commands)
+
+    def test_a_replaced_commit_keeps_its_own_patch_id_and_paths(self):
+        def read():
+            return self.gate.patch_id(self.first, self.second), self.gate.PATH_RULES.commit_paths(self.repository, self.second)
+
+        before = read()
+        self.assertEqual(before[1], ["file.txt"])
+        run_git(self.repository, "replace", self.second, self.first)
+        self.assertEqual(read(), before)
 
     def test_an_answer_about_full_object_ids_is_asked_once(self):
         with self.gate.kept_answers():

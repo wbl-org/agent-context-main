@@ -143,6 +143,8 @@ def random_token(separators: str) -> str:
 # whole match; for the others the group is the value alone, for a token the
 # part after its prefix, so that `is_placeholder` filters
 # `glpat-xxxxxxxxxxxxxxxxxxxx` and `redact` keeps the prefix readable.
+# A quote around a name or a value may be escaped, once or more, as in JSON kept inside a JSON or shell string:
+# each quote takes up to 16 backslashes before it, a bound that keeps a long run of them linear.
 RULES = (
     ("private-key", re.compile(r"-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?-----"), 0),
     ("github-token", re.compile(r"\b(?:gh[pousr]_[A-Za-z0-9]{36,}|github_pat_[A-Za-z0-9_]{50,})"), 0),
@@ -187,47 +189,47 @@ RULES = (
     ("webhook-url", re.compile(r"\bhooks\.slack\.com/(?:services|workflows|triggers)/(?:[A-Za-z0-9_-]+/)+([A-Za-z0-9]{20,})"), 1),
     ("webhook-url", re.compile(r"\.webhook\.office\.com/webhookb2/(" + random_token("_-") + r"[A-Za-z0-9@/_-]{20,})"), 1),
     ("webhook-url", re.compile(r"\b(?:discord|discordapp)\.com/api/webhooks/\d+/(" + random_token("_-") + r"[A-Za-z0-9_-]{20,})"), 1),
-    ("authorization-header", re.compile(r"(?i)\bauthorization[\"']?\s*[:=]\s*[\"']?(?:bearer|basic|token)\s+([A-Za-z0-9._~+/=-]{16,})"), 1),
+    ("authorization-header", re.compile(r"(?i)\bauthorization(?:\\{0,16}[\"'])?\s*[:=]\s*(?:\\{0,16}[\"'])?(?:bearer|basic|token)\s+([A-Za-z0-9._~+/=-]{16,})"), 1),
     # A bounded scheme keeps a long run of scheme characters without `://` linear.
     # A `?` or `#` ends the authority, so an `@` after one is not user information.
     ("url-credentials", re.compile(r"\b[a-z][a-z0-9+.-]{0,31}://[^\s/:@?#]+:([^\s/@?#]{3,})@"), 1),
     ("connection-string-password", re.compile(r"(?i)(?:^|[;\s\"'])(?:password|pwd)\s*=\s*((?![/~])[^;\"'\s]{4,})\s*;"), 1),
     ("signed-url", re.compile(r"(?i)[?&](?:x-amz-signature|x-goog-signature|sig|signature)=([A-Za-z0-9%/+=_-]{16,})"), 1),
-    ("cli-credential", re.compile(r"(?<![\w-])" + CLI_SECRET_OPTION + r"(?:=|\s+)[\"']?" + SECRET_VALUE), 1),
+    ("cli-credential", re.compile(r"(?<![\w-])" + CLI_SECRET_OPTION + r"(?:=|\s+)(?:\\{0,16}[\"'])?" + SECRET_VALUE), 1),
     # The password of `curl -u user:password` or `--user=user:password`, within the same command.
     (
         "cli-credential",
-        re.compile(r"(?<![\w.-])curl(?:\.exe)?\s(?:[^|;&\n]{0,512}?\s)?(?:-u|--user)(?:=|\s*)[\"']?[^\s:\"']*:" + SECRET_VALUE),
+        re.compile(r"(?<![\w.-])curl(?:\.exe)?\s(?:[^|;&\n]{0,512}?\s)?(?:-u|--user)(?:=|\s*)(?:\\{0,16}[\"'])?[^\s:\"']*:" + SECRET_VALUE),
         1,
     ),
-    ("cli-credential", re.compile(r"(?<![\w.-])sshpass(?:\s+(?!-p)\S+){0,6}?\s+-p\s*[\"']?" + SECRET_VALUE), 1),
-    ("secret-assignment", re.compile(r"(?<![A-Za-z0-9_])" + SECRET_NAME + r"[\"']?\s*[=:]\s*[\"']?" + SECRET_VALUE), 1),
+    ("cli-credential", re.compile(r"(?<![\w.-])sshpass(?:\s+(?!-p)\S+){0,6}?\s+-p\s*(?:\\{0,16}[\"'])?" + SECRET_VALUE), 1),
+    ("secret-assignment", re.compile(r"(?<![A-Za-z0-9_])" + SECRET_NAME + r"(?:\\{0,16}[\"'])?\s*[=:]\s*(?:\\{0,16}[\"'])?" + SECRET_VALUE), 1),
     # A JSON, YAML, ini, TOML or dotenv member, or an HTTP header, whose key ends in a secret or token word
     # in any case, such as `"password": "..."`, `client_secret = ...`, `x-api-key: ...`, or
     # `"access_token": "..."`; `--password=...` is the same value as its `cli-credential`, so `matches` reports it once.
     (
         "secret-assignment",
-        re.compile(r"(?<![A-Za-z0-9_.-])(?:" + SECRET_KEY_NAME + "|" + TOKEN_KEY_NAME + r")[\"']?\s*[:=]\s*[\"']?" + SECRET_VALUE),
+        re.compile(r"(?<![A-Za-z0-9_.-])(?:" + SECRET_KEY_NAME + "|" + TOKEN_KEY_NAME + r")(?:\\{0,16}[\"'])?\s*[:=]\s*(?:\\{0,16}[\"'])?" + SECRET_VALUE),
         1,
     ),
     # The `.npmrc` `_auth` key; `_authToken` and `_password` are keys of the entry above.
-    ("secret-assignment", re.compile(r"(?<![A-Za-z0-9_.-])_auth\s*=\s*[\"']?" + SECRET_VALUE), 1),
+    ("secret-assignment", re.compile(r"(?<![A-Za-z0-9_.-])_auth\s*=\s*(?:\\{0,16}[\"'])?" + SECRET_VALUE), 1),
     (
         "secret-assignment",
-        re.compile(r"\$(?:\{(?i:env):" + WINDOWS_SECRET_NAME + r"\}|(?i:env):" + WINDOWS_SECRET_NAME + r")\s*=\s*[\"']?" + SECRET_VALUE),
+        re.compile(r"\$(?:\{(?i:env):" + WINDOWS_SECRET_NAME + r"\}|(?i:env):" + WINDOWS_SECRET_NAME + r")\s*=\s*(?:\\{0,16}[\"'])?" + SECRET_VALUE),
         1,
     ),
     (
         "secret-assignment",
-        re.compile(r"(?<![\w.-])(?i:setx(?:\.exe)?)(?:\s+/[Mm])?\s+[\"']?" + WINDOWS_SECRET_NAME + r"[\"']?\s+[\"']?" + SECRET_VALUE),
+        re.compile(r"(?<![\w.-])(?i:setx(?:\.exe)?)(?:\s+/[Mm])?\s+(?:\\{0,16}[\"'])?" + WINDOWS_SECRET_NAME + r"(?:\\{0,16}[\"'])?\s+(?:\\{0,16}[\"'])?" + SECRET_VALUE),
         1,
     ),
     (
         "secret-assignment",
         re.compile(
-            r"(?i:(?:\[(?:System\.)?Environment\]::|\b(?:System\.)?Environment\.)SetEnvironmentVariable)\(\s*[\"']"
+            r"(?i:(?:\[(?:System\.)?Environment\]::|\b(?:System\.)?Environment\.)SetEnvironmentVariable)\(\s*\\{0,16}[\"']"
             + WINDOWS_SECRET_NAME
-            + r"[\"']\s*,\s*[\"']"
+            + r"\\{0,16}[\"']\s*,\s*\\{0,16}[\"']"
             + SECRET_VALUE
         ),
         1,

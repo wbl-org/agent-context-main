@@ -222,6 +222,25 @@ STRUCTURED_CLEAN = (
     "basic_auth = " + VALUE,
     ":_authToken=$" + "{NPM_TOKEN}",
 )
+ESCAPED_QUOTES = (
+    ("secret-assignment", '"body": "{\\"password\\": \\"' + VALUE + '\\"}"'),
+    ("secret-assignment", '"body": "{\\"access_token\\":\\"' + VALUE + '\\"}"'),
+    ("secret-assignment", '"{\\\\\\"client_secret\\\\\\": \\\\\\"' + VALUE + '\\\\\\"}"'),
+    ("secret-assignment", 'bash -c "export API_TOKEN=\\"' + VALUE + '\\""'),
+    ("secret-assignment", '"[Environment]::SetEnvironmentVariable(\\"API_TOKEN\\", \\"' + VALUE + '\\")"'),
+    ("secret-assignment", '"setx \\"API_TOKEN\\" \\"' + VALUE + '\\""'),
+    ("authorization-header", '"{\\"Authorization\\": \\"Bearer ' + VALUE + '\\"}"'),
+    ("cli-credential", 'bash -c "mysql --password=\\"' + VALUE + '\\" db"'),
+    ("cli-credential", 'bash -c "curl -u \\"admin:' + VALUE + '\\" https://x.example.invalid/api"'),
+    ("cli-credential", 'bash -c "sshpass -p \\"' + VALUE + '\\" ssh host"'),
+)
+ESCAPED_CLEAN = (
+    '"{\\"password\\": \\"<password>\\"}"',
+    '"{\\"password\\": \\"short1\\"}"',
+    '"{\\"access_token\\": \\"' + "x" * 12 + '\\"}"',
+    '"{\\"Authorization\\": \\"Bearer <token>\\"}"',
+    "password = C:\\" + VALUE,
+)
 CLI_CREDENTIALS = (
     "mysql --password=" + VALUE + " db",
     "tool --db-password " + VALUE,
@@ -385,6 +404,24 @@ class RuleTests(unittest.TestCase):
         for line in CLI_CLEAN:
             with self.subTest(line):
                 self.assertEqual([], scanner.matches(line))
+
+    def test_values_and_names_in_escaped_quotes_are_found(self):
+        for rule, line in ESCAPED_QUOTES:
+            with self.subTest(line):
+                self.assertEqual([rule], sorted({found for found, _, _ in scanner.matches(line)}))
+                redacted, counts = scanner.redact(line)
+                self.assertEqual({rule: 1}, dict(counts))
+                self.assertEqual(line.replace(VALUE, f"[REDACTED:{rule}]"), redacted)
+
+    def test_placeholders_in_escaped_quotes_are_not_findings(self):
+        for line in ESCAPED_CLEAN:
+            with self.subTest(line):
+                self.assertEqual([], scanner.matches(line))
+
+    def test_long_runs_of_backslashes_stay_fast(self):
+        for unit in ("\\", "TOKEN\\\\\\\\", "password: \\\\\\\\", "--token \\\\\\\\"):
+            with self.subTest(unit=unit):
+                self.assert_scan_stays_linear(unit, 20000)
 
     def test_a_value_that_two_rules_find_is_one_finding(self):
         line = "Password=" + VALUE + ";"

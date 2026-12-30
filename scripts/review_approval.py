@@ -317,13 +317,14 @@ def git(*arguments: str, check: bool = True) -> subprocess.CompletedProcess:
 
 
 def _run_git(*arguments: str, check: bool) -> subprocess.CompletedProcess:
+    """Run Git on the objects a push sends: `git push` never applies `refs/replace`, so neither does any read."""
     if arguments[:1] == ("merge-tree",):
         arguments = (*MERGE_CONFIG, *arguments)
     elif arguments[:1] in (("diff",), ("show",), ("diff-tree",)):
         # --remerge-diff merges again, with the settings that `merge-tree` reads.
         config = () if "--remerge-diff" in arguments else DIFF_CONFIG
         arguments = (*config, *MERGE_CONFIG, arguments[0], *PATH_LIST_OPTIONS, *arguments[1:])
-    return COMMAND_HELPERS.run_git(None, *arguments, error=GateError, check=check)
+    return COMMAND_HELPERS.run_git(None, "--no-replace-objects", *arguments, error=GateError, check=check)
 
 
 def approvals_root() -> Path:
@@ -864,7 +865,8 @@ def patch_id(old: str, new: str, verbatim: bool = False) -> str:
 
 
 def patch_environment() -> dict[str, str]:
-    return {name: value for name, value in os.environ.items() if name != "GIT_DIFF_OPTS"}
+    """The environment of a Git command that reads a pushed patch or blob: no extra diff option, no replaced object."""
+    return {**{name: value for name, value in os.environ.items() if name != "GIT_DIFF_OPTS"}, "GIT_NO_REPLACE_OBJECTS": "1"}
 
 
 def _binary_git(command: list[str], *, input_data: bytes | None = None) -> subprocess.CompletedProcess:

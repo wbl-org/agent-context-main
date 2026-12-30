@@ -209,6 +209,20 @@ class FullCheckTests(LocalChecksTestCase):
         self.publish()
         self.assertEqual(self.full()["base"], gated)
 
+    def test_a_failed_tip_is_not_the_base_of_the_next_run(self):
+        self.pass_fully(self.first)
+        self.write("fail.txt", "x\n")
+        self.commit("feat: fail")
+        self.publish()
+        self.assertEqual(self.full()["status"], "failed")
+        self.write("docs/b.md", "b\n")
+        self.commit("docs: unrelated")
+        self.publish()
+        result = self.full()
+        self.assertEqual((result["status"], result["base"]), ("failed", self.first))
+        run = self.runs()[-1]
+        self.assertEqual(run["args"][run["args"].index("--base") + 1], self.first)
+
     def test_a_tip_with_a_full_pass_is_not_checked_again(self):
         self.pass_fully(self.first)
         self.write("logs/a.json", "{}\n")
@@ -236,7 +250,7 @@ class FullCheckTests(LocalChecksTestCase):
         fixed = self.commit("fix: pass")
         self.publish()
         result = self.full()
-        self.assertEqual((result["status"], result["base"], result["tests"]), ("passed", failing, "always"))
+        self.assertEqual((result["status"], result["base"], result["tests"]), ("passed", None, "always"))
         run = self.runs()[-1]
         self.assertEqual(run["args"][run["args"].index("--tests") + 1], "always")
         self.assertEqual(local_checks.read_full(self.repository)["tip"], fixed)
@@ -252,7 +266,7 @@ class FullCheckTests(LocalChecksTestCase):
         self.push_pass(tip, failing)
 
         result = self.full(tip=tip, wait=True)
-        self.assertEqual((result["status"], result["base"], result["tests"]), ("failed", failing, "always"))
+        self.assertEqual((result["status"], result["base"], result["tests"]), ("failed", None, "always"))
         self.assertIsNone(local_checks.load_pass(self.repository, tip, ("full",)))
 
     def test_status_of_a_tip_waits_for_its_own_result(self):

@@ -150,7 +150,8 @@ def remote_head(root: Path, remote: str, ref: str) -> str:
 
 
 def changed_paths(root: Path, expected: str, current: str) -> list[str]:
-    output = _git(root, "diff", "--name-only", "--no-renames", "-z", expected, current, "--")
+    # `diff.relative` would hide the changes outside the folder that `--repository` names.
+    output = _git(root, "diff", "--name-only", "--no-renames", "--no-relative", "-z", expected, current, "--")
     return sorted(path for path in output.split("\0") if path)
 
 

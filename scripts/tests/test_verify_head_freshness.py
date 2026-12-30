@@ -91,6 +91,17 @@ class HeadFreshnessTests(unittest.TestCase):
         self.assertEqual(result["touchedPaths"], ["docs"])
         self.assertEqual(result["reasons"], ["the new commits change docs"])
 
+    def test_a_relative_diff_setting_hides_no_change_outside_the_named_folder(self):
+        commit(self.root, "feat: change b", {"scripts/b.py": "b2\n"})
+        for setting in ("false", "true"):
+            with self.subTest(setting):
+                git(self.root, "config", "diff.relative", setting)
+                code, result, _ = run(
+                    "--repository", str(self.root / "docs"), "--expected", self.base, "--current", "HEAD",
+                    "--allow-advance", "--path", "scripts/b.py",
+                )
+                self.assertEqual((code, result["fresh"], result["touchedPaths"]), (1, False, ["scripts/b.py"]))
+
     def test_windows_separators_are_normalized(self):
         commit(self.root, "docs: change a", {"docs/a.md": "a2\n"})
         for entry in ("docs\\a.md", "docs\\"):

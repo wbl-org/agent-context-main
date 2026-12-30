@@ -330,8 +330,8 @@ def inside(repository: Path, gate: ModuleType):
         os.chdir(previous)
 
 
-def approval_states(repository: Path, shas: list[str]) -> dict[str, str] | None:
-    """Classify each commit as ``approved``, ``missing``, or ``not-required`` using the gate.
+def approval_states(repository: Path, shas: list[str], remote: str) -> dict[str, str] | None:
+    """Classify each commit as ``approved``, ``missing``, or ``not-required`` using the gate, for a push to ``remote``.
 
     Returns ``None`` when the repository has no pre-push gate.
     """
@@ -340,8 +340,9 @@ def approval_states(repository: Path, shas: list[str]) -> dict[str, str] | None:
         return None
     with inside(repository, gate):
         states = {}
-        # A gate that accepts trivial merges reports them as approved, as its push check will.
-        approval = getattr(gate, "approval_of", gate.load_approval)
+        # A gate that accepts trivial merges reports them as approved, as its push check will: only with their
+        # second parent on the pushed remote, whatever another remote holds.
+        approval = (lambda sha: gate.approval_of(sha, remote)) if hasattr(gate, "approval_of") else gate.load_approval
         for sha in shas:
             if not gate.requires_approval(sha):
                 states[sha] = "not-required"
@@ -890,7 +891,7 @@ def collect(repository: Path, fetch: bool, remote: str, base: str | None, limit:
         report["behindCommits"] = list_commits(root, f"HEAD..{compared_with}", limit)
         # Approvals cover every commit to push, not only the listed ones.
         ahead_shas = git(root, "rev-list", "--reverse", f"{compared_with}..HEAD").stdout.split()
-        states = approval_states(root, ahead_shas)
+        states = approval_states(root, ahead_shas, remote)
         if states is not None:
             for commit in report["aheadCommits"]:
                 commit["approval"] = states[commit["sha"]]

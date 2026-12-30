@@ -191,7 +191,8 @@ def classify(paths: Iterable[str]) -> dict[str, object]:
 
 
 def _git(root: Path, *arguments: str) -> str:
-    return run_git(root, *arguments, error=ClassificationError).stdout
+    # A push sends the original objects, never those of `refs/replace`.
+    return run_git(root, "--no-replace-objects", *arguments, error=ClassificationError).stdout
 
 
 def resolve_commit(root: Path, revision: str) -> str:

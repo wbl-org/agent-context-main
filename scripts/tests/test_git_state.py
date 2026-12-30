@@ -207,6 +207,27 @@ class GitStateTests(GitStateTestCase):
             state = git_state.collect(self.clone, False, "origin", None, 20)
         self.assertEqual(state["changes"]["untracked"], {"count": 1, "paths": ["ordinary.txt"]})
 
+    def test_a_merge_of_a_commit_that_only_another_remote_holds_is_missing(self):
+        upstream = self.base / "upstream.git"
+        run_git(self.base, "init", "-q", "--bare", str(upstream))
+        other = self.other_clone()
+        self.commit(other, "docs/other.md", "other\n", "docs: other")
+        run_git(other, "push", "-q", str(upstream), "main")
+        self.install_gate()
+        run_git(self.clone, "add", "-A")
+        run_git(self.clone, "commit", "-q", "-m", "chore: gate")
+        run_git(self.clone, "push", "-q", "origin", "main")
+        self.approve(self.commit(self.clone, "docs/guide.md", "guide\n", "docs: guide"))
+        run_git(self.clone, "remote", "add", "upstream", str(upstream))
+        run_git(self.clone, "fetch", "-q", "upstream")
+        run_git(self.clone, "merge", "-q", "--no-edit", "upstream/main")
+        merge = run_git(self.clone, "rev-parse", "HEAD").strip()
+        self.assertIn(merge, self.state("--base", "origin/main")["missingApprovals"])
+        # The same merge once the pushed remote holds its second parent.
+        run_git(other, "push", "-q", "origin", "main:shared")
+        run_git(self.clone, "fetch", "-q", "origin")
+        self.assertNotIn(merge, self.state("--base", "origin/main")["missingApprovals"])
+
     def test_clean_branch_in_sync_with_its_upstream(self):
         report = self.state()
         self.assertEqual(report["branch"], "main")
@@ -705,7 +726,8 @@ class GateAnswersTests(unittest.TestCase):
                 git_state.main([])
                 git_state.main([])
             with git_state.inside(Path(directory), mock.Mock(spec=[])):
-                self.assertEqual(Path.cwd(), Path(directory).resolve())
+                # Windows keeps the 8.3 short form that TEMP may hold in the working directory.
+                self.assertEqual(Path.cwd().resolve(), Path(directory).resolve())
         self.assertIs(given[0], given[1])
         self.assertIs(given[2], given[3])
         self.assertIsNot(given[0], given[2])

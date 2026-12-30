@@ -12,7 +12,7 @@ run them. This script reproduces the nightly run on this machine, by hand:
   the tip's checks know it, or for older ones ``--powershell`` when the range
   changes a setup-platform input and a PowerShell is available.
   Without ``--tip`` they check ``<remote>/<branch>`` as last fetched. Without ``--base`` the range starts at the
-  closest ancestor that a full run checked; every tree check runs whatever the
+  closest ancestor that a full run passed; every tree check runs whatever the
   range (``--tests always``). One full run works at a time; ``--wait-lock`` waits
   for the running one instead of leaving. A run whose checks could not run
   records ``error`` and is retried by the next full run of the same tip.
@@ -363,9 +363,13 @@ def read_full(root: Path) -> dict[str, object]:
 
 
 def full_base(root: Path, tip: str, previous: dict[str, object]) -> str | None:
-    """The closest ancestor of `tip` that a full run checked: the last full tip, failed or not, and every full pass."""
+    """The closest ancestor of `tip` that a full run passed: the last full tip when it passed, and every full pass.
+
+    A failed tip is no base: the native tests are selected from the range, so the one that failed there would not
+    run again and `tip` would get a full pass while it still fails.
+    """
     candidates = []
-    if previous.get("status") in FINAL_STATUSES and isinstance(previous.get("tip"), str):
+    if previous.get("status") == "passed" and isinstance(previous.get("tip"), str):
         candidates.append(previous["tip"])
     candidates.extend(
         path.stem for path in (state_root(root) / PASSED_DIRECTORY).glob("*.json") if load_pass(root, path.stem, (FULL_SCOPE,))
