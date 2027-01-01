@@ -137,7 +137,7 @@ class SessionJobTests(unittest.TestCase):
         kernel.WaitForSingleObject.argtypes = (ctypes.c_void_p, ctypes.c_uint32)
         kernel.CloseHandle.argtypes = (ctypes.c_void_p,)
         command = [sys.executable, "-c", PARENT, str(SCRIPTS), str(self.root), str(self.home), str(self.folder), launch]
-        environment = {**os.environ, "CODEX_HOME": str(self.base / "codex"), "FAKE_TOKEN": "hidden-value"}
+        environment = {**os.environ, "CODEX_HOME": str(self.base / "l’autre codex"), "FAKE_TOKEN": "hidden-value"}
         with script_helpers._WindowsJob() as job:
             parent = job.launch(
                 command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, env=environment,
@@ -168,7 +168,7 @@ class SessionJobTests(unittest.TestCase):
         self.assertRegex(lines[0], r"^Setup launch started .*, process \d+, outside the session job: True$")
         self.assertEqual(lines[1:4], ["before the session ends", "after the session ended", "validated"])
         self.assertRegex(lines[-1], r"^Setup launch ended ")
-        self.assertEqual(started["codexHome"], str(self.base / "codex"))
+        self.assertEqual(started["codexHome"], str(self.base / "l’autre codex"))
         self.assertIsNone(started["secret"])
         self.assertEqual(started["cwd"], str(self.root))
         self.assertEqual((self.folder / "setup-Claude.head").read_text(encoding="utf-8"), self._git("rev-parse", "HEAD"))
