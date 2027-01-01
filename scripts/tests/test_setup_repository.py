@@ -349,7 +349,6 @@ class GitHubMergeSignatureTests(SetupTestCase):
         self.github_keyring.mkdir()
         armored = repository.GITHUB_KEY_FILE.read_text(encoding="ascii").split("\n\n", 1)[1]
         (self.github_keyring / "pubring.gpg").write_bytes(base64.b64decode(armored.split("\n=", 1)[0]))
-        # Git for Windows' own (MSYS) gpg takes a drive letter for a relative path, a native Gpg4win needs it (#1068).
         verified = subprocess.run(
             ["git", "-C", str(self.checkout), "verify-commit", MERGED_BATCH],
             env={**os.environ, "GNUPGHOME": str(self.github_keyring)}, capture_output=True, check=False,
@@ -448,7 +447,6 @@ class GitHubMergeSignatureTests(SetupTestCase):
         unsigned = f"{head}|N|||{parents}"
         for first, retried, reaches, expected in (
             (unchecked, (0, [verified]), [(0, [])], None),
-            # The other form checks nothing more, fails, or finds no signature: the commit stays unverified.
             (unchecked, (0, [unchecked]), [], head),
             (unchecked, (1, [verified]), [], head),
             (unchecked, (0, [unsigned]), [], head),

@@ -445,7 +445,6 @@ skills:
     $armoredKey = [System.IO.File]::ReadAllText((Join-Path $RepositoryRoot 'setup\shared\github-web-flow.asc')).Replace("`r`n", "`n")
     $keyBody = (($armoredKey -split "`n`n", 2)[1] -split "`n=", 2)[0]
     [System.IO.File]::WriteAllBytes((Join-Path $scratchKeyring 'pubring.gpg'), [System.Convert]::FromBase64String($keyBody))
-    # Git for Windows' own (MSYS) gpg takes a drive letter for a relative path, a native Gpg4win needs it (#1068).
     $env:GNUPGHOME = $scratchKeyring
     try { Invoke-TestGit @('-C', $signedFixture, 'verify-commit', $mergedBatch) | Out-Null; $msysGpg = $false } catch { $msysGpg = $true }
     if ($msysGpg) {

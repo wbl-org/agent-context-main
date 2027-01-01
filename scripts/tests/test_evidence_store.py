@@ -168,8 +168,6 @@ class EvidenceIntegrationTests(EvidenceStoreTestCase):
         self.assertEqual("one", self.remote_git("show", "main:" + TARGET + "/first.md"))
 
     def test_publication_stages_a_path_longer_than_the_windows_limit(self):
-        # Git for Windows refuses a path over 260 characters unless core.longpaths is set (#1063). No configuration
-        # file may name it: Git for Windows keeps the first value it reads, so a file that says false wins over -c.
         configuration = self.base / "empty-config"
         configuration.write_text("", encoding="utf-8")
         name = TARGET + "/" + "a" * 200 + ".md"
