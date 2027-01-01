@@ -103,6 +103,31 @@ class StartDetachedTests(unittest.TestCase):
         self.assertNotIn("PSMODULEPATH", {name.upper() for name in run.call_args.kwargs["env"]})
 
 
+class LaunchRecordTests(unittest.TestCase):
+    def test_typographic_apostrophes_are_doubled(self) -> None:
+        for mark in "'\u2018\u2019\u201a\u201b":
+            with self.subTest(ascii(mark)):
+                self.assertEqual(setup_launch._ps_quote(f"l{mark}autre"), f"'l{mark}{mark}autre'")
+
+    def test_the_attempt_is_recorded_before_the_launch(self) -> None:
+        with tempfile.TemporaryDirectory() as name:
+            base = Path(name).resolve()
+            (base / ".agents").mkdir()
+            state = {"repositoryPath": str(base), "head": "old", "adapters": [{"client": "Claude"}]}
+            (base / ".agents" / "agent-context.setup-state.json").write_text(json.dumps(state), encoding="utf-8")
+            attempts = base / "launches" / "setup-attempts.json"
+            seen = []
+
+            def launch(command, **options) -> None:
+                seen.append(json.loads(attempts.read_text(encoding="utf-8"))["Claude"]["head"])
+
+            answers = {"rev-parse": "new", "diff": ".agents/routing.json"}
+            with mock.patch.object(setup_launch, "_run_git", side_effect=lambda root, *args: answers[args[0]]), \
+                    mock.patch.object(setup_launch.shutil, "which", return_value="powershell"):
+                self.assertEqual(setup_launch.launch_setups(base, base, base / "launches", launch), ["Claude"])
+            self.assertEqual(seen, ["new"])
+
+
 @unittest.skipUnless(os.name == "nt" and shutil.which("powershell"), "needs Windows PowerShell")
 class SessionJobTests(unittest.TestCase):
     def setUp(self) -> None:
