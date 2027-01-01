@@ -167,6 +167,20 @@ class EvidenceIntegrationTests(EvidenceStoreTestCase):
         self.assertEqual("published", result["status"])
         self.assertEqual("one", self.remote_git("show", "main:" + TARGET + "/first.md"))
 
+    def test_publication_stages_a_path_longer_than_the_windows_limit(self):
+        # Git for Windows refuses a path over 260 characters unless core.longpaths is set (#1063). No configuration
+        # file may name it: Git for Windows keeps the first value it reads, so a file that says false wins over -c.
+        configuration = self.base / "empty-config"
+        configuration.write_text("", encoding="utf-8")
+        name = TARGET + "/" + "a" * 200 + ".md"
+        isolated = {"GIT_CONFIG_SYSTEM": str(configuration), "GIT_CONFIG_GLOBAL": str(configuration), "GIT_CONFIG_COUNT": "0"}
+        with patch.dict("os.environ", isolated):
+            snapshot = self.first.sync(TARGET)
+            self.assertGreater(len(str(Path(snapshot["root"]) / name)), 260)
+            result = self.publish(self.first, snapshot, name, "one\n")
+        self.assertEqual("published", result["status"])
+        self.assertEqual("one", self.remote_git("show", "main:" + name))
+
     def test_disjoint_writers_preserve_both_paths_and_unrelated_remote_tree(self):
         first, second = self.first.sync(TARGET), self.second.sync(TARGET)
         self.publish(self.first, first, TARGET + "/first.md", "one\n")

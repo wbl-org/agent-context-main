@@ -344,7 +344,7 @@ class EvidenceStore:
         environment.update(env or {})
         try:
             result = run_bounded(
-                ["git", "--git-dir", str(self.database), "-c", "core.autocrlf=false", *args],
+                ["git", "--git-dir", str(self.database), "-c", "core.autocrlf=false", "-c", "core.longpaths=true", *args],
                 input_data=data, env=environment, binary=True,
             )
         except (OSError, subprocess.TimeoutExpired) as error:
