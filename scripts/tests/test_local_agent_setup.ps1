@@ -436,11 +436,23 @@ skills:
     Assert-True ((& $SetupModule $signedCheck $signedFixture $signedHead).Verified -eq $false) 'an unsigned fetched head should be refused once signers are configured'
 
     $machineGnuPgHome = $env:GNUPGHOME
-    $env:GNUPGHOME = Join-Path $temporaryRoot 'empty-keyring'
-    New-Item -ItemType Directory -Path $env:GNUPGHOME -Force | Out-Null
     $mergedBatch = '0cf9c0fa1cd6e1f77346330c52a91c44d0647295'
     $repositoryObjects = (Invoke-TestGit @('-C', $RepositoryRoot, 'rev-parse', '--path-format=absolute', '--git-path', 'objects') | Select-Object -First 1).Trim()
     Write-Utf8NoBom -Path (Join-Path $signedFixture '.git\objects\info\alternates') -Content "$repositoryObjects`n"
+    $scratchKeyring = Join-Path $temporaryRoot 'scratch-keyring'
+    $emptyKeyring = Join-Path $temporaryRoot 'empty-keyring'
+    New-Item -ItemType Directory -Path $scratchKeyring, $emptyKeyring -Force | Out-Null
+    $armoredKey = [System.IO.File]::ReadAllText((Join-Path $RepositoryRoot 'setup\shared\github-web-flow.asc')).Replace("`r`n", "`n")
+    $keyBody = (($armoredKey -split "`n`n", 2)[1] -split "`n=", 2)[0]
+    [System.IO.File]::WriteAllBytes((Join-Path $scratchKeyring 'pubring.gpg'), [System.Convert]::FromBase64String($keyBody))
+    # Git for Windows' own (MSYS) gpg takes a drive letter for a relative path, a native Gpg4win needs it (#1068).
+    $env:GNUPGHOME = $scratchKeyring
+    try { Invoke-TestGit @('-C', $signedFixture, 'verify-commit', $mergedBatch) | Out-Null; $msysGpg = $false } catch { $msysGpg = $true }
+    if ($msysGpg) {
+        $scratchKeyring = '/' + $scratchKeyring.Substring(0, 1).ToLowerInvariant() + $scratchKeyring.Substring(2).Replace('\', '/')
+        $emptyKeyring = '/' + $emptyKeyring.Substring(0, 1).ToLowerInvariant() + $emptyKeyring.Substring(2).Replace('\', '/')
+    }
+    $env:GNUPGHOME = $emptyKeyring
     Invoke-TestGit @('-C', $signedFixture, 'config', '--local', 'agentcontext.syncSignaturePolicy', 'warn') | Out-Null
     $signedSync = {
         param($Path, $Local, $Fetched, [bool]$SyncMode)
@@ -480,11 +492,6 @@ skills:
     Write-Utf8NoBom -Path $forgedContent -Content ((($mergeLines -join "`n") -replace 'integration batch 2', 'integration batch 3') + "`n")
     $forgedMerge = (Invoke-TestGit @('-C', $signedFixture, 'hash-object', '-t', 'commit', '-w', $forgedContent) | Select-Object -First 1).Trim()
     Assert-True ((& $SetupModule $signedSync $signedFixture "$mergedBatch^1" $forgedMerge $true).Advisory) 'a changed GitHub merge should keep the warning'
-    $scratchKeyring = Join-Path $temporaryRoot 'scratch-keyring'
-    New-Item -ItemType Directory -Path $scratchKeyring -Force | Out-Null
-    $armoredKey = [System.IO.File]::ReadAllText((Join-Path $RepositoryRoot 'setup\shared\github-web-flow.asc')).Replace("`r`n", "`n")
-    $keyBody = (($armoredKey -split "`n`n", 2)[1] -split "`n=", 2)[0]
-    [System.IO.File]::WriteAllBytes((Join-Path $scratchKeyring 'pubring.gpg'), [System.Convert]::FromBase64String($keyBody))
     try {
         $env:GNUPGHOME = $scratchKeyring
         Invoke-TestGit @('-C', $signedFixture, 'verify-commit', $mergedBatch) | Out-Null

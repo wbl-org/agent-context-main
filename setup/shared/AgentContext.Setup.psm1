@@ -689,10 +689,23 @@ function Get-UnverifiedPendingCommit {
         New-Item -ItemType Directory -Path $keyring | Out-Null
         [System.IO.File]::WriteAllBytes((Join-Path $keyring 'pubring.gpg'), $key)
         $env:GNUPGHOME = $keyring
-        $log = Invoke-GitResult -Arguments @(
+        $arguments = @(
             '-C', $Path, '-c', "gpg.ssh.allowedSignersFile=$SignersFile", 'log', '--first-parent',
             '--max-count=100', '--no-show-signature', '--no-color', '--format=%H|%G?|%GP|%GF|%P', "HEAD..$Commit"
         )
+        $log = Invoke-GitResult -Arguments $arguments
+        # Git for Windows' own gpg takes a drive letter for a relative path and finds no key there, while a native
+        # Gpg4win needs that form: try the other one only when a signature could not be checked, and keep it only
+        # when it checks more of them.
+        $uncheckedLine = '^[0-9a-f]{40,64}\|E\|'
+        $unchecked = @($log.Output | Where-Object { $_ -cmatch $uncheckedLine }).Count
+        if (($unchecked -gt 0) -and ($keyring -match '^([A-Za-z]):[\\/](.*)$')) {
+            $env:GNUPGHOME = '/' + $Matches[1].ToLowerInvariant() + '/' + $Matches[2].Replace('\', '/')
+            $retry = Invoke-GitResult -Arguments $arguments
+            if (($retry.ExitCode -eq 0) -and (@($retry.Output | Where-Object { $_ -cmatch $uncheckedLine }).Count -lt $unchecked)) {
+                $log = $retry
+            }
+        }
     }
     catch {
         return $Commit

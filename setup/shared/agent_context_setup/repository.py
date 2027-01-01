@@ -158,6 +158,12 @@ def _first(lines: list[str]) -> str:
     return lines[0].strip() if lines else ""
 
 
+def _msys_path(path: str) -> str | None:
+    """`path` in the `/c/...` form of Git for Windows' MSYS programs, None when it has no drive letter."""
+    match = re.match(r"([A-Za-z]):[\\/]", path)
+    return f"/{match[1].lower()}/" + path[3:].replace("\\", "/") if match else None
+
+
 def _unverified_pending_commit(path: str, commit: str, signers: str) -> str | None:
     """The newest commit to fast-forward to that neither an allowed signer nor a GitHub merge accounts for.
 
@@ -173,14 +179,29 @@ def _unverified_pending_commit(path: str, commit: str, signers: str) -> str | No
         with tempfile.TemporaryDirectory(prefix="agent-context-keyring-", ignore_cleanup_errors=True) as home:
             # gpg reads this legacy keyring file directly, so no import has to start a GnuPG daemon.
             (Path(home) / "pubring.gpg").write_bytes(key)
-            code, output = git_result(
-                ["-C", path, "-c", f"gpg.ssh.allowedSignersFile={signers}", "log", "--first-parent",
-                 f"--max-count={PENDING_COMMIT_LIMIT}", "--no-show-signature", "--no-color", "--format=%H|%G?|%GP|%GF|%P", f"HEAD..{commit}"],
-                path, advisory_timeout=True, environment={"GNUPGHOME": home},
-            )
+
+            def signatures(gnupg_home: str) -> tuple[int, list[list[str]]]:
+                code, output = git_result(
+                    ["-C", path, "-c", f"gpg.ssh.allowedSignersFile={signers}", "log", "--first-parent",
+                     f"--max-count={PENDING_COMMIT_LIMIT}", "--no-show-signature", "--no-color", "--format=%H|%G?|%GP|%GF|%P", f"HEAD..{commit}"],
+                    path, advisory_timeout=True, environment={"GNUPGHOME": gnupg_home},
+                )
+                return code, [line.split("|") for line in output if re.fullmatch(r"[0-9a-f]{40,64}\|\w\|[^|]*\|[^|]*\|[0-9a-f ]*", line)]
+
+            def unchecked(listed: list[list[str]]) -> int:
+                return sum(line[1] == "E" for line in listed)
+
+            code, pending = signatures(home)
+            # Git for Windows' own gpg takes a drive letter for a relative path and finds no key there, while a native
+            # Gpg4win needs that form: try the other one only when a signature could not be checked, and keep it only
+            # when it checks more of them.
+            msys_home = _msys_path(home)
+            if msys_home and unchecked(pending):
+                retry_code, retried = signatures(msys_home)
+                if retry_code == 0 and unchecked(retried) < unchecked(pending):
+                    code, pending = retry_code, retried
     except (OSError, ValueError, IndexError):
         return commit
-    pending = [line.split("|") for line in output if re.fullmatch(r"[0-9a-f]{40,64}\|\w\|[^|]*\|[^|]*\|[0-9a-f ]*", line)]
     if code != 0 or not pending:
         return commit
     expected = commit

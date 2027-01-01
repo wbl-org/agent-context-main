@@ -328,9 +328,9 @@ DIRECT_PUSH = "1028f64a3"
 class GitHubMergeSignatureTests(SetupTestCase):
     def setUp(self):
         super().setUp()
-        keyring = self.base / "empty-keyring"
-        keyring.mkdir()
-        scratch = mock.patch.dict(os.environ, {"GNUPGHOME": str(keyring)})
+        empty_keyring = self.base / "empty-keyring"
+        empty_keyring.mkdir()
+        scratch = mock.patch.dict(os.environ, {"GNUPGHOME": str(empty_keyring)})
         scratch.start()
         self.addCleanup(scratch.stop)
         self.checkout = self.base / "checkout"
@@ -345,6 +345,18 @@ class GitHubMergeSignatureTests(SetupTestCase):
             self.skipTest("the checkout does not hold the history these tests read")
         self.signers = self.base / "allowed-signers"
         self.signers.write_text("", encoding="utf-8")
+        self.github_keyring = self.base / "keyring"
+        self.github_keyring.mkdir()
+        armored = repository.GITHUB_KEY_FILE.read_text(encoding="ascii").split("\n\n", 1)[1]
+        (self.github_keyring / "pubring.gpg").write_bytes(base64.b64decode(armored.split("\n=", 1)[0]))
+        # Git for Windows' own (MSYS) gpg takes a drive letter for a relative path, a native Gpg4win needs it (#1068).
+        verified = subprocess.run(
+            ["git", "-C", str(self.checkout), "verify-commit", MERGED_BATCH],
+            env={**os.environ, "GNUPGHOME": str(self.github_keyring)}, capture_output=True, check=False,
+        )
+        msys = verified.returncode != 0 and repository._msys_path(str(self.github_keyring)) is not None
+        self.gnupg_home = repository._msys_path if msys else str
+        os.environ["GNUPGHOME"] = self.gnupg_home(str(empty_keyring))
         self.git("config", "agentcontext.allowedSignersFile", str(self.signers))
         self.git("config", "--local", "agentcontext.syncSignaturePolicy", "warn")
 
@@ -398,11 +410,7 @@ class GitHubMergeSignatureTests(SetupTestCase):
         self.assertEqual(self.signed(f"{DIRECT_PUSH}^", signed, sync_mode=False), (True, "", False))
 
     def test_an_openpgp_key_of_the_keyring_does_not_verify_a_head(self):
-        keyring = self.base / "keyring"
-        keyring.mkdir()
-        armored = repository.GITHUB_KEY_FILE.read_text(encoding="ascii").split("\n\n", 1)[1]
-        (keyring / "pubring.gpg").write_bytes(base64.b64decode(armored.split("\n=", 1)[0]))
-        with mock.patch.dict(os.environ, {"GNUPGHOME": str(keyring)}):
+        with mock.patch.dict(os.environ, {"GNUPGHOME": self.gnupg_home(str(self.github_keyring))}):
             self.git("verify-commit", MERGED_BATCH)
             self.assertEqual(self.signed(f"{MERGED_BATCH}^1", MERGED_BATCH, sync_mode=False)[::2], (False, False))
             self.assert_unverified(self.signed(f"{DIRECT_PUSH}^", MERGE_OVER_DIRECT_PUSH), DIRECT_PUSH)
@@ -424,6 +432,32 @@ class GitHubMergeSignatureTests(SetupTestCase):
                 self.assertEqual(
                     repository._unverified_pending_commit(str(self.checkout), head, str(self.signers)), expected
                 )
+
+    def test_a_drive_letter_path_has_an_msys_form(self):
+        self.assertEqual(repository._msys_path("C:\\Users\\a b\\keyring"), "/c/Users/a b/keyring")
+        self.assertEqual(repository._msys_path("d:/keyring"), "/d/keyring")
+        self.assertIsNone(repository._msys_path("/tmp/keyring"))
+        self.assertIsNone(repository._msys_path("\\\\server\\share"))
+
+    def test_an_unchecked_signature_is_retried_with_the_msys_keyring_path(self):
+        head = self.git("rev-parse", MERGE_OVER_DIRECT_PUSH)
+        parents = self.git("log", "-1", "--format=%P", head)
+        github = repository.GITHUB_KEY_FINGERPRINT
+        verified = f"{head}|U|{github}|{github}|{parents}"
+        unchecked = f"{head}|E|||{parents}"
+        unsigned = f"{head}|N|||{parents}"
+        for first, retried, reaches, expected in (
+            (unchecked, (0, [verified]), [(0, [])], None),
+            # The other form checks nothing more, fails, or finds no signature: the commit stays unverified.
+            (unchecked, (0, [unchecked]), [], head),
+            (unchecked, (1, [verified]), [], head),
+            (unchecked, (0, [unsigned]), [], head),
+        ):
+            with self.subTest(retried=retried), \
+                    mock.patch.object(repository, "_msys_path", return_value="/msys/keyring"), \
+                    mock.patch.object(repository, "git_result", side_effect=[(0, [first]), retried, *reaches]) as git:
+                self.assertEqual(repository._unverified_pending_commit(str(self.checkout), head, str(self.signers)), expected)
+                self.assertEqual(git.call_args_list[1].kwargs["environment"], {"GNUPGHOME": "/msys/keyring"})
 
     def test_more_pending_commits_than_the_limit_keep_the_warning(self):
         local = f"{DIRECT_PUSH}^"
