@@ -422,6 +422,34 @@ skills:
         & $SetupModule { $script:PythonCommand = $null }
     }
 
+    $mergeCommit = 'a' * 40
+    $mergeParents = ('b' * 40) + ' ' + ('c' * 40)
+    $githubKey = '968479A1AFF927E37D1A566BB5690EEEBB952194'
+    $checkedLine = "$mergeCommit|U|$githubKey|$githubKey|$mergeParents"
+    $uncheckedLine = "$mergeCommit|E|||$mergeParents"
+    $retries = @(@(0, $checkedLine, $null), @(0, $uncheckedLine, $mergeCommit), @(1, $checkedLine, $mergeCommit), @(0, "$mergeCommit|N|||$mergeParents", $mergeCommit))
+    foreach ($case in $retries) {
+        $retried = & $SetupModule {
+            param($Head, $FirstLine, $RetryCode, $RetryLine)
+            $keyringsRead = New-Object System.Collections.Generic.List[string]
+            function Invoke-GitResult {
+                param([string[]]$Arguments)
+                if ($Arguments -contains 'merge-base') {
+                    return [PSCustomObject]@{ ExitCode = 0; Output = @() }
+                }
+                $keyringsRead.Add($env:GNUPGHOME)
+                if ($keyringsRead.Count -eq 1) {
+                    return [PSCustomObject]@{ ExitCode = 0; Output = @($FirstLine) }
+                }
+                return [PSCustomObject]@{ ExitCode = $RetryCode; Output = @($RetryLine) }
+            }
+            $unverified = Get-UnverifiedPendingCommit -Path 'unused' -Commit $Head -SignersFile 'unused'
+            [PSCustomObject]@{ Unverified = $unverified; Keyrings = $keyringsRead.ToArray() }
+        } $mergeCommit $uncheckedLine $case[0] $case[1]
+        Assert-True ($retried.Unverified -ceq $case[2]) "a retry that answers '$($case[1])' (exit $($case[0])) should leave '$($case[2])' unverified"
+        Assert-True (($retried.Keyrings.Count -eq 2) -and ($retried.Keyrings[1] -cmatch '^/[a-z]/')) 'an unchecked signature should be retried with the MSYS keyring path'
+    }
+
     $signedFixture = Join-Path $temporaryRoot 'signed-head-fixture'
     New-Item -ItemType Directory -Path $signedFixture -Force | Out-Null
     Invoke-TestGit @('-C', $signedFixture, 'init', '-q') | Out-Null
